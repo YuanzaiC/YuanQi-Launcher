@@ -2,7 +2,7 @@ Public Module LocalResourceLoaders
 
     ''' <summary>
     ''' 本地 Mod 信息缓存的持久化路径。
-    ''' 不要用 PathTemp：那个目录每次启动都会被清空，缓存等于没有。
+    ''' 不要用 PathTemp：那里只放可随时丢弃的任务临时文件，不能作为跨会话缓存。
     ''' </summary>
     Private ReadOnly Property LocalModCachePath As String
         Get
@@ -54,7 +54,7 @@ Public Module LocalResourceLoaders
             End If
 
             '获取本地文件缓存
-            '缓存放到 YQL\Cache 而不是 PathTemp：PathTemp 每次启动都会被清理，导致 Mod 信息每次都要重新读
+            '缓存放到 YQL\Cache 而不是 PathTemp：PathTemp 只用于可随时丢弃的任务临时文件
             Dim CachePath As String = LocalModCachePath
             Dim Cache As New JObject
             Try

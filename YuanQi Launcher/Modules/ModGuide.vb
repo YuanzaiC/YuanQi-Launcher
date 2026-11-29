@@ -1,4 +1,4 @@
-Imports System.Windows.Shapes
+﻿Imports System.Windows.Shapes
 Imports System.Windows.Threading
 Imports System.Windows.Media.Animation
 Imports System.Windows.Controls.Primitives
@@ -141,23 +141,38 @@ Public Module ModGuide
                 Try
                     '通知弹窗：介绍启动器本身，最后一页做环境体检
                     EulaDeclined = False
-                    Dim Seen As Boolean = MyMsgBoxGuide()
+                    Dim ResumeImport As Boolean = False
+                    Try : ResumeImport = Settings.Get(Of Boolean)("SystemGuideResumeImport") : Catch : End Try
+                    Dim Seen As Boolean = MyMsgBoxGuide(If(ResumeImport, MyMsgGuide.ResumeImportStep, 0))
+                    If ResumeImport Then
+                        Try : Settings.Set("SystemGuideResumeImport", False) : Catch : End Try
+                        ConfigUtils.SaveAll()
+                    End If
                     If EulaDeclined Then
-                        '不同意协议：不进入启动器
+                        '不同意协议：不进入启动器。这里什么都不记 —— 用户并没有接受协议，
+                        '下次启动应当重新看到首次引导与协议确认
                         If FrmMain IsNot Nothing Then FrmMain.EndProgram(False)
                         Return
                     End If
                     If Seen Then
+                        '走完了介绍与体检：记为完成，不再弹首次引导，继续分步教程
                         If EulaPending Then
                             Try : Settings.Set("SystemEulaVersion", 2) : Catch : End Try
                             EulaPending = False
                         End If
-                        MarkFinished() '介绍+体检已看完，下次启动不再重复
+                        MarkFinished()
                         StartGuide()
-                    ElseIf Not EulaPending Then
-                        MarkFinished() '用户点了跳过引导
+                    Else
+                        '用户点了「跳过引导」：同样记为完成，不再弹首次引导
+                        If EulaPending Then
+                            Try : Settings.Set("SystemEulaVersion", 2) : Catch : End Try
+                            EulaPending = False
+                        End If
+                        MarkFinished()
+                        MarkTourFinished() '也别在下次启动续上教程
                     End If
-                    '跳过了且协议未确认时什么都不记，下次启动会重新弹出
+                    '说明：只有「走完」和「跳过」会留下标记。引导还开着就直接关掉启动器、或进程被强杀，
+                    '都走不到这里，下次启动仍会正常弹出（协议没确认时也会重新确认）。
                 Catch ex As Exception
                     Logger.Warn(ex, "显示引导介绍失败")
                 End Try
@@ -593,7 +608,7 @@ Public Module ModGuide
             .Hook = False,
             .Title = "教程结束",
             .Text = "点击任意位置结束教程。需要重看时，可在「设置 → 通用 → 重新查看使用引导」中再次打开。",
-            .Hint = "设置中还提供「空间体检」与「环境体检」。"})
+            .Hint = "设置里还有「环境体检」；版本管理页有「批量归档」，久不玩的版本可以压起来省空间。"})
     End Sub
     ''' <summary>进入下一步（不切页面，页面由用户自己点）。</summary>
     Private Sub NextStep()

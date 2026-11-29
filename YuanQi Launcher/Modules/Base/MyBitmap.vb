@@ -9,6 +9,44 @@ Public Class MyBitmap
     ''' </summary>
     Public Pic As System.Drawing.Bitmap
 
+    ''' <summary>
+    ''' 本地图片的源标识（路径 + 修改时间 + 大小），用于结果缓存。
+    ''' 内置资源与内存图片为空，不参与缓存。
+    ''' </summary>
+    Public SourceKey As String = Nothing
+
+    '---- 本地图片缓存 ----
+    '以前只有内置资源（PathImage）走缓存，硬盘上的头像、实例图标、存档封面每次用都要
+    '重新 GDI+ 解码 + 整幅拷一份内存。账户下拉一重建就是 N 次解码，全在 UI 线程上。
+    '这里按「路径 + 修改时间 + 大小」缓存解码结果与转换后的冻结位图，文件被替换后指纹变化会自动失效。
+    Private Shared ReadOnly LocalBitmapCache As New Concurrent.ConcurrentDictionary(Of String, MyBitmap)
+    Private Shared ReadOnly LocalSourceCache As New Concurrent.ConcurrentDictionary(Of String, ImageSource)
+    Private Shared ReadOnly LocalCacheLock As New Object
+    ''' <summary>共享位图的 GDI+ 访问锁：缓存后同一张图会被多处共用一个 Bitmap，LockBits/DrawImage 需要串行。</summary>
+    Private Shared ReadOnly BitmapAccessLock As New Object
+    Private Const LocalCacheLimit As Integer = 300
+
+    ''' <summary>生成本地文件的缓存键；文件不存在或取不到元数据时返回 Nothing（不缓存）。</summary>
+    Private Shared Function LocalFileKey(FilePath As String) As String
+        Try
+            Dim Fi As New IO.FileInfo(FilePath)
+            If Not Fi.Exists Then Return Nothing
+            Return FilePath.ToLowerInvariant() & "|" & Fi.LastWriteTimeUtc.Ticks.ToString() & "|" & Fi.Length.ToString()
+        Catch ex As Exception
+            Return Nothing
+        End Try
+    End Function
+
+    Private Shared Sub TrimLocalCache()
+        Try
+            SyncLock LocalCacheLock
+                If LocalBitmapCache.Count > LocalCacheLimit Then LocalBitmapCache.Clear()
+                If LocalSourceCache.Count > LocalCacheLimit Then LocalSourceCache.Clear()
+            End SyncLock
+        Catch ex As Exception
+        End Try
+    End Sub
+
     '自动类型转换
     '支持的类：Image，ImageSource，Bitmap，ImageBrush，BitmapSource
     Public Shared Widening Operator CType(Image As System.Drawing.Image) As MyBitmap
@@ -25,18 +63,30 @@ Public Class MyBitmap
     End Operator
     Public Shared Widening Operator CType(Image As MyBitmap) As ImageSource
         If Image Is Nothing Then Return Nothing
+        Dim Key As String = Image.SourceKey
+        If Key IsNot Nothing Then
+            Dim Cached As ImageSource = Nothing
+            If LocalSourceCache.TryGetValue(Key, Cached) AndAlso Cached IsNot Nothing Then Return Cached
+        End If
         Dim BitmapPic As System.Drawing.Bitmap = Image.Pic
         Dim rect = New System.Drawing.Rectangle(0, 0, BitmapPic.Width, BitmapPic.Height)
-        Dim bitmapData = BitmapPic.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb)
-        Try
-            Dim Result = BitmapSource.Create(BitmapPic.Width, BitmapPic.Height, BitmapPic.HorizontalResolution, BitmapPic.VerticalResolution,
-                                       PixelFormats.Bgra32, Nothing, bitmapData.Scan0,
-                                       rect.Width * rect.Height * 4, bitmapData.Stride)
-            Result.Freeze()
-            Return Result
-        Finally
-            BitmapPic.UnlockBits(bitmapData)
-        End Try
+        Dim Result As BitmapSource
+        SyncLock BitmapAccessLock
+            Dim bitmapData = BitmapPic.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb)
+            Try
+                Result = BitmapSource.Create(BitmapPic.Width, BitmapPic.Height, BitmapPic.HorizontalResolution, BitmapPic.VerticalResolution,
+                                           PixelFormats.Bgra32, Nothing, bitmapData.Scan0,
+                                           rect.Width * rect.Height * 4, bitmapData.Stride)
+                Result.Freeze()
+            Finally
+                BitmapPic.UnlockBits(bitmapData)
+            End Try
+        End SyncLock
+        If Key IsNot Nothing Then
+            TrimLocalCache()
+            LocalSourceCache(Key) = Result
+        End If
+        Return Result
     End Operator
     Public Shared Widening Operator CType(Image As System.Drawing.Bitmap) As MyBitmap
         If Image Is Nothing Then Return Nothing
@@ -71,6 +121,15 @@ Public Class MyBitmap
                     Cache.TryAdd(FilePathOrResourceName, Pic)
                 End If
             Else
+                '本地文件：先查缓存（键 = 路径 + 修改时间 + 大小），命中就直接共用已解码的位图
+                SourceKey = LocalFileKey(FilePathOrResourceName)
+                If SourceKey IsNot Nothing Then
+                    Dim Cached As MyBitmap = Nothing
+                    If LocalBitmapCache.TryGetValue(SourceKey, Cached) AndAlso Cached IsNot Nothing AndAlso Cached.Pic IsNot Nothing Then
+                        Pic = Cached.Pic
+                        Return
+                    End If
+                End If
                 '使用这种自己接管 FileStream 的方法加载才能解除文件占用
                 Using InputStream = FileUtils.ReadAsStream(FilePathOrResourceName)
                     '判断是否为 WebP 文件头
@@ -86,6 +145,10 @@ Public Class MyBitmap
                         Pic = New System.Drawing.Bitmap(InputStream)
                     End If
                 End Using
+                If SourceKey IsNot Nothing AndAlso Pic IsNot Nothing Then
+                    TrimLocalCache()
+                    LocalBitmapCache(SourceKey) = Me
+                End If
             End If
         Catch ex As Exception
             Pic = My.Application.TryFindResource(FilePathOrResourceName)
@@ -136,11 +199,13 @@ Public Class MyBitmap
     Public Function Clip(X As Integer, Y As Integer, Width As Integer, Height As Integer) As MyBitmap
         Dim bmp As New System.Drawing.Bitmap(Width, Height, Pic.PixelFormat)
         bmp.SetResolution(Pic.HorizontalResolution, Pic.VerticalResolution)
-        Using g As System.Drawing.Graphics = System.Drawing.Graphics.FromImage(bmp)
-            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor
-            g.TranslateTransform(-X, -Y)
-            g.DrawImage(Pic, New System.Drawing.Rectangle(0, 0, Pic.Width, Pic.Height))
-        End Using
+        SyncLock BitmapAccessLock '共享位图的 GDI+ 访问要串行
+            Using g As System.Drawing.Graphics = System.Drawing.Graphics.FromImage(bmp)
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor
+                g.TranslateTransform(-X, -Y)
+                g.DrawImage(Pic, New System.Drawing.Rectangle(0, 0, Pic.Width, Pic.Height))
+            End Using
+        End SyncLock
         Return bmp
     End Function
 

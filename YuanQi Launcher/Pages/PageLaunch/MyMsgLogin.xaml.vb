@@ -1,32 +1,40 @@
+''' <summary>
+''' 微软登录弹窗：只负责「把设备代码和状态显示给人看」，加上复制代码、重开网页、取消三个按钮。
+''' <para/>登录本身（申请代码、轮询令牌、收尾）都在 <see cref="MsLoginFlow"/> 里跑，
+''' 这个窗口关掉或界面出问题时不会把登录卡在半路。
+''' </summary>
 Public Class MyMsgLogin
-    Private Data As JObject
-    Private UserCode As String '需要用户在网页上输入的设备代码
-    Private DeviceCode As String '用于轮询的设备代码
-    Private Website As String '验证网页的网址
-
-#Region "弹窗"
 
     Private ReadOnly MyConverter As MyMsgBoxConverter
     Private ReadOnly Uuid As Integer = GetUuid()
+    Private ReadOnly Session As MsLoginSession
+    Private Timer As Windows.Threading.DispatcherTimer
+    Private LastStatus As String = ""
 
     Public Sub New(Converter As MyMsgBoxConverter)
         Try
             InitializeComponent()
-            Btn1.Name = Btn1.Name & GetUuid()
-            Btn2.Name = Btn2.Name & GetUuid()
-            Btn3.Name = Btn3.Name & GetUuid()
             MyConverter = Converter
+            Session = TryCast(Converter.Content, MsLoginSession)
             ShapeLine.StrokeThickness = GetWPFSize(1)
-            Data = Converter.Content
-            Init()
+            If Session Is Nothing Then
+                LabCaption.Text = "登录信息无效，请重新登录。"
+                Return
+            End If
+            LabCaption.Text =
+                $"请在浏览器里输入代码 {Session.UserCode} 并登录你的 Microsoft 账户。" & vbCrLf &
+                $"完成授权后这里会自动继续，不需要回来点任何东西。" & vbCrLf & vbCrLf &
+                $"如果浏览器没有自动打开，点「重新打开网页」；也可以用手机等任意设备打开 {Session.VerificationUri} 输入上面的代码。" & vbCrLf &
+                $"关掉本窗口会取消这次登录（代码 {Session.UserCode} 随之作废）。"
+            UpdateStatus()
         Catch ex As Exception
-            Logger.Error(ex, "登录弹窗初始化失败", LogBehavior.Toast)
+            Logger.Error(ex, "微软登录弹窗初始化失败", LogBehavior.Toast)
         End Try
     End Sub
 
     Private Sub Load(sender As Object, e As EventArgs) Handles MyBase.Loaded
         Try
-            '动画
+            'UI 初始化
             Opacity = 0
             AniStart(AaColor(FrmMain.PanMsg, Grid.BackgroundProperty, If(MyConverter.IsWarn, New MyColor(140, 80, 0, 0), New MyColor(90, 0, 0, 0)) - FrmMain.PanMsg.Background, 200), "PanMsg Background")
             AniStart({
@@ -34,12 +42,104 @@ Public Class MyMsgLogin
                 AaDouble(Sub(i) TransformPos.Y += i, -TransformPos.Y, 300, 60, New AniEaseOutBack(AniEasePower.Weak)),
                 AaDouble(Sub(i) TransformRotate.Angle += i, -TransformRotate.Angle, 300, 60, New AniEaseOutFluent(AniEasePower.Weak))
             }, "MyMsgBox " & Uuid)
-            '记录日志
-            Logger.Info($"登录弹窗：{LabTitle.Text}{vbCrLf}{LabCaption.Text}")
+            Logger.Info($"登录弹窗：{LabTitle.Text}（代码 {If(Session Is Nothing, "?", Session.UserCode)}）")
+            '会话状态由这里盯着刷新：登录流程在别的线程跑，不往界面上抛事件
+            Timer = New Windows.Threading.DispatcherTimer With {.Interval = New TimeSpan(0, 0, 0, 0, 250)}
+            AddHandler Timer.Tick, AddressOf OnTick
+            Timer.Start()
         Catch ex As Exception
-            Logger.Error(ex, "登录弹窗加载失败", LogBehavior.Toast)
+            Logger.Error(ex, "微软登录弹窗加载失败", LogBehavior.Toast)
         End Try
     End Sub
+
+    ''' <summary>每 250ms 同步一次状态；会话结束时把结果交回队列。</summary>
+    Private Sub OnTick(sender As Object, e As EventArgs)
+        Try
+            If Session Is Nothing Then
+                Finish(New Exception("登录信息无效，请重新登录。"))
+                Return
+            End If
+            UpdateStatus()
+            If Not Session.IsDone Then Return
+            Select Case Session.State
+                Case MsLoginState.Authorized
+                    '令牌由 MsLoginFlow 直接交回登录流程，这里只需要把弹窗收掉
+                    Finish(True)
+                Case MsLoginState.Failed
+                    Finish(Session.[Error])
+                Case Else
+                    Finish(New OperationCanceledException())
+            End Select
+        Catch ex As Exception
+            Logger.Warn(ex, "同步微软登录状态失败")
+        End Try
+    End Sub
+
+    Private Sub UpdateStatus()
+        If LabStatus Is Nothing OrElse Session Is Nothing Then Return
+        If Session.StatusText = LastStatus Then Return
+        LastStatus = Session.StatusText
+        LabStatus.Text = Session.StatusText
+    End Sub
+
+    '========== 按钮 ==========
+
+    ''' <summary>回车 / 「重新打开网页」：用系统浏览器打开授权页。</summary>
+    Public Sub Btn1_Click() Handles Btn1.Click
+        Try
+            If Session Is Nothing Then Return
+            OpenWebsiteExternal(Session.VerificationUri)
+        Catch ex As Exception
+            Logger.Warn(ex, "重新打开微软授权页失败")
+        End Try
+    End Sub
+
+    ''' <summary>「复制代码」。</summary>
+    Private Sub Btn2_Click(sender As Object, e As RoutedEventArgs) Handles Btn2.Click
+        Try
+            If Session Is Nothing Then Return
+            '静默复制：只把按钮文字变成「已复制」，不弹提示气泡
+            ClipboardSet(Session.UserCode, ShowSuccessHint:=False)
+            Btn2.Text = "已复制"
+        Catch ex As Exception
+            '剪贴板被别的程序占着时会失败，提示一下即可，不影响继续登录
+            Logger.Warn(ex, "复制微软登录代码失败")
+            Hint("复制失败，请手动记下代码", HintType.Red, False)
+        End Try
+    End Sub
+
+    ''' <summary>Esc / 「取消」：取消这次登录。</summary>
+    Public Sub Btn3_Click() Handles Btn3.Click
+        Try
+            Logger.Info("微软登录：用户在弹窗里点了取消")
+            Session?.Cancel()
+        Catch ex As Exception
+        End Try
+        Finish(New OperationCanceledException())
+    End Sub
+
+    '========== 收尾 ==========
+
+    ''' <summary>
+    ''' 结束弹窗并把结果交回 MyMsgBox 队列（队列靠 IsExited 才会处理下一个弹窗）。
+    ''' </summary>
+    Private Sub Finish(Result As Object)
+        Try
+            If Timer IsNot Nothing Then
+                Timer.Stop()
+                RemoveHandler Timer.Tick, AddressOf OnTick
+                Timer = Nothing
+            End If
+            If MyConverter IsNot Nothing AndAlso Not MyConverter.IsExited Then
+                MyConverter.IsExited = True
+                MyConverter.Result = Result
+            End If
+            Close()
+        Catch ex As Exception
+            Logger.Warn(ex, "关闭微软登录弹窗失败")
+        End Try
+    End Sub
+
     Private Sub Close()
         '动画
         AniStart({
@@ -56,105 +156,9 @@ Public Class MyMsgLogin
         }, "MyMsgBox " & Uuid)
     End Sub
 
-    '实现回车和 Esc 的接口（#4857）
-    Public Sub Btn1_Click() Handles Btn1.Click
-    End Sub
-    Public Sub Btn3_Click() Handles Btn3.Click
-        Finished(New OperationCanceledException)
-    End Sub
-
     Private Sub Drag(sender As Object, e As MouseButtonEventArgs) Handles PanBorder.MouseLeftButtonDown, LabTitle.MouseLeftButtonDown
         On Error Resume Next
         If e.GetPosition(ShapeLine).Y <= 2 Then FrmMain.DragMove()
-    End Sub
-
-#End Region
-
-    Private Sub Finished(Result As Object)
-        If MyConverter.IsExited Then Return
-        MyConverter.IsExited = True
-        MyConverter.Result = Result
-        RunInUi(AddressOf Close)
-        Thread.Sleep(200)
-        FrmMain.ShowWindowToTop()
-    End Sub
-
-    Private Sub Init()
-        UserCode = Data("user_code")
-        DeviceCode = Data("device_code")
-        Website = Data("verification_uri")
-        '设置 UI
-        LabTitle.Text = "登录 Minecraft"
-        LabCaption.Text =
-            $"登录网页将自动开启，请在网页中输入 {UserCode}（已自动复制）。" & vbCrLf & vbCrLf &
-            $"如果网络环境不佳，网页可能一直加载不出来，届时请使用加速器或 VPN 改善网络环境。" & vbCrLf &
-            $"你也可以用其他设备打开 {Website} 并输入上述代码。"
-        CustomEventService.SetEventData(Btn1, Website)
-        CustomEventService.SetEventData(Btn2, UserCode)
-        '启动工作线程
-        RunInNewThread(AddressOf WorkThread, "MyMsgLogin")
-    End Sub
-
-    Private Sub WorkThread()
-        Thread.Sleep(2000)
-        If MyConverter.IsExited Then Return
-        OpenWebsite(Website)
-        ClipboardSet(UserCode)
-        Thread.Sleep((Data("interval").ToObject(Of Integer) - 1) * 1000)
-        '轮询
-        Dim UnknownFailureCount As Integer = 0
-        Do While Not MyConverter.IsExited
-            Try
-                Dim Result = NetRequestByClient(
-                    "https://login.microsoftonline.com/consumers/oauth2/v2.0/token", HttpMethod.Post,
-                    Content:=
-                        "grant_type=urn:ietf:params:oauth:grant-type:device_code" & "&" &
-                        "client_id=" & OAuthClientId & "&" &
-                        "device_code=" & DeviceCode & "&" &
-                        "scope=XboxLive.signin%20offline_access",
-                    ContentType:="application/x-www-form-urlencoded",
-                    Timeout:=5000 + UnknownFailureCount * 5000,
-                    MakeLog:=False, RequireJson:=True)
-                '获取结果
-                Dim ResultJson As JObject = Result.DeserializeJson()
-                McLaunchLog($"令牌过期时间：{ResultJson("expires_in")} 秒")
-                Hint("网页登录成功！", HintType.Green)
-                Finished({ResultJson("access_token").ToString, ResultJson("refresh_token").ToString})
-                Return
-            Catch ex As Exception
-                '修改错误列表时，同时修改 ModLaunch.MsLoginStep1Refresh 中的对应代码
-                If TypeOf ex Is HttpRequestCodeException Then
-                    Dim Response = CType(ex, HttpRequestCodeException).Response
-                    If Response.Contains("authorization_declined") Then
-                        Finished(New Exception("$你拒绝了 缘启 申请的权限……"))
-                        Return
-                    ElseIf Response.Contains("expired_token") Then
-                        Finished(New Exception("$登录用时太长啦，重新试试吧！"))
-                        Return
-                    ElseIf Response.Contains("Account security interrupt") Then
-                        Finished(New Exception("$该账号由于安全问题无法登陆，请前往微软账户页获取更多信息。"))
-                        Return
-                    ElseIf Response.Contains("service abuse") Then
-                        Finished(New Exception("$非常抱歉，该账号已被微软封禁，无法登录。"))
-                        Return
-                    ElseIf Response.Contains("AADSTS70000") Then '可能不能判 “invalid_grant”，见 #269
-                        Finished(New RestartException)
-                        Return
-                    ElseIf Response.Contains("authorization_pending") Then
-                        Thread.Sleep(2000)
-                        Continue Do
-                    End If
-                End If
-                If UnknownFailureCount <= 2 Then
-                    UnknownFailureCount += 1
-                    Logger.Warn(ex, $"登录轮询第 {UnknownFailureCount} 次失败")
-                    Thread.Sleep(2000)
-                Else
-                    Finished(New Exception("登录轮询失败", ex))
-                    Return
-                End If
-            End Try
-        Loop
     End Sub
 
 End Class

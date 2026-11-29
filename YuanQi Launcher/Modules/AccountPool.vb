@@ -145,6 +145,66 @@ Public Module AccountPool
         TouchAccount(Ref) '选过就算最近使用
     End Sub
 
+    ''' <summary>
+    ''' 登录成功后把账户补进账户池，并设为当前账户。
+    ''' <para/>微软登录有几条路径不会写账户池：令牌还没过期时直接复用缓存、旧版本完全没写、
+    ''' 或者在登录页里登录完后没有任何地方去登记它。表现就是「网页提示登录成功，
+    ''' 账户池里却什么都没有」。这里统一兜一次，已经登记过的账户调用也安全（不会重复）。
+    ''' </summary>
+    ''' <param name="Type">登录方式。</param>
+    ''' <param name="Name">账户名（微软账户用 Minecraft 角色名，离线用玩家名，第三方用邮箱）。</param>
+    ''' <param name="Token">微软账户的 OAuth RefreshToken；留空时取刚保存的缓存。</param>
+    ''' <returns>是否成功登记并选中（账户名为空、或拿不到令牌时返回 False）。</returns>
+    Public Function EnsureLoginAccount(Type As McLoginType, Name As String, Optional Token As String = Nothing) As Boolean
+        Try
+            Name = If(Name, "").Trim()
+            If Name = "" Then Return False
+            If Type = McLoginType.Ms Then
+                Dim MsJson As JObject = Settings.Get(Of String)("LoginMsJson").DeserializeJson()
+                If MsJson Is Nothing Then MsJson = New JObject
+                Dim Fresh As String = If(Token, "").Trim()
+                If Fresh = "" Then Fresh = Settings.Get(Of String)("CacheMsV2OAuthRefresh").Trim()
+                Dim Old As String = ""
+                If MsJson(Name) IsNot Nothing Then Old = If(MsJson(Name).ToString(), "").Trim()
+                If Fresh <> "" Then
+                    If Fresh <> Old Then MsJson(Name) = Fresh
+                ElseIf Old = "" Then
+                    '一个令牌都没有：登记了也登不进游戏，不如不写，交给调用方提示
+                    Return False
+                End If
+                Settings.Set("LoginMsJson", MsJson.ToString(Newtonsoft.Json.Formatting.None))
+            End If
+            Dim Ref As New AccountRef With {.Type = Type, .Name = Name}
+            '写进去还得读得出来才算数（例如令牌为空时 AccountExists 也会跟着失败）
+            If Not AccountExists(Ref) Then Return False
+            SetVersionAccount(Ref)
+            Return True
+        Catch ex As Exception
+            Logger.Warn(ex, $"登记登录后的账户失败（{Type}｜{Name}）")
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 账户池发生变化（新增/切换/删除）后刷新界面：主页账户卡片、账户列表。
+    ''' <paramref name="HintText"/> 非空时顺带弹一句提示。可在任意线程调用。
+    ''' </summary>
+    Public Sub NotifyAccountsChanged(Optional HintText As String = "")
+        Try
+            RunInUi(
+            Sub()
+                Try
+                    If HintText <> "" Then Hint(HintText, HintType.Green)
+                    If FrmLaunchLeft IsNot Nothing Then FrmLaunchLeft.RefreshHomeInfo()
+                Catch ex As Exception
+                    Logger.Warn(ex, "刷新账户界面失败")
+                End Try
+            End Sub)
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新账户界面失败")
+        End Try
+    End Sub
+
     ''' <summary>清除当前版本的选中账户。</summary>
     Public Sub ClearVersionAccount()
         If McInstanceSelected Is Nothing Then Return

@@ -1,4 +1,4 @@
-'由于包含加解密等安全信息，本文件中的部分代码已被删除
+﻿'由于包含加解密等安全信息，本文件中的部分代码已被删除
 
 Friend Module ModSecret
 
@@ -6,8 +6,8 @@ Friend Module ModSecret
     Public Const VersionBranchMain As String = "OpenSource"
     '在开源版的注册表与常规版的注册表隔离，以防数据冲突
     Public Const RegFolder As String = "YQL"
-    '用于微软登录的 ClientId：优先「设置 → 高级 → 微软登录」里填的值，
-    '其次环境变量 YQL_MS_CLIENT_ID，最后是内置默认值（缘启自己的 Azure 应用）
+    '用于微软登录的 ClientId：优先隐藏入口保存的加密凭据，
+    '其次「设置 → 高级 → 微软登录」里手工填的值，再次环境变量，最后是内置默认值。
     Public Const DefaultOAuthClientId As String = ""
     ''' <summary>
     ''' 「怎么获取微软登录的客户端 ID」教程地址（正文见仓库 docs\微软登录-获取ClientID.md）。
@@ -15,6 +15,13 @@ Friend Module ModSecret
     Public Const MsClientIdGuideUrl As String = "https://github.com/YuanzaiC/YuanQi-Launcher/blob/main/docs/%E5%BE%AE%E8%BD%AF%E7%99%BB%E5%BD%95-%E8%8E%B7%E5%8F%96ClientID.md"
     Public ReadOnly Property OAuthClientId As String
         Get
+            Try
+                ModHiddenSetup.MigrateLegacyCredentialsIfNeeded()
+                Dim FromHidden As String = ModHiddenCredentials.HiddenOAuthClientId
+                If Not String.IsNullOrWhiteSpace(FromHidden) Then Return FromHidden.Trim()
+            Catch ex As Exception
+                Logger.Warn(ex, "读取隐藏的微软登录 ClientId 失败")
+            End Try
             Try
                 Dim FromSetting As String = Settings.Get(Of String)("LaunchOAuthClientId")
                 If Not String.IsNullOrWhiteSpace(FromSetting) Then Return FromSetting.Trim()
@@ -30,9 +37,16 @@ Friend Module ModSecret
         End Get
     End Property
     'CurseForge API Key
-    ''' <summary>CurseForge 的 API Key：优先设置页里填的，其次环境变量，最后为空（为空时 CurseForge 会 403）。</summary>
+    ''' <summary>CurseForge 的 API Key：优先隐藏入口保存的加密凭据，其次设置页手工值，再次环境变量，最后为空。</summary>
     Public ReadOnly Property CurseForgeAPIKey As String
         Get
+            Try
+                ModHiddenSetup.MigrateLegacyCredentialsIfNeeded()
+                Dim FromHidden As String = ModHiddenCredentials.HiddenCurseForgeApiKey
+                If Not String.IsNullOrWhiteSpace(FromHidden) Then Return FromHidden.Trim()
+            Catch ex As Exception
+                Logger.Warn(ex, "读取隐藏的 CurseForge API Key 失败")
+            End Try
             Try
                 Dim FromSetting As String = Settings.Get(Of String)("ToolCurseForgeApiKey")
                 If Not String.IsNullOrWhiteSpace(FromSetting) Then Return FromSetting.Trim()
@@ -41,6 +55,32 @@ Friend Module ModSecret
             End Try
             Try
                 Dim FromEnv As String = Environment.GetEnvironmentVariable("YQL_CURSEFORGE_API_KEY")
+                If Not String.IsNullOrWhiteSpace(FromEnv) Then Return FromEnv.Trim()
+            Catch
+            End Try
+            Return ""
+        End Get
+    End Property
+
+    '微软翻译 API Key
+    ''' <summary>微软翻译 API Key：优先隐藏入口保存的加密凭据，其次设置页手工值，再次环境变量，最后为空。</summary>
+    Public ReadOnly Property TranslatorApiKey As String
+        Get
+            Try
+                ModHiddenSetup.MigrateLegacyCredentialsIfNeeded()
+                Dim FromHidden As String = ModHiddenCredentials.HiddenTranslatorApiKey
+                If Not String.IsNullOrWhiteSpace(FromHidden) Then Return FromHidden.Trim()
+            Catch ex As Exception
+                Logger.Warn(ex, "读取隐藏的微软翻译 API Key 失败")
+            End Try
+            Try
+                Dim FromSetting As String = Settings.Get(Of String)("ToolTranslatorApiKey")
+                If Not String.IsNullOrWhiteSpace(FromSetting) Then Return FromSetting.Trim()
+            Catch ex As Exception
+                Logger.Warn(ex, "读取微软翻译 API Key 设置失败")
+            End Try
+            Try
+                Dim FromEnv As String = Environment.GetEnvironmentVariable("YQL_TRANSLATOR_API_KEY")
                 If Not String.IsNullOrWhiteSpace(FromEnv) Then Return FromEnv.Trim()
             Catch
             End Try
@@ -234,7 +274,7 @@ Friend Module ModSecret
                 Color8 = PaletteCreamLight
                 ColorBg0 = PaletteLine
                 ColorBg1 = PaletteCreamSoft
-                Logger.Info("国庆期间：已切换为绛红/故宫红色板（暗红 + 米白 + 朱红/金点缀）")
+                Logger.Trace("国庆期间：已切换为绛红/故宫红色板（暗红 + 米白 + 朱红/金点缀）")
             ElseIf IsSpringFestival Then
                 '暖墨色文字
                 Color1 = PaletteSpringInk
@@ -249,7 +289,7 @@ Friend Module ModSecret
                 Color8 = PaletteSpringCream2
                 ColorBg0 = PaletteSpringLine
                 ColorBg1 = PaletteSpringCream2
-                Logger.Info("春节期间：已切换为暖红/灯火色板（暖红 + 米白 + 暖金点缀）")
+                Logger.Trace("春节期间：已切换为暖红/灯火色板（暖红 + 米白 + 暖金点缀）")
             End If
             '页面表面：节日期间用米白，其余保持纯白
             Try
@@ -293,7 +333,7 @@ Friend Module ModSecret
             OnAccentColor = If(WhiteRatio >= InkRatio, New MyColor(255, 255, 255), New MyColor(43, 43, 43))
             Application.Current.Resources("ColorBrushOnAccent") = New SolidColorBrush(OnAccentColor)
             Application.Current.Resources("ColorObjectOnAccent") = CType(OnAccentColor, Color)
-            Logger.Info($"填充色文字：强调色 {AccentColor}，白字对比度 {WhiteRatio:0.00}，墨字对比度 {InkRatio:0.00} → 选用 {(If(WhiteRatio >= InkRatio, "白色", "墨色"))}")
+            Logger.Trace($"填充色文字：强调色 {AccentColor}，白字对比度 {WhiteRatio:0.00}，墨字对比度 {InkRatio:0.00} → 选用 {(If(WhiteRatio >= InkRatio, "白色", "墨色"))}")
             Application.Current.Resources("ColorBrush1") = New SolidColorBrush(Color1)
             Application.Current.Resources("ColorBrush2") = New SolidColorBrush(Color2)
             Application.Current.Resources("ColorBrush3") = New SolidColorBrush(Color3)
@@ -360,16 +400,44 @@ Friend Module ModSecret
             Catch ex As Exception
                 Logger.Warn(ex, "更新标题徽章配色失败")
             End Try
+            '页面里「先取资源色再自己填色」的地方（日历热度块、种子地图的开关与列表）不会跟着资源自动变，
+            '这里顺手通知它们重建一次，用户换完主题立刻就能看到新颜色
+            QueueThemePageRefresh()
         End Sub)
     End Sub
-    Friend Sub ThemeCheckAll(EffectSetup As Boolean)
+
+    ''' <summary>主题配色刷新请求的次数：只有最后一次生效，拖动 HSL 滑条时不会每一帧都重建页面。</summary>
+    Private ThemePageRefreshTick As Integer = 0
+
+    ''' <summary>
+    ''' 换主题后让各页面把「按主题色自己填上去」的部分重建一遍。
+    ''' 拖动自定义色相 / 饱和度滑条时会连续触发，这里做 220ms 的静默去抖，只重建最后那一次。
+    ''' </summary>
+    Private Sub QueueThemePageRefresh()
+        ThemePageRefreshTick += 1
+        Dim MyTick As Integer = ThemePageRefreshTick
+        RunInNewThread(
+        Sub()
+            Thread.Sleep(220)
+            If MyTick <> ThemePageRefreshTick Then Return
+            RunInUi(
+            Sub()
+                If MyTick <> ThemePageRefreshTick Then Return
+                Try
+                    If FrmLaunchLeft IsNot Nothing Then FrmLaunchLeft.RefreshThemeColors()
+                Catch ex As Exception
+                    Logger.Warn(ex, "通知主页刷新配色失败")
+                End Try
+                Try
+                    If FrmMain IsNot Nothing AndAlso TypeOf FrmMain.PageRight Is PageSeedMap Then
+                        CType(FrmMain.PageRight, PageSeedMap).RefreshThemeColors()
+                    End If
+                Catch ex As Exception
+                    Logger.Warn(ex, "通知种子地图刷新配色失败")
+                End Try
+            End Sub)
+        End Sub, "Theme Page Refresh", ThreadPriority.BelowNormal)
     End Sub
-    Friend Function ThemeCheckOne(Id As Integer) As Boolean
-        Return True
-    End Function
-    Friend Function ThemeUnlock(Id As Integer, Optional ShowDoubleHint As Boolean = True, Optional UnlockHint As String = Nothing) As Boolean
-        Return False
-    End Function
 
 #End Region
 
@@ -395,18 +463,6 @@ Friend Module ModSecret
 
 #End Region
 
-#Region "联网配置"
-
-    ''' <summary>
-    ''' 联网获取的配置信息。
-    ''' 若获取失败或仍在获取中，可能为 Nothing。
-    ''' </summary>
-    Public ServerConfig As JObject
-
-    Public ServerLoader As New LoaderTask(Of Integer, Integer)("YQL 配置更新", Sub() Logger.Info("该版本中不包含更新通知功能……"), Priority:=ThreadPriority.BelowNormal) With
-        {.ReloadTimeout = 1000 * 60 * 60} '超时 1 小时
-
-#End Region
 
 #Region "赞助等级"
 

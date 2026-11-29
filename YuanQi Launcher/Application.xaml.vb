@@ -85,15 +85,12 @@ Public Class Application
             '核心初始化
             MeloongCore.Main.Init("YQL")
             MeloongCore.Wpf.Main.Init()
-            '绿色便携化：先把注册表与 %AppData% 里的历史数据搬进程序目录，必须早于任何 Settings 读取
-            ModPortable.MigrateToPortable()
             If Not (e.Args.Contains("--update") OrElse e.Args.Contains("--gpu") OrElse e.Args.Contains("--memory")) Then '若是通过命令行调用，则不检查单例、不轮换日志（#9137）
                 WaitingMutex(e)
                 '不再使用系统级 SplashScreen（那张单独飘在屏幕中央的小图标）：
                 '开屏视觉统一交给主窗口里的白色覆盖层 + 卡片（UiLauncherSplash），
                 '否则会出现"一个小图标 → 又一张卡片"的重复观感。
                 Logger.Instance = New PclLogger With {.logFolder = Paths.BaseThenName, .MinLevel = If(ModeDebug, LogLevel.Trace, LogLevel.Info)}
-                ModPortable.FlushMigrationLog()
             End If
             '记录命令行参数，便于排查快捷方式参数（如 -egg）是否真的传进来了
             Try
@@ -109,7 +106,6 @@ Public Class Application
             '多核 JIT：记录启动期 JIT 热点，下次启动由后台线程并行编译，加快热启动
             Try
                 '热点文件也放程序目录（原先在 %AppData%\YQL，便携版不留外部文件）
-                DirectoryUtils.Create(Paths.Base & "YQL\")
                 System.Runtime.ProfileOptimization.SetProfileRoot(Paths.Base & "YQL\")
                 System.Runtime.ProfileOptimization.StartProfile("JitProfileStartup")
             Catch ex As Exception
@@ -205,22 +201,7 @@ Public Class Application
             Catch ex As Exception
                 MyMsgBox("缘启无法访问缓存文件夹，可能导致程序出错或无法正常使用！" & vbCrLf & vbCrLf & "错误原因：" & ex.GetDisplay(True), "缓存文件夹不可用")
             End Try
-            DirectoryUtils.Create(PathTemp & "Cache\")
             DirectoryUtils.Create(PathCache)
-            '把旧版留在临时目录的缓存搬过来，避免升级后第一次还要重新算一遍
-            For Each CacheName In {"ModHash.ini", "LocalMod.json"}
-                Try
-                    Dim OldPath As String = PathTemp & "Cache\" & CacheName
-                    Dim NewPath As String = PathCache & CacheName
-                    If Not FileUtils.Exists(NewPath) AndAlso FileUtils.Exists(OldPath) Then
-                        FileUtils.Copy(OldPath, NewPath)
-                        Logger.Info($"已迁移旧缓存：{CacheName}")
-                    End If
-                Catch ex As Exception
-                    Logger.Warn(ex, $"迁移旧缓存失败：{CacheName}")
-                End Try
-            Next
-            DirectoryUtils.Create(Paths.Base & "YQL\")
             '设置网络配置默认值
             ServicePointManager.Expect100Continue = False
             ServicePointManager.DefaultConnectionLimit = 10000
@@ -368,20 +349,16 @@ Public Class Application
             Dim LazyAssembly = LoadedAssemblies.GetOrAdd(Prefix, Function(p) New Lazy(Of Assembly)(
             Function()
                 Dim LoadedAssembly = Assembly.Load(DirectCast(My.Resources.ResourceManager.GetObject(p), Byte()))
-                If p = "Imazen.WebP" Then ExtractLibwebp() 'WebP 特判
+                If p = "Imazen.WebP" Then PrepareLibwebp() 'WebP 特判
                 Return LoadedAssembly
             End Function, LazyThreadSafetyMode.ExecutionAndPublication))
             Return LazyAssembly.Value
         End Function
     End Sub
-    Private Shared Sub ExtractLibwebp() '这个方法会调用 ModBase，进而调用 MeloongCore，所以不能放在 New 里
-        SetDllDirectory(PathUtils.RemoveSlashSuffix(PathPure.Value))
-        Try
-            ExtractResources(PathPure.Value & "libwebp.dll", "libwebp64")
-        Catch ex As Exception
-            Logger.Warn(ex, "写入 libwebp.dll 失败") '防止同时加载多个图片时，同时写入文件导致文件占用，进而导致崩溃
-        End Try
+    Private Shared Sub PrepareLibwebp()
+        SetDllDirectory(PathUtils.RemoveSlashSuffix(Paths.Base))
     End Sub
+
     Private Declare Function SetDllDirectory Lib "kernel32" Alias "SetDllDirectoryA" (lpPathName As String) As Boolean
 
     '控件模板事件

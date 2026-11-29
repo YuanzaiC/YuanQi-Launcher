@@ -109,7 +109,7 @@ Retry:
                 If Age.TotalDays < MaxAgeDays Then
                     Dim Cached As String = FileUtils.ReadAsString(CacheFile)
                     If Not String.IsNullOrWhiteSpace(Cached) Then
-                        Logger.Info($"命中接口缓存（{Math.Round(Age.TotalHours, 1)} 小时前）：{Url}")
+                        Logger.Trace($"命中接口缓存（{Math.Round(Age.TotalHours, 1)} 小时前）：{Url}")
                         Return Cached
                     End If
                 End If
@@ -124,6 +124,7 @@ Retry:
             Try
                 DirectoryUtils.Create(IO.Path.GetDirectoryName(CacheFile))
                 FileUtils.Write(CacheFile, Result)
+                CacheManager.NoteNetCacheWrite()
             Catch ex As Exception
                 Logger.Warn(ex, $"写入接口缓存失败：{Url}")
             End Try
@@ -215,7 +216,7 @@ RequestFinished:
     ''' 不建议用于下载大文件。
     ''' </summary>
     Public Sub NetDownloadByClient(Url As String, LocalPath As String, Optional SimulateBrowserHeaders As Boolean = False)
-        Logger.Info($"通过网络请求直接下载小文件：{Url} → {LocalPath}")
+        Logger.Trace($"通过网络请求直接下载小文件：{Url} → {LocalPath}")
         Dim RetryCount As Integer = 0
 Retry:
         Try

@@ -8,12 +8,49 @@ Public Class FormMain
 
     '更新日志
     Private Sub ShowUpdateLog(LastVersion As Integer)
+        '全新安装 / 还没走完新手引导：这次是「安装」而不是「更新」，一律不弹更新公告。
+        '否则不但会冒出「缘启已更新至 …」这种把装新软件说成升级的提示，还会把首次引导顶掉。
+        If IsFirstUseRun OrElse ModGuide.ShouldAutoStart() Then
+            Try : ModTools.ConsumeUpdateNotes() : Catch : End Try '顺手清掉残留的说明，免得下次误弹
+            Logger.Info("首次使用：跳过更新公告")
+            Return
+        End If
         '优先用这次更新时存下来的发布说明：更新完成后的第一次启动会读到它
         If ShowReleaseNotesLog() Then Return
         Dim FeatureCount As Integer = 0, BugCount As Integer = 0
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
         '统计更新日志条目
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 423 Then 'Release 2.15.4.2
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "新增：下载页社区资源支持微软翻译，默认关闭；名称和详情可分别设置为全部翻译、只翻译鼠标悬浮项、翻译非鼠标悬浮项或不翻译"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "优化：翻译优先处理可见资源的标题，再处理详情；等待结果时在英文内容末尾显示旋转加载图标，并加入内存与本地缓存"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "优化：下载或导入整合包完成后自动切换到新版本；版本收藏改为局部更新，不再重载整个页面"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "新增：版本管理中的版本可直接打开所在文件夹"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：移除启动阶段无实际作用的注册表与旧数据迁移检查，以及重复文件扫描，减少无效文件操作"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "修复：陶瓦联机取消联机或关闭启动器后仍残留后台进程"))
+            End If
+            If LastVersion < 421 Then 'Release 2.15.4.1
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "重构微软登录流程：设备代码申请、等待授权、取令牌、登记账户由同一处统一负责，登录弹窗只负责显示和按钮，界面出问题不会再让登录卡在半路"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "修复：微软登录网页显示已授权、启动器里却没有账户；现在只要拿到了授权结果，就一定会完成剩下的登录步骤并把账户加进账户池"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "新增：微软登录直接在启动器内置网页里完成——网页顶部显示设备代码与「复制代码」，登录完成后变成「已完成登录 / 返回启动器」，不用再对着弹出的登录框来回切换"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：登录成功后账户自动入池并设为当前账户，只在「这次登录带来了新账户」时提示，日常开游戏不会再弹「已添加账户」"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "修复：微软账户列表里只要有一个账号读取失败，就会把已保存的全部微软账号清空"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "优化：登录弹窗会实时显示当前状态（等待授权 / 网络返回不完整 / 已拿到令牌），每一步都写进运行日志"))
+            End If
+            If LastVersion < 419 Then 'Release 2.15.4.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "优化：指令查询的数据改为随启动器一起发布的内置数据，没装游戏、没有版本文件也能直接查（物品、方块、实体、音效等一万多条）"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "修复：换主题后联机页「创建房间」的底色、游玩日历的色块、种子地图的开关与列表配色不跟着变，要再点一下才刷新"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "修复：全新安装第一次启动会弹出「缘启已更新至 …」公告，还会把新手引导顶掉"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "修复：全新安装时主页账号位置显示成「离线账户」，看起来像已经自动建好了账号，现在显示「点击注册账号」并正常出现新手引导"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "删除：工具箱 · 更多里的「清理垃圾」入口（清理功能在「设置 · 通用 · 缓存」里）"))
+            End If
+            If LastVersion < 416 Then 'Release 2.15.3.1
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "新增：设置 · 通用新增「缓存」卡片，按类别显示各类缓存占用了多少，可以单独清理，也可以一次全清"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "新增：版本管理页右上角新增「批量归档」，自动挑出 60 天以上没玩过的版本，勾选后一次压完"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：清理日志与崩溃报告并入缓存卡片，归档入口挪到版本管理页，设置与体检的按钮排成一行"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "优化：精简运行日志，正常使用不再刷大量无用记录，日志文件小了很多"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(1, "优化：联网数据缓存超过 50 MB 时自动清掉最久没用过的部分"))
+            End If
             If LastVersion < 414 Then 'Release 2.15.3.0
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "新增：检查到新版本改为弹窗提示，可直接下载并静默安装，装完自动重启"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "新增：更新完成后第一次启动会弹出本次的更新日志"))
@@ -122,6 +159,33 @@ Public Class FormMain
             '3：BUG+ IMP* FEAT-
             '2：BUG* IMP-
             '1：BUG-
+            If LastVersion < 424 Then 'Snapshot 2.15.4.2
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "新增：社区资源微软翻译，支持名称与详情独立模式、可见项优先、加载动画和本地缓存"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "优化：新下载或导入的版本自动选中；收藏版本不再重载页面；版本可直接打开文件夹"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：移除启动阶段无意义的迁移与重复扫描，并修复联机进程残留"))
+            End If
+            If LastVersion < 422 Then 'Snapshot 2.15.4.1
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "重构微软登录流程：设备代码申请、等待授权、取令牌、登记账户由同一处统一负责，登录弹窗只负责显示和按钮，界面出问题不会再让登录卡在半路"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "修复：微软登录网页显示已授权、启动器里却没有账户；现在只要拿到了授权结果，就一定会完成剩下的登录步骤并把账户加进账户池"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "新增：微软登录直接在启动器内置网页里完成——网页顶部显示设备代码与「复制代码」，登录完成后变成「已完成登录 / 返回启动器」，不用再对着弹出的登录框来回切换"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：登录成功后账户自动入池并设为当前账户，只在「这次登录带来了新账户」时提示，日常开游戏不会再弹「已添加账户」"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "修复：微软账户列表里只要有一个账号读取失败，就会把已保存的全部微软账号清空"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "优化：登录弹窗会实时显示当前状态（等待授权 / 网络返回不完整 / 已拿到令牌），每一步都写进运行日志"))
+            End If
+            If LastVersion < 420 Then 'Snapshot 2.15.4.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "优化：指令查询的数据改为随启动器一起发布的内置数据，没装游戏、没有版本文件也能直接查（物品、方块、实体、音效等一万多条）"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "修复：换主题后联机页「创建房间」的底色、游玩日历的色块、种子地图的开关与列表配色不跟着变，要再点一下才刷新"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "修复：全新安装第一次启动会弹出「缘启已更新至 …」公告，还会把新手引导顶掉"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "修复：全新安装时主页账号位置显示成「离线账户」，看起来像已经自动建好了账号，现在显示「点击注册账号」并正常出现新手引导"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "删除：工具箱 · 更多里的「清理垃圾」入口（清理功能在「设置 · 通用 · 缓存」里）"))
+            End If
+            If LastVersion < 417 Then 'Snapshot 2.15.3.1
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "新增：设置 · 通用新增「缓存」卡片，按类别显示各类缓存占用了多少，可以单独清理，也可以一次全清"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "新增：版本管理页右上角新增「批量归档」，自动挑出 60 天以上没玩过的版本，勾选后一次压完"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：清理日志与崩溃报告并入缓存卡片，归档入口挪到版本管理页，设置与体检的按钮排成一行"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "优化：精简运行日志，正常使用不再刷大量无用记录，日志文件小了很多"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(1, "优化：联网数据缓存超过 50 MB 时自动清掉最久没用过的部分"))
+            End If
             If LastVersion < 415 Then 'Snapshot 2.15.3.0
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "新增：检查到新版本改为弹窗提示，可直接下载并静默安装，装完自动重启"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "新增：更新完成后第一次启动会弹出本次的更新日志"))
@@ -324,6 +388,8 @@ Public Class FormMain
     ''' </summary>
     Private Function ShowReleaseNotesLog() As Boolean
         Try
+            '兜底：首次使用时不走这条路径（调用方已经挡过一层）
+            If IsFirstUseRun OrElse ModGuide.ShouldAutoStart() Then Return False
             Dim Notes = ModTools.ConsumeUpdateNotes()
             If Notes Is Nothing Then Return False
             Dim NotesVersion As String = If(Notes?("version")?.ToString(), VersionBaseName).Trim()
@@ -353,6 +419,32 @@ Public Class FormMain
 
     '窗口加载
     Private IsWindowLoadFinished As Boolean = False
+    ''' <summary>本次启动是不是「全新安装后的第一次启动」——即这个程序目录以前没跑过启动器。</summary>
+    Private IsFirstUseRun As Boolean = False
+
+    ''' <summary>
+    ''' 全新安装时把「首次使用」相关的记录清掉：新用户第一次打开一定要看到新手引导。
+    ''' 这些键有可能是随程序目录一起被带过来的（整个文件夹拷到新机器、或者装到了一个
+    ''' 曾经留有旧配置的目录），而版本记录为空就说明这台机器上没人真正用过启动器，
+    ''' 此时清掉不会误伤任何人。
+    ''' </summary>
+    Private Sub ResetFirstUseFlags()
+        Try
+            Logger.Info("全新安装：重置首次使用引导记录，保证新手引导会出现")
+            '四次写入合并成一次落盘：每次 Settings.Set 都会把整份 Setup.ini 重写一遍，没必要写四遍
+            IniSuspendWrites()
+            Try
+                Settings.Set("GuideFinished", False)
+                Settings.Set("GuideTourStarted", False)
+                Settings.Set("GuideTourFinished", False)
+                Settings.Set("SystemGuideVersion", 0)
+            Finally
+                IniResumeWrites()
+            End Try
+        Catch ex As Exception
+            Logger.Warn(ex, "重置首次使用引导记录失败")
+        End Try
+    End Sub
     Public Sub New()
         ApplicationStartTick = GetTimeMs()
         '窗体参数初始化
@@ -361,6 +453,10 @@ Public Class FormMain
         '开启“主页苏醒动画”时会在动画前同步构建（动画本身盖住构建耗时）
         '版本号改变
         Dim LastVersion As Integer = Settings.Get(Of Integer)("SystemLastVersionReg")
+        '这个目录从来没跑过启动器（版本记录是空的）→ 这次是「安装」，不是「更新」。
+        '顺便把可能被一起带过来的「新手引导已完成」清掉：新用户第一次打开一定要看到引导。
+        IsFirstUseRun = LastVersion <= 0
+        If IsFirstUseRun Then ResetFirstUseFlags()
         If LastVersion < VersionCode Then
             '触发升级
             UpgradeSub(LastVersion)
@@ -382,7 +478,6 @@ Public Class FormMain
             End If
         End If
         '刷新主题
-        ThemeCheckAll(False)
         ThemeRefresh(Settings.Get(Of Integer)("UiLauncherTheme"))
         '注册拖拽事件（不能直接加 Handles，否则没用；#6340）
         [AddHandler](DragDrop.DragEnterEvent, New DragEventHandler(AddressOf HandleDrag), handledEventsToo:=True)
@@ -456,6 +551,8 @@ Public Class FormMain
     ''' <summary>是否处于"关闭分层窗口以启用硬件加速"模式：布局上的 8px 内缩要一并去掉。</summary>
     Private AccelWindowMode As Boolean = False
     Private AccelModeHooked As Boolean = False
+    ''' <summary>上次实际应用到的「硬件加速窗口模式」设置值；值没变时不必把整套窗口设置再套一遍。</summary>
+    Private _AccelModeApplied As Nullable(Of Boolean) = Nothing
 
     ''' <summary>窗口句柄创建后，把系统边框样式摘掉——那圈黑边就是它画的。</summary>
     Private Sub AccelMode_StripFrame(sender As Object, e As EventArgs)
@@ -479,7 +576,7 @@ Public Class FormMain
             Try
                 Dim RoundCorners As Integer = 2 'DWMWCP_ROUND
                 Dim Result As Integer = DwmSetWindowAttribute(H, DWMWA_WINDOW_CORNER_PREFERENCE, RoundCorners, 4)
-                If Result <> 0 Then Logger.Info("当前系统不支持窗口圆角（需要 Windows 11 及以上）")
+                If Result <> 0 Then Logger.Trace("当前系统不支持窗口圆角（需要 Windows 11 及以上）")
             Catch ex As Exception
             End Try
             '摘掉边框后客户区变大（多出边框那一圈），WPF 默认要等下一次布局才把内容铺满，
@@ -502,20 +599,13 @@ Public Class FormMain
     ''' <summary>Show 之前按配置文件里的 WindowWidth/Height/Left/Top 摆好窗口，避免启动时窗口跳动闪出阴影。</summary>
     Private Sub ApplySavedWindowGeometry()
         Try
-            Dim IniPath As String = Paths.Base & "YQL\Setup.ini"
-            If Not IO.File.Exists(IniPath) Then Return
+            '走 ReadIni（有内存缓存）：这里以前自己 ReadAllLines 整份读一遍，
+            '紧接着 ApplyWindowAccelerationMode 又整份读一遍，同一个文件在启动时被读两次。
             Dim W As Integer = 0, H As Integer = 0, L As Integer = 0, T As Integer = 0
-            For Each Line As String In IO.File.ReadAllLines(IniPath)
-                Dim S As String = Line.Trim()
-                Dim C As Integer = S.IndexOf(":"c)
-                If C <= 0 Then Continue For
-                Select Case S.Substring(0, C).Trim()
-                    Case "WindowWidth" : Integer.TryParse(S.Substring(C + 1).Trim(), W)
-                    Case "WindowHeight" : Integer.TryParse(S.Substring(C + 1).Trim(), H)
-                    Case "WindowLeft" : Integer.TryParse(S.Substring(C + 1).Trim(), L)
-                    Case "WindowTop" : Integer.TryParse(S.Substring(C + 1).Trim(), T)
-                End Select
-            Next
+            Integer.TryParse(ReadIni("Setup", "WindowWidth", ""), W)
+            Integer.TryParse(ReadIni("Setup", "WindowHeight", ""), H)
+            Integer.TryParse(ReadIni("Setup", "WindowLeft", ""), L)
+            Integer.TryParse(ReadIni("Setup", "WindowTop", ""), T)
             If W >= MinWidth AndAlso W <= 20000 Then Width = W
             If H >= MinHeight AndAlso H <= 20000 Then Height = H
             If L <> 0 OrElse T <> 0 Then
@@ -537,23 +627,20 @@ Public Class FormMain
     ''' 必须在窗口 Show 之前设置，所以放在构造函数里；需重启生效。
     ''' </summary>
     Private Sub ApplyWindowAccelerationMode()
+        Dim Accel As Boolean = False
         Try
-            '设置是 Loaded 后才从磁盘加载的，构造函数里 Settings.Get 只会拿到默认值。
-            '所以这里直接按文本读配置文件（不依赖 ReadIni 的缓存与路径推断），并写诊断日志。
+            '这里要拿到"磁盘上的真值"，所以走 ReadIni（有内存缓存），不再自己整份读文件——
+            '同一个文件在构造函数里以前被 ReadAllLines 读了两遍（这份 + ApplySavedWindowGeometry）。
             Dim IniPath As String = Paths.Base & "YQL\Setup.ini"
-            Dim Accel As Boolean = False
             Dim RawVal As String = "(文件不存在)"
             Try
                 If IO.File.Exists(IniPath) Then
                     RawVal = "(未找到键)"
-                    For Each IniLine As String In IO.File.ReadAllLines(IniPath)
-                        Dim Trimmed As String = IniLine.Trim()
-                        If Trimmed.StartsWith("UiWindowAccelerated:", StringComparison.OrdinalIgnoreCase) Then
-                            RawVal = Trimmed.Substring(Trimmed.IndexOf(":"c) + 1).Trim()
-                            Accel = RawVal.Equals("True", StringComparison.OrdinalIgnoreCase)
-                            Exit For
-                        End If
-                    Next
+                    Dim IniVal As String = ReadIni("Setup", "UiWindowAccelerated", "")
+                    If IniVal <> "" Then
+                        RawVal = IniVal
+                        Accel = IniVal.Trim().Equals("True", StringComparison.OrdinalIgnoreCase)
+                    End If
                 End If
             Catch ex As Exception
                 RawVal = "(读取异常)"
@@ -564,7 +651,13 @@ Public Class FormMain
                 Catch ex As Exception
                 End Try
             End If
-            If Not Accel Then Return
+            If Not Accel Then
+                _AccelModeApplied = False
+                Return
+            End If
+            '已经按同一个设置值应用过就不再重来：Loaded 之后那次 ApplicationIdle 兜底调用
+            '存在的意义是"万一构造期读到的是默认值"，值真的变了才会重新应用一遍。
+            If _AccelModeApplied.HasValue AndAlso _AccelModeApplied.Value = Accel AndAlso AccelWindowMode Then Return
             AccelWindowMode = True
             'AllowsTransparency 只能在窗口句柄创建前设置，之后设置会抛异常；单独用 Try 包住，
             '不能让它把后面的背景/边距/WindowChrome 一起跳过（否则会出现黑边）
@@ -630,6 +723,7 @@ Public Class FormMain
         End Try
             '布局里的裁剪矩形按 8px 内缩计算，这里立刻重排一次，让卡片铺满窗口
             FormMain_SizeChanged()
+            _AccelModeApplied = Accel '记下已按这个值应用过，后面的兜底调用可以早退
     End Sub
     ''' <summary>
     ''' 构建并挂载主页。因主页首次构建约需 1 秒，默认推迟到窗口首帧后的空闲时机执行，
@@ -697,7 +791,9 @@ Public Class FormMain
     ''' 可安全重入。
     ''' </summary>
     Private Sub DeferredHomeInit()
+        Dim BuildTick As Long = GetTimeMs()
         ConstructLaunchPages()
+        Logger.Info($"主页构建用时：{GetTimeMs() - BuildTick} ms")
         SplashHomeReady = True
         '关掉开屏动画时：主页构建完再揭示（等一帧布局，别让用户先看到半成品）
         If PlainRevealMode Then AniStart(AaCode(AddressOf PlainRevealNow, 60), "Form Plain Reveal Prep")
@@ -712,21 +808,8 @@ Public Class FormMain
         Catch ex As Exception
             Logger.Warn(ex, "启动界面刷新失败")
         End Try
-        '顺手把休眠页要用的全景在后台解好：第一次点「全屏」时背景是现成的，不会先闪一下渐变底
-        WarmSleepPanorama()
     End Sub
 
-    ''' <summary>后台预热一套休眠页全景（已预热过就直接返回）。</summary>
-    Private Sub WarmSleepPanorama()
-        RunInNewThread(
-        Sub()
-            Try
-                ModImmersiveAssets.WarmPanorama(McInstanceSelected)
-            Catch ex As Exception
-                Logger.Warn(ex, "休眠页：预热全景失败")
-            End Try
-        End Sub, "休眠页 全景预热", ThreadPriority.BelowNormal)
-    End Sub
 
     Private Sub FormMain_Loaded(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
         ApplicationStartTick = GetTimeMs()
@@ -862,6 +945,10 @@ Public Class FormMain
         Try
             'EULA 提示
             Const EulaVersion As Integer = 2
+            '旧版本在“跳过引导”分支里漏记了协议版本；已经完成引导的用户不应再补弹旧协议。
+            If Settings.Get(Of Integer)("SystemEulaVersion") = 0 AndAlso Settings.Get(Of Boolean)("GuideFinished") Then
+                Settings.Set("SystemEulaVersion", EulaVersion)
+            End If
             '首次使用时，协议确认并入通知弹窗，不再单独弹一次
             If Settings.Get(Of Integer)("SystemEulaVersion") < EulaVersion AndAlso ModGuide.ShouldAutoStart() Then
                 ModGuide.EulaPending = True
@@ -887,26 +974,13 @@ Public Class FormMain
             '启动加载器池
             Try
                 JavaInit() '延后到同意协议后再执行，避免在初次启动时进行进程操作
-                Thread.Sleep(100)
-                ModTerracotta.CleanupStaleInstances() '兜底清理上次被强杀时遗留的联机模块
                 '不再自动做环境体检：改由首次使用的介绍弹窗，或「设置 → 通用 → 环境体检」手动触发 '首次使用改由教程引导用户手动体检，不再自动跑
                 AutoCheckLauncherUpdate() '按设置自动检查更新（默认关闭）
                 PromptPendingInstaller() '上次下载好但没安装的更新包，问一次要不要装
-                DlClientListMojangLoader.Start(1) '缘启会同时根据这里的加载结果决定是否使用官方源进行下载
                 RunCountSub()
-                ServerLoader.Start()
-                RunInNewThread(AddressOf TryClearTaskTemp, "TryClearTaskTemp", ThreadPriority.BelowNormal)
             Catch ex As Exception
                 Logger.Error(ex, "初始化加载池运行失败")
             End Try
-            '清理自动更新文件
-            Try
-                FileUtils.Delete(Paths.Base & "YQL\YuanQi Launcher.exe")
-            Catch ex As Exception
-                Logger.Warn(ex, "清理自动更新文件失败")
-            End Try
-            '上报
-            Telemetry("启动")
         Catch ex As Exception
             Logger.Error(ex, "启动初始化执行失败")
         End Try
@@ -1047,7 +1121,7 @@ Public Class FormMain
                 AaOpacity(SplashBlock, 1, 300, 0, New AniEaseOutFluent),
                 AaDouble(SplashBlockScale, ScaleTransform.ScaleXProperty, 1 - SplashBlockScale.ScaleX, 300, 0, New AniEaseOutFluent),
                 AaDouble(SplashBlockScale, ScaleTransform.ScaleYProperty, 1 - SplashBlockScale.ScaleY, 300, 0, New AniEaseOutFluent),
-                AaCode(AddressOf SplashReveal, 460) '浮现后停一下：主页构建（520ms 触发）正好落在这段静止停留里
+                AaCode(AddressOf StartSplashSettleWatch, 460) '浮现后停一下：主页构建（520ms 触发）正好落在这段静止停留里
             }, "Form Splash Card")
         Catch ex As Exception
             Logger.Warn(ex, "开屏卡片浮现失败，直接显示主页")
@@ -1055,10 +1129,12 @@ Public Class FormMain
         End Try
     End Sub
 
-    ''' <summary>揭示重试次数。</summary>
-    Private SplashRevealRetryCount As Integer = 0
-    ''' <summary>稳定探测的时间戳：要求连续两次探测都稳定才揭示，避免恰好夹在建页/刷新之间。</summary>
-    Private SplashSettleTick As Long = 0
+    ''' <summary>开屏「等主页稳定」的检查计时器（100ms 一次，按真实时间走）。</summary>
+    Private _SplashSettleTimer As Windows.Threading.DispatcherTimer = Nothing
+    ''' <summary>开始等待的时间戳：超时按时间算，不再按次数算。</summary>
+    Private _SplashSettleStartTick As Long = 0
+    ''' <summary>连续稳定次数：连续两次检查都稳定才揭示。</summary>
+    Private _SplashSettleStableCount As Integer = 0
 
     ''' <summary>
     ''' 主页是否已经「安静」下来：构建完成、Hero 图标完成布局、实例列表已就绪、页面自己的延迟刷新已跑完。
@@ -1076,37 +1152,74 @@ Public Class FormMain
     End Function
 
     ''' <summary>
-    ''' 揭示主页：白色底层淡出、标题栏与导航栏归位、主页模块依次出场。
-    ''' 关键在于「全部放在起飞之前」：整屏半透明白底每帧都会让整个窗口重绘，
-    ''' 若和卡片的位移叠在一起，飞行必然掉帧；先揭示完再起飞，飞行阶段窗口里就只有
-    ''' 卡片这一小块（已转位图缓存）在变化，帧率才稳。
+    ''' 开始等主页稳定。
+    ''' <para/>以前是在动画回调里再 AniStart 一个 80ms 的「过会儿再查」，而动画组在遍历中被重建
+    ''' 会让这段延迟被同一帧吃掉：30 次预算在几帧之内就烧完，于是白底揭开时主页其实还没稳。
+    ''' 现在改成独立计时器按真实时间检查，超时也按时间算（2.5 秒）。
     ''' </summary>
-    Private Sub SplashReveal()
-        If Not SplashIsActive Then Return
-        If Not IsHomeSettled() Then
-            SplashSettleTick = 0
-            SplashRevealRetryCount += 1
-            If SplashRevealRetryCount <= 30 Then
-                AniStart(AaCode(AddressOf SplashReveal, 80), "Form Splash Retry")
+    Private Sub StartSplashSettleWatch()
+        Try
+            If Not SplashIsActive Then Return
+            _SplashSettleStartTick = GetTimeMs()
+            _SplashSettleStableCount = 0
+            If _SplashSettleTimer Is Nothing Then
+                _SplashSettleTimer = New Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(100)}
+                AddHandler _SplashSettleTimer.Tick, Sub() SplashSettleCheck()
+            End If
+            _SplashSettleTimer.Stop()
+            _SplashSettleTimer.Start()
+        Catch ex As Exception
+            Logger.Warn(ex, "开始等待主页稳定失败")
+        End Try
+    End Sub
+
+    ''' <summary>停止等待（揭示完成、强制收尾、页面被替换时调用）。</summary>
+    Private Sub StopSplashSettleWatch()
+        Try
+            If _SplashSettleTimer IsNot Nothing Then _SplashSettleTimer.Stop()
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>每 100ms 检查一次主页是否稳定，稳定后揭示。</summary>
+    Private Sub SplashSettleCheck()
+        Try
+            If Not SplashIsActive Then
+                StopSplashSettleWatch()
                 Return
             End If
+            If IsHomeSettled() Then
+                _SplashSettleStableCount += 1
+                If _SplashSettleStableCount < 2 Then Return '连续两次都稳定（约 200ms）再揭示
+                StopSplashSettleWatch()
+                SplashDoReveal()
+                Return
+            End If
+            _SplashSettleStableCount = 0
+            If GetTimeMs() - _SplashSettleStartTick <= 2500 Then Return
             '等太久就不要再拖了：主页只要能测量就直接揭示+起飞（宁可露一点，也不要不播动画）
-            SplashRevealRetryCount = 0
+            StopSplashSettleWatch()
             If Not SplashHomeReady OrElse FrmLaunchLeft Is Nothing OrElse FrmLaunchLeft.ImgInstanceLogo Is Nothing OrElse Not FrmLaunchLeft.ImgInstanceLogo.IsArrangeValid Then
                 Logger.Warn("开屏动画等待主页就绪超时，直接显示主页")
                 SplashFinishInstant()
                 Return
             End If
             Logger.Warn("开屏动画等待主页稳定超时，提前揭示")
-        End If
-        '连续稳定 160ms 再揭示：把可能夹在中间的一次性刷新也等过去
-        If SplashSettleTick = 0 Then
-            SplashSettleTick = GetTimeMs()
-            AniStart(AaCode(AddressOf SplashReveal, 160), "Form Splash Retry")
-            Return
-        End If
-        SplashRevealRetryCount = 0
-        SplashSettleTick = 0
+            SplashDoReveal()
+        Catch ex As Exception
+            Logger.Error(ex, "开屏稳定检查失败")
+            StopSplashSettleWatch()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 揭示主页：白色底层淡出、标题栏与导航栏归位、主页模块依次出场。
+    ''' 关键在于「全部放在起飞之前」：整屏半透明白底每帧都会让整个窗口重绘，
+    ''' 若和卡片的位移叠在一起，飞行必然掉帧；先揭示完再起飞，飞行阶段窗口里就只有
+    ''' 卡片这一小块（已转位图缓存）在变化，帧率才稳。
+    ''' </summary>
+    Private Sub SplashDoReveal()
+        If Not SplashIsActive Then Return
         '彩蛋动画：图标已经弹出来了，这里改为播放视频（不再飞向主页）
         If SplashSpecialMode = ModSplashEvent.SpecialSplashTypes.EasterEgg Then
             _SplashPlayedSpecial = ModSplashEvent.SpecialSplashTypes.EasterEgg
@@ -1239,7 +1352,7 @@ Public Class FormMain
             '（白色底层淡出、标题栏/导航栏归位、模块依次出场；Hero 不参与模块出场，落点保持不动）
             Dim ShowModules As ThreadStart = AddressOf FrmLaunchLeft.PlayDeferredModulesEnter
             SplashFlightStarted = True '从这里开始"图标在飞"：被切页面等打断时要把卡片收掉
-            If SplashIconSwapTick > 0 Then Logger.Info($"开屏：卡片图标切成实例图标 → 开始移动，间隔 {GetTimeMs() - SplashIconSwapTick} ms")
+            If SplashIconSwapTick > 0 Then Logger.Trace($"开屏：卡片图标切成实例图标 → 开始移动，间隔 {GetTimeMs() - SplashIconSwapTick} ms")
             '国庆的绛红渐变层必须跟白底一起淡出，否则会一直盖住主页直到图标飞完
             AniStart({
                 AaCode(AddressOf SplashSwapIconFade, 20),
@@ -1283,7 +1396,7 @@ Public Class FormMain
                     PanSplash.Visibility = Visibility.Collapsed
                     SplashBlock.CacheMode = Nothing '撤掉位图缓存，恢复正常矢量渲染
                     SplashIsActive = False
-                    Logger.Info("启动动画完成")
+                    Logger.Trace("启动动画完成")
                     '开屏结束后再补背景图/标题栏/音乐等刷新：此时画面静止，短暂停顿不参与任何动画
                     AniStart(AaCode(AddressOf DeferredHomeInitLate, 200), "Form Splash After")
                 End Sub, 1140)
@@ -1312,7 +1425,7 @@ Public Class FormMain
             '飞行没开始（还在卡片停留期）就不处理：这时候切页面是动画之前的事
             If Not SplashIsActive AndAlso Not SplashFlightStarted Then Return
             SplashAborting = True
-            Logger.Info($"开屏动画被打断（{Reason}），淡出卡片并恢复界面")
+            Logger.Trace($"开屏动画被打断（{Reason}），淡出卡片并恢复界面")
             AniStop("Form Splash Move")
             AniStop("Form Splash Card")
             AniStop("Form Splash Icon")
@@ -1409,6 +1522,7 @@ Public Class FormMain
             SplashFlightStarted = False
             SplashIconSwapTick = 0
             SplashAborting = False
+            StopSplashSettleWatch()
             StopSplashWatchdog()
             If PanSplash IsNot Nothing Then PanSplash.Visibility = Visibility.Collapsed
             If RectSplashTexture IsNot Nothing Then RectSplashTexture.Visibility = Visibility.Collapsed
@@ -1484,7 +1598,7 @@ Public Class FormMain
                 Sub()
                     PanSplash.Visibility = Visibility.Collapsed
                     SplashIsActive = False
-                    Logger.Info("启动淡入完成")
+                    Logger.Trace("启动淡入完成")
                     '淡入结束后再补背景图/标题栏/音乐等重刷新，避免和淡入抢 UI 线程
                     AniStart(AaCode(AddressOf DeferredHomeInitLate, 200), "Form Splash After")
                 End Sub, 420)
@@ -1556,7 +1670,7 @@ Public Class FormMain
         Catch ex As Exception
             Logger.Warn(ex, "设置国庆开屏样式失败")
         End Try
-        Logger.Info("国庆苏醒动画：图标弹出后白底平滑过渡为绛红渐变，再继续原版动画")
+        Logger.Trace("国庆苏醒动画：图标弹出后白底平滑过渡为绛红渐变，再继续原版动画")
         Return False '先走普通流程弹出图标
     End Function
 
@@ -1580,7 +1694,7 @@ Public Class FormMain
             Next
             '过渡完成后让渐变停留一会儿，再继续原版动画
             AniStart(AaCode(AddressOf SplashBeginFlight, SplashNationalDayRedHoldMs), "Form Splash Reveal")
-            Logger.Info($"{Name}苏醒动画：白底已平滑过渡为节日渐变（{SplashNationalDayFadeMs}ms），停留 {SplashNationalDayRedHoldMs} ms 后继续原版动画")
+            Logger.Trace($"{Name}苏醒动画：白底已平滑过渡为节日渐变（{SplashNationalDayFadeMs}ms），停留 {SplashNationalDayRedHoldMs} ms 后继续原版动画")
         Catch ex As Exception
             Logger.Warn(ex, $"{Name}苏醒动画渐变失败，直接继续普通动画")
             AniStart(AaCode(AddressOf SplashBeginFlight, 100), "Form Splash Reveal")
@@ -1626,7 +1740,7 @@ Public Class FormMain
         Catch ex As Exception
             Logger.Warn(ex, "设置春节开屏样式失败")
         End Try
-        Logger.Info("春节苏醒动画：图标弹出后白底平滑过渡为暖红渐变，再继续原版动画")
+        Logger.Trace("春节苏醒动画：图标弹出后白底平滑过渡为暖红渐变，再继续原版动画")
         Return False '先走普通流程弹出图标
     End Function
 
@@ -1644,7 +1758,7 @@ Public Class FormMain
         End If
         SplashSpecialMode = ModSplashEvent.SpecialSplashTypes.EasterEgg
         SplashKeepLauncherLogo = True '彩蛋只用启动器图标，不跟随当前实例
-        Logger.Info($"彩蛋苏醒动画：视频 {VideoPath}")
+        Logger.Trace($"彩蛋苏醒动画：视频 {VideoPath}")
         Return False '先走普通流程弹出图标
     End Function
 
@@ -1652,16 +1766,14 @@ Public Class FormMain
     ''' 彩蛋动画的视频文件路径。找不到时返回 Nothing。
     ''' </summary>
     Private Function GetEasterEggVideoPath() As String
-        Dim Candidates As String() = {
-            Paths.Base & "Videos\easter-egg.webm",
-            Paths.Base & "YQL\Videos\easter-egg.webm",
-            Paths.BaseThenName & "Videos\easter-egg.webm"
-        }
-        For Each Candidate As String In Candidates
-            If FileUtils.Exists(Candidate) Then Return Candidate
-        Next
+        Dim BundledVideo As String = Paths.Base & "Videos\easter-egg.webm"
+        Dim DevelopmentVideo As String = Paths.BaseThenName & "Videos\easter-egg.webm"
+
+        If FileUtils.Exists(BundledVideo) Then Return BundledVideo
+        If FileUtils.Exists(DevelopmentVideo) Then Return DevelopmentVideo
         Return Nothing
     End Function
+
 
     ''' <summary>
     ''' 图标弹出后启动彩蛋视频：显示透明视频层并播放。
@@ -1773,7 +1885,7 @@ Public Class FormMain
             StartSplashVideoWatchdog()
             Try
                 Dim Dpi As DpiScale = VisualTreeHelper.GetDpi(Me)
-                Logger.Info($"彩蛋视频层：控件 {BrowserSplashVideo.ActualWidth:0}x{BrowserSplashVideo.ActualHeight:0}，DPI {Dpi.DpiScaleX:0.##}")
+                Logger.Trace($"彩蛋视频层：控件 {BrowserSplashVideo.ActualWidth:0}x{BrowserSplashVideo.ActualHeight:0}，DPI {Dpi.DpiScaleX:0.##}")
             Catch ex As Exception
                 Logger.Warn(ex, "彩蛋视频尺寸诊断失败")
             End Try
@@ -1822,7 +1934,7 @@ Public Class FormMain
             PanMain.IsHitTestVisible = False '视频还在播，先不允许操作
             ImgBack.Opacity = Settings.Get(Of Integer)("UiBackgroundOpacity") / 1000
             If FrmLaunchLeft IsNot Nothing Then FrmLaunchLeft.ImgInstanceLogo.Opacity = 1
-            Logger.Info("彩蛋视频已播放到第 2 秒，主页已显示")
+            Logger.Trace("彩蛋视频已播放到第 2 秒，主页已显示")
         Catch ex As Exception
             Logger.Warn(ex, "彩蛋视频显示主页失败")
         End Try
@@ -1885,7 +1997,7 @@ Public Class FormMain
         End Try
         SplashIsActive = False
         StopSplashWatchdog()
-        Logger.Info("彩蛋苏醒动画结束")
+        Logger.Trace("彩蛋苏醒动画结束")
         '通过快捷方式参数强制触发时给出可见反馈，便于确认参数确实生效
         Try
             If ModSplashEvent.ForcedType IsNot Nothing Then
@@ -1940,7 +2052,7 @@ Public Class FormMain
         '被移除的窗口设置选项
         If Settings.Get(Of Integer)("LaunchArgumentWindowType") = 5 Then Settings.Set("LaunchArgumentWindowType", 1)
         '移动自定义皮肤（旧版放在系统临时目录，便携版统一收进 YQL\CustomSkin.png）
-        '%AppData%\YQL 里那份由 ModPortable 在启动时迁移，这里只补临时目录这个更老的位置
+        '仅兼容旧版放在系统临时目录中的离线皮肤
         If LastVersionCode <= 263 AndAlso Not FileUtils.Exists(PathSkin) Then
             Dim LegacySkin As String = PathUtils.AddSlashSuffix(IO.Path.GetTempPath() & "YQL\") & "CustomSkin.png"
             If FileUtils.Exists(LegacySkin) Then
@@ -2026,6 +2138,7 @@ Public Class FormMain
                 PageWeb.SaveCookiesAny() '退出前尽力保存网页登录状态（正常保存由导航与定时器完成）
             Catch
             End Try
+            FlushWindowSizeSave() '退出前把还没落盘的窗口尺寸写掉（拖动结束的 400ms 防抖可能还没到点）
             IsHitTestVisible = False
             If PanBack.RenderTransform Is Nothing Then
                 Dim TransformPos As New TranslateTransform(0, 0)
@@ -2148,12 +2261,50 @@ Public Class FormMain
     End Sub
 
 
+    '---- 窗口尺寸延迟保存：拖边框不该每个像素都写一次 ini ----
+    'SizeChanged 在拖动时连续触发几十上百次，而 Settings.Set 每次都会把整份 Setup.ini
+    '（两百多个键）重建再截断重写，全在 UI 线程上，表现为拖边框发涩、磁盘灯狂闪。
+    '这里只记下「有变化」，停止拖动 400ms 后写一次，退出时再强制写一次。
+    Private _WindowSizeSaveTimer As Windows.Threading.DispatcherTimer = Nothing
+    Private _WindowSizeSavePending As Boolean = False
+
+    Private Sub QueueWindowSizeSave()
+        Try
+            _WindowSizeSavePending = True
+            If _WindowSizeSaveTimer Is Nothing Then
+                _WindowSizeSaveTimer = New Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(400)}
+                AddHandler _WindowSizeSaveTimer.Tick,
+                    Sub()
+                        _WindowSizeSaveTimer.Stop()
+                        FlushWindowSizeSave()
+                    End Sub
+            End If
+            _WindowSizeSaveTimer.Stop()
+            _WindowSizeSaveTimer.Start()
+        Catch ex As Exception
+            Logger.Warn(ex, "排队保存窗口尺寸失败")
+        End Try
+    End Sub
+
+    ''' <summary>把窗口尺寸写进设置。防抖结束后与退出时各调用一次。</summary>
+    Friend Sub FlushWindowSizeSave()
+        Try
+            If _WindowSizeSaveTimer IsNot Nothing Then _WindowSizeSaveTimer.Stop()
+            If Not _WindowSizeSavePending Then Return
+            _WindowSizeSavePending = False
+            If WindowState <> WindowState.Normal OrElse Not IsSizeSaveable OrElse IsSleeping Then Return
+            Settings.Set("WindowHeight", Height)
+            Settings.Set("WindowWidth", Width)
+        Catch ex As Exception
+            Logger.Warn(ex, "保存窗口尺寸失败")
+        End Try
+    End Sub
+
     Private Sub FormMain_SizeChanged() Handles Me.SizeChanged, Me.Loaded
         '最小化时的尺寸不是真实尺寸，既不保存也不参与布局计算
         If WindowState = WindowState.Minimized Then Return
         If IsSizeSaveable AndAlso WindowState <> WindowState.Maximized AndAlso Not IsSleeping Then
-            Settings.Set("WindowHeight", Height)
-            Settings.Set("WindowWidth", Width)
+            QueueWindowSizeSave()
         End If
         '先更新圆角与透明边缘状态，再据此计算内容尺寸（避免依赖可能滞后的 ActualWidth）
         RefreshWindowChrome()
@@ -2210,7 +2361,7 @@ Public Class FormMain
             Dim Area As Rect = SystemParameters.WorkArea
             MinWidth = Math.Min(1040 * S, Math.Max(600, Area.Width - 40))
             MinHeight = Math.Min(640 * S, Math.Max(420, Area.Height - 40))
-            Logger.Info($"界面缩放已应用：{Scale}%")
+            Logger.Trace($"界面缩放已应用：{Scale}%")
             FormMain_SizeChanged()
         Catch ex As Exception
             Logger.Warn(ex, "应用界面缩放失败")
@@ -2245,9 +2396,9 @@ Public Class FormMain
             Dim Style As Integer = GetWindowLongPtrSafe(Hwnd, GWL_STYLE)
             If (Style And WS_MINIMIZEBOX) = 0 Then
                 SetWindowLong(Hwnd, GWL_STYLE, Style Or WS_MINIMIZEBOX)
-                Logger.Info("已为窗口补上 WS_MINIMIZEBOX")
+                Logger.Trace("已为窗口补上 WS_MINIMIZEBOX")
             End If
-            Logger.Info("已关闭窗口过渡动画以规避还原提示音")
+            Logger.Trace("已关闭窗口过渡动画以规避还原提示音")
         Catch ex As Exception
             Logger.Warn(ex, "处理最小化提示音失败")
         End Try
@@ -2570,7 +2721,7 @@ Public Class FormMain
         IsRailCollapsed = Not IsRailCollapsed
         RefreshRailLayout(True)
         Settings.Set("UiNavCollapsed", IsRailCollapsed)
-        Logger.Info($"左侧导航栏{(If(IsRailCollapsed, "收起", "展开"))}")
+        Logger.Trace($"左侧导航栏{(If(IsRailCollapsed, "收起", "展开"))}")
     End Sub
     ''' <summary>
     ''' 刷新左侧导航栏的皮肤头像。
@@ -2579,6 +2730,14 @@ Public Class FormMain
         Try
             If ImgAvatarHead Is Nothing Then Return
             ImgAvatarHead.SetSkin(PageLaunchLeft.GetAccountSkinAddress())
+            '还没选过全局账号时，角落这颗头像的说明直接告诉人去选一个
+            Try
+                If BtnAvatar IsNot Nothing Then
+                    Dim GlobalRef = AccountPool.GetDefaultAccount()
+                    BtnAvatar.ToolTip = If(GlobalRef Is Nothing, "选择一个全局账号", $"全局账号：{GlobalRef.Name}（点击切换）")
+                End If
+            Catch
+            End Try
         Catch ex As Exception
             Logger.Warn(ex, "刷新导航栏头像失败")
         End Try
@@ -2604,7 +2763,7 @@ Public Class FormMain
     Private _BgBlurTimer As Windows.Threading.DispatcherTimer = Nothing
 
     Public Sub UpdateBackgroundAndTitleBar()
-        Logger.Info("从设置更新背景图片与标题栏样式")
+        Logger.Trace("从设置更新背景图片与标题栏样式")
         '背景图片透明度
         ImgBack.Opacity = Settings.Get(Of Integer)("UiBackgroundOpacity") / 1000
         '认一下当前画刷里的图是哪一张：
@@ -2804,6 +2963,43 @@ Public Class FormMain
 
 #Region "窗体事件"
 
+    '==================== 浮层宿主 ====================
+    ''' <summary>当前是否有浮层打开（Esc / Enter / 鼠标侧键都要先问它）。</summary>
+    Public ReadOnly Property IsOverlayOpen As Boolean
+        Get
+            Return PanPopup IsNot Nothing AndAlso PanPopup.Children.Count > 0
+        End Get
+    End Property
+
+    ''' <summary>把浮层挂到页面上方。允许后台线程发起。</summary>
+    Public Sub ShowOverlay(Content As FrameworkElement)
+        RunInUi(
+            Sub()
+                Try
+                    If PanPopup Is Nothing OrElse Content Is Nothing Then Return
+                    PanPopup.Children.Clear()
+                    PanPopup.Children.Add(Content)
+                    PanPopup.Visibility = Visibility.Visible
+                Catch ex As Exception
+                    Logger.Error(ex, "显示浮层失败")
+                End Try
+            End Sub)
+    End Sub
+
+    ''' <summary>摘掉浮层。由浮层自己的收尾动画在最后一帧调用。</summary>
+    Public Sub ClearOverlay()
+        RunInUi(
+            Sub()
+                Try
+                    If PanPopup Is Nothing Then Return
+                    PanPopup.Children.Clear()
+                    PanPopup.Visibility = Visibility.Collapsed
+                Catch ex As Exception
+                    Logger.Warn(ex, "关闭浮层失败")
+                End Try
+            End Sub)
+    End Sub
+
     '按键事件
     Private Sub FormMain_KeyDown(sender As Object, e As KeyEventArgs) Handles Me.KeyDown
         '休眠态下只有 ESC 有意义：其余按键一律吞掉，避免误触页面切换或启动游戏
@@ -2821,6 +3017,8 @@ Public Class FormMain
                 CType(PanMsg.Children(0), Object).Btn1_Click()
             ElseIf e.Key = Key.Escape Then
                 Dim Msg As Object = PanMsg.Children(0)
+                '记一笔：微软登录弹窗被 Esc 关掉时，至少能从日志里看出是键盘关的而不是别的东西
+                Logger.Info($"关闭弹窗（Esc，{Msg.GetType().Name}）")
                 If TypeOf Msg IsNot MyMsgInput AndAlso TypeOf Msg IsNot MyMsgSelect AndAlso Msg.Btn3.Visibility = Visibility.Visible Then
                     Msg.Btn3_Click()
                 ElseIf Msg.Btn2.Visibility = Visibility.Visible Then
@@ -2835,6 +3033,20 @@ Public Class FormMain
         '==========================
         ' 在没有弹窗时：继续检查……
         '==========================
+
+        '浮层打开时，Esc / Enter 先收浮层：别让它们冒泡成「返回上一页」或「启动游戏」
+        If IsOverlayOpen Then
+            If e.Key = Key.Escape OrElse e.Key = Key.Enter Then
+                Dim Overlay As Object = PanPopup.Children(0)
+                If TypeOf Overlay Is MySaveListDialog Then
+                    CType(Overlay, MySaveListDialog).CloseDialog()
+                Else
+                    ClearOverlay()
+                End If
+                e.Handled = True
+            End If
+            Return
+        End If
 
         '按 ESC 取消启动，或返回上一级
         If e.Key = Key.Escape Then
@@ -2881,6 +3093,7 @@ Public Class FormMain
         If IsSleeping Then Return
         '鼠标侧键返回上一级
         If FrmMain.PanMsg.Children.Count > 0 OrElse WaitingMyMsgBox.Any Then Return '弹窗中（#5513）
+        If IsOverlayOpen Then Return '浮层打开时侧键不返回
         If e.ChangedButton = MouseButton.XButton1 OrElse e.ChangedButton = MouseButton.XButton2 Then TriggerPageBack()
     End Sub
 
@@ -2955,7 +3168,7 @@ Public Class FormMain
             End If
             PrevData = e.Data
             PrevEffects = e.Effects
-            Logger.Info($"设置拖放类型：{e.Effects}")
+            Logger.Trace($"设置拖放类型：{e.Effects}")
         Catch ex As Exception
             Logger.Error(ex, "处理拖放时出错")
         End Try
@@ -2967,13 +3180,13 @@ Public Class FormMain
                 '获取文本
                 Try
                     Dim Str As String = e.Data.GetData(DataFormats.Text)
-                    Logger.Info($"接受文本拖拽：{Str}")
+                    Logger.Trace($"接受文本拖拽：{Str}")
                     If Str.StartsWithF("authlib-injector:yggdrasil-server:") Then
                         'Authlib 拖拽
                         e.Handled = True
                         e.Effects = DragDropEffects.Copy
                         Dim AuthlibServer As String = StringUtils.FormUrlUnescape(Str.Substring("authlib-injector:yggdrasil-server:".Length))
-                        Logger.Info($"Authlib 拖拽：{AuthlibServer}")
+                        Logger.Trace($"Authlib 拖拽：{AuthlibServer}")
                         If Not String.IsNullOrEmpty(New ValidateHttp().Validate(AuthlibServer)) Then
                             Hint($"输入的 Authlib 验证服务器不符合网址格式（{AuthlibServer}）！", HintType.Red)
                             Return
@@ -3192,7 +3405,7 @@ Public Class FormMain
                 Left -= 10000
                 ShowInTaskbar = False
                 Visibility = Visibility.Hidden
-                Logger.Info($"窗口已隐藏，位置：({Left},{Top})")
+                Logger.Trace($"窗口已隐藏，位置：({Left},{Top})")
             Else
                 '取消隐藏
                 If Left < -2000 Then Left += 10000
@@ -3223,7 +3436,7 @@ Public Class FormMain
                 SetForegroundWindow(Hwnd)
                 Activate()
                 Focus()
-                Logger.Info($"窗口已置顶，位置：({Left}, {Top}), {Width} x {Height}")
+                Logger.Trace($"窗口已置顶，位置：({Left}, {Top}), {Width} x {Height}")
             Catch ex As Exception
                 Logger.Warn(ex, "窗口置顶失败")
             End Try
@@ -3511,6 +3724,12 @@ Public Class FormMain
     Private _SleepPhantom As BitmapSource
     ''' <summary>该画面在屏幕坐标系里的位置。</summary>
     Private _SleepPhantomRect As Rect
+    ''' <summary>等休眠页真正绘出第一帧后再启动进场动画，避免动画在首帧前就被时间线吃掉。</summary>
+    Private ReadOnly SleepEnterDelayTimer As New System.Windows.Threading.DispatcherTimer()
+    Private _SleepEnterDelayHooked As Boolean
+    Private _SleepEnterRenderHooked As Boolean
+    Private _SleepEnterFrames As Integer
+    Private _SleepEnterStarted As Boolean
 
     ''' <summary>
     ''' 是否正处在休眠观赏页（含进退场动画）。
@@ -3546,25 +3765,91 @@ Public Class FormMain
 
             Dim Area As Rect = GetSleepScreenArea()
             EnsureSleepWindow()
-            Logger.Info($"休眠页：目标区域 {Area.Left:0},{Area.Top:0} {Area.Width:0}x{Area.Height:0}，DPI 缩放 {GetDpiScale():0.##}")
+            Logger.Trace($"休眠页：目标区域 {Area.Left:0},{Area.Top:0} {Area.Width:0}x{Area.Height:0}，DPI 缩放 {GetDpiScale():0.##}")
 
             '尺寸在 Show 之前就定好：窗口一出现就是全屏，全程没有一次改尺寸
             _SleepWindow.Left = Area.Left
             _SleepWindow.Top = Area.Top
             _SleepWindow.Width = Area.Width
             _SleepWindow.Height = Area.Height
-            '这一层底色是全透明的，窗口先出来也不会露出任何东西，所以不必等它「画好再亮」
+            '窗口底色是全透明的：先让空窗口出现，内容铺好并完成首帧绘制后再开始淡入
             PanSleep.Visibility = Visibility.Collapsed '先空着，等 Prepare 摆好再显出来
             If Not _SleepWindow.IsVisible Then _SleepWindow.Show()
             _SleepWindow.Activate()
             PanSleep.Prepare(McInstanceSelected, _SleepPhantom, PhantomRectOf(_SleepPhantomRect))
             _SleepWindow.UpdateLayout()
-            PanSleep.PlayEnter()
-            Logger.Info($"已进入休眠观赏页（窗口 {_SleepWindow.Left:0},{_SleepWindow.Top:0} {_SleepWindow.Width:0}x{_SleepWindow.Height:0}）")
+            ScheduleSleepEnter()
+            Logger.Trace($"已进入休眠观赏页（窗口 {_SleepWindow.Left:0},{_SleepWindow.Top:0} {_SleepWindow.Width:0}x{_SleepWindow.Height:0}）")
         Catch ex As Exception
+            CancelSleepEnterWait()
             Logger.Error(ex, "进入休眠观赏页失败", LogBehavior.Toast)
             ExitImmersiveMode()
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' 先让休眠页完成一次真实绘制，再启动进场动画。只调用 Show / UpdateLayout 并不会保证用户已经看到首帧；
+    ''' 如果立刻 BeginAnimation，动画可能在第一帧出现前就走过一段，表现就是「直接切进全屏」。
+    ''' </summary>
+    Private Sub ScheduleSleepEnter()
+        CancelSleepEnterWait()
+        _SleepEnterFrames = 0
+        _SleepEnterStarted = False
+
+        If Not _SleepEnterRenderHooked Then
+            _SleepEnterRenderHooked = True
+            AddHandler System.Windows.Media.CompositionTarget.Rendering, AddressOf OnSleepEnterRendering
+        End If
+        If Not _SleepEnterDelayHooked Then
+            _SleepEnterDelayHooked = True
+            SleepEnterDelayTimer.Interval = TimeSpan.FromMilliseconds(360)
+            AddHandler SleepEnterDelayTimer.Tick, AddressOf OnSleepEnterDelayTick
+        End If
+        SleepEnterDelayTimer.Start()
+    End Sub
+
+    ''' <summary>连续等到第二帧，确保第一帧已经交给合成器，再开始淡入。</summary>
+    Private Sub OnSleepEnterRendering(sender As Object, e As EventArgs)
+        If Not _SleepActive OrElse _SleepExiting Then
+            CancelSleepEnterWait()
+            Return
+        End If
+        _SleepEnterFrames += 1
+        If _SleepEnterFrames >= 2 Then StartSleepEnterAnimation()
+    End Sub
+
+    ''' <summary>渲染事件在极少数环境里不触发时，仍让页面可靠显示出来。</summary>
+    Private Sub OnSleepEnterDelayTick(sender As Object, e As EventArgs)
+        StartSleepEnterAnimation()
+    End Sub
+
+    Private Sub StartSleepEnterAnimation()
+        If _SleepEnterStarted Then Return
+        If Not _SleepActive OrElse _SleepExiting OrElse PanSleep Is Nothing Then
+            CancelSleepEnterWait()
+            Return
+        End If
+
+        _SleepEnterStarted = True
+        RemoveSleepEnterRenderWait()
+        SleepEnterDelayTimer.Stop()
+        Try
+            PanSleep.PlayEnter()
+        Catch ex As Exception
+            Logger.Error(ex, "播放休眠观赏页进场动画失败", LogBehavior.Toast)
+            ExitImmersiveMode()
+        End Try
+    End Sub
+
+    Private Sub CancelSleepEnterWait()
+        RemoveSleepEnterRenderWait()
+        SleepEnterDelayTimer.Stop()
+    End Sub
+
+    Private Sub RemoveSleepEnterRenderWait()
+        If Not _SleepEnterRenderHooked Then Return
+        _SleepEnterRenderHooked = False
+        RemoveHandler System.Windows.Media.CompositionTarget.Rendering, AddressOf OnSleepEnterRendering
     End Sub
 
     ''' <summary>创建休眠页窗口（只创建一次，之后复用）。</summary>
@@ -3671,6 +3956,7 @@ Public Class FormMain
         _SleepExiting = True
 
         Try
+            CancelSleepEnterWait()
             If PanSleep IsNot Nothing Then PanSleep.[End]()
 
             SleepSwapTimer.Stop()
@@ -3719,10 +4005,9 @@ Public Class FormMain
             End If
             If PanSleep IsNot Nothing Then PanSleep.Visibility = Visibility.Collapsed
             Activate()
-            Logger.Info($"已退出休眠观赏页（启动器窗口 {Left:0},{Top:0} {Width:0}x{Height:0}，{WindowState}）")
-            '下次进场换一套，并且提前解好：下次点开就是现成的背景
+            Logger.Trace($"已退出休眠观赏页（启动器窗口 {Left:0},{Top:0} {Width:0}x{Height:0}，{WindowState}）")
+            '下次进场换一套，届时按需解码
             ModImmersiveAssets.ClearPanoramaCache()
-            WarmSleepPanorama()
         Catch ex As Exception
             Logger.Error(ex, "退出休眠观赏页失败", LogBehavior.Toast)
         Finally
@@ -3790,6 +4075,59 @@ Public Class FormMain
         If IsChangingPage Then Return
         PageChangeActual(Val(sender.Tag))
     End Sub
+
+    ''' <summary>
+    ''' 再次点击已经选中的导航项：回到该分区的首页（默认子页）。
+    ''' 例如在「下载 → 模组」里点一下左边高亮的「下载」，就退回「下载 → 下载游戏」；
+    ''' 在「版本设置」这类子页面里点一下「启动」，就退回启动页首页。
+    ''' </summary>
+    Private Sub BtnTitleSelect_ReCheck(sender As MyNavItem) Handles BtnTitleSelect0.ReCheck, BtnTitleSelect1.ReCheck, BtnTitleSelect2.ReCheck, BtnTitleSelectSeedMap.ReCheck, BtnTitleSelect3.ReCheck, BtnTitleSelect4.ReCheck, BtnTitleSelect5.ReCheck
+        If IsChangingPage Then Return
+        Try
+            Dim Target As PageType = CType(CInt(Val(sender.Tag)), PageType)
+            Dim Home As PageSubType = Nothing
+            Dim HasSubPages As Boolean = False
+            Select Case Target
+                Case PageType.Download
+                    If FrmDownloadLeft Is Nothing Then FrmDownloadLeft = New PageDownloadLeft
+                    Home = LeftHomeSubType(FrmDownloadLeft.PanItem, PageSubType.DownloadInstall)
+                    HasSubPages = True
+                Case PageType.Setup
+                    If FrmSetupLeft Is Nothing Then FrmSetupLeft = New PageSetupLeft
+                    Home = LeftHomeSubType(FrmSetupLeft.PanItem, PageSubType.SetupLaunch)
+                    HasSubPages = True
+                Case PageType.Tools
+                    If FrmToolsLeft Is Nothing Then FrmToolsLeft = New PageToolsLeft
+                    Home = LeftHomeSubType(FrmToolsLeft.PanItem, PageSubType.OtherColorText)
+                    HasSubPages = True
+            End Select
+            If PageCurrent.Page = Target Then
+                If Not HasSubPages Then Return '本来就在这个分区的首页，没什么可退的
+                '先让页面自己收掉内部的一层（比如下载页正开着的版本详情），收不动再退回默认子页
+                Dim CurrentRight As MyPageRight = TryCast(PageRight, MyPageRight)
+                If CurrentRight IsNot Nothing AndAlso CurrentRight.PageBackInner() Then Return
+                If PageCurrentSub = Home Then Return
+            End If
+            PageChange(Target, Home)
+        Catch ex As Exception
+            Logger.Error(ex, "回到分区首页失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 取左侧列表里第一个可见条目作为该分区的首页子页。
+    ''' 设置页的子页可能被隐藏，所以不能直接写死成 0。
+    ''' </summary>
+    Private Function LeftHomeSubType(Panel As System.Windows.Controls.Panel, Fallback As PageSubType) As PageSubType
+        If Panel Is Nothing Then Return Fallback
+        For Each Child As Object In Panel.Children
+            Dim Item As MyListItem = TryCast(Child, MyListItem)
+            If Item Is Nothing OrElse Item.Tag Is Nothing Then Continue For
+            If Item.Visibility <> Visibility.Visible Then Continue For
+            Return CType(CInt(Val(Item.Tag)), PageSubType)
+        Next
+        Return Fallback
+    End Function
     ''' <summary>
     ''' 通过点击返回按钮或手动触发返回来改变页面。
     ''' </summary>
@@ -3893,6 +4231,40 @@ Public Class FormMain
     End Function
 
     '实际处理页面切换
+    ''' <summary>「首次构建让出一帧」的序号：只有最后一次点击会真正落地。</summary>
+    Private _PageDeferSerial As Integer = 0
+    ''' <summary>正在执行那次「让出一帧后的构建」：避免构建失败时又触发一次推迟（死循环）。</summary>
+    Private _PageDeferRunning As Boolean = False
+
+    ''' <summary>
+    ''' 这个页面是不是还没建过。只有首次进入才值得让出一帧——
+    ''' 已经建过的页面切换只是挂载，很快，没必要多一帧延迟。
+    ''' </summary>
+    Private Function IsFirstBuildOfPage(Stack As PageStackData) As Boolean
+        Select Case Stack.Page
+            Case PageType.Download
+                Return FrmDownloadLeft Is Nothing
+            Case PageType.Link
+                Return FrmLinkMain Is Nothing
+            Case PageType.SeedMap
+                Return FrmSeedMapMain Is Nothing
+            Case PageType.Setup
+                Return FrmSetupLeft Is Nothing
+            Case PageType.Other
+                Return FrmOtherAbout Is Nothing
+            Case PageType.Tools
+                Return FrmToolsLeft Is Nothing
+            Case PageType.InstanceSelect
+                Return FrmSelectLeft Is Nothing OrElse FrmSelectRight Is Nothing
+            Case PageType.TaskManager
+                Return FrmSpeedLeft Is Nothing OrElse FrmSpeedRight Is Nothing
+            Case PageType.InstanceSetup
+                Return FrmInstanceLeft Is Nothing
+            Case Else
+                Return False
+        End Select
+    End Function
+
     ''' <summary>
     ''' 切换现有页面的实际方法。
     ''' </summary>
@@ -3903,6 +4275,26 @@ Public Class FormMain
         If PageCurrent = Stack AndAlso (PageCurrentSub = SubType OrElse SubType = -1) Then Return
         If Stack.Page = PageType.InstanceSetup AndAlso PageInstanceLeft.Instance IsNot Nothing AndAlso McInstanceLock.IsLocked(PageInstanceLeft.Instance) Then
             Hint("该版本正在被修改，暂时无法进入版本设置！", HintType.Red)
+            Return
+        End If
+        '首次进入某个页面时，「整页 new + Loaded 里的首批刷新」全压在点击这一帧上
+        '（种子地图 4500 行、联机 1600 行这种重页面要 50~200ms），手感就是"卡一下、然后突然跳过去"。
+        '这里先让出一帧，把点击反馈画出来，再真正构建。用序号保证只有最后一次点击会落地：
+        '连续点两个页面时，先前排队的那个会自己放弃，不会来回切。
+        If IsFirstBuildOfPage(Stack) AndAlso Not _PageDeferRunning Then
+            _PageDeferSerial += 1
+            Dim MySerial As Integer = _PageDeferSerial
+            'Input 优先级低于渲染、高于空闲：保证这一帧先画出来，又不会被无限期饿死
+            Dispatcher.BeginInvoke(New Action(
+                Sub()
+                    If MySerial <> _PageDeferSerial Then Return '已被更新的点击取代
+                    _PageDeferRunning = True
+                    Try
+                        PageChangeActual(Stack, SubType)
+                    Finally
+                        _PageDeferRunning = False
+                    End Try
+                End Sub), System.Windows.Threading.DispatcherPriority.Input)
             Return
         End If
         AniControlEnabled += 1
@@ -3994,7 +4386,7 @@ Public Class FormMain
             BtnExtraApril.ShowRefresh()
 #End Region
 
-            Logger.Info($"切换主要页面：{Stack.Page}, {SubType}")
+            Logger.Trace($"切换主要页面：{Stack.Page}, {SubType}")
         Catch ex As Exception
             Logger.Error(ex, $"切换主要页面失败（ID {PageCurrent.Page}）")
         Finally
@@ -4020,9 +4412,32 @@ Public Class FormMain
     Private Function IsFullBleedPage(Page As PageType) As Boolean
         Return Page = PageType.Web OrElse Page = PageType.SeedMap
     End Function
+    ''' <summary>
+    ''' 下载、设置、工具箱之间切换时，左侧菜单先整体淡出，再让新菜单入场。
+    ''' </summary>
+    Private Function ShouldSequenceTopPageMenu() As Boolean
+        Return IsTopPageMenuPage(PageLast.Page) AndAlso IsTopPageMenuPage(PageCurrent.Page) AndAlso PageLast.Page <> PageCurrent.Page
+    End Function
+
+    Private Function IsTopPageMenuPage(Page As PageType) As Boolean
+        Return Page = PageType.Download OrElse Page = PageType.Setup OrElse Page = PageType.Tools
+    End Function
+
+    Private Sub StartTopPageMenuExit()
+        AniStart(AaOpacity(PanMainLeft, -PanMainLeft.Opacity, 140,, New AniEaseInFluent(AniEasePower.Weak)), "FrmMain TopPageMenu")
+    End Sub
+
+    Private Sub StartTopPageMenuEnter()
+        PanMainLeft.Opacity = 0
+        AniStart(AaOpacity(PanMainLeft, 1, 180,, New AniEaseOutFluent(AniEasePower.Weak)), "FrmMain TopPageMenu")
+    End Sub
+
     Private Sub PageChangeAnim(TargetLeft As FrameworkElement, TargetRight As FrameworkElement)
+        Dim SequenceTopMenu As Boolean = ShouldSequenceTopPageMenu()
         AniStop("FrmMain LeftChange")
+        AniStop("FrmMain TopPageMenu")
         AniStop("PageLeft PageChange") '停止左边栏变更导致的右页面切换动画，防止它与本动画一起触发多次 PageOnEnter
+        If Not SequenceTopMenu Then PanMainLeft.Opacity = 1
         AniControlEnabled += 1
         '清除新页面关联性
         If TargetLeft.Parent IsNot Nothing Then TargetLeft.SetValue(ContentPresenter.ContentProperty, Nothing)
@@ -4030,7 +4445,11 @@ Public Class FormMain
         PageLeft = TargetLeft
         PageRight = TargetRight
         '触发页面通用动画
-        CType(PanMainLeft.Child, MyPageLeft).TriggerHideAnimation()
+        If SequenceTopMenu Then
+            StartTopPageMenuExit()
+        Else
+            CType(PanMainLeft.Child, MyPageLeft).TriggerHideAnimation()
+        End If
         CType(PanMainRight.Child, MyPageRight).PageOnExit()
         AniControlEnabled -= 1
         '执行动画
@@ -4041,6 +4460,7 @@ Public Class FormMain
                 '把新页面添加进容器
                 PanMainLeft.Child = PageLeft
                 PageLeft.Opacity = 0
+                If SequenceTopMenu Then PanMainLeft.Opacity = 0
                 PanMainLeft.Background = Nothing
                 '启动页采用单页全宽布局，取消左侧分栏
                 If TypeOf PageLeft Is PageLaunchLeft Then
@@ -4060,11 +4480,12 @@ Public Class FormMain
                 End If
                 AniControlEnabled -= 1
                 RunInUi(Sub() PanMainLeft_Resize(PanMainLeft.ActualWidth), True)
-            End Sub, 110),
+            End Sub, If(SequenceTopMenu, 180, 110)),
             AaCode(
             Sub()
                 '延迟触发页面通用动画，以使得在 Loaded 事件中加载的控件得以处理
                 PageLeft.Opacity = 1
+                If SequenceTopMenu Then StartTopPageMenuEnter()
                 PageLeft.TriggerShowAnimation()
             End Sub, 30, True)
         }, "FrmMain PageChangeLeft")
@@ -4243,7 +4664,7 @@ Public Class FormMain
                 (PageType.InstanceSelect, PageSubType.Default)
             }
             Dim Pick = Targets(_EggRand.Next(Targets.Count))
-            Logger.Info($"彩蛋：随机跳到 {Pick.Page}")
+            Logger.Trace($"彩蛋：随机跳到 {Pick.Page}")
             PageChange(Pick.Page, Pick.SubPage)
         Catch ex As Exception
             Logger.Warn(ex, "彩蛋随机跳转失败")
@@ -4376,7 +4797,7 @@ Public Class FormMain
             Else
                 EggBackground_Disable()
             End If
-            Logger.Info($"彩蛋按钮躲避：{If(_EggDodgeActive, "开启", "关闭")}")
+            Logger.Trace($"彩蛋按钮躲避：{If(_EggDodgeActive, "开启", "关闭")}")
             Hint(If(_EggDodgeActive, "彩蛋：启动按钮开始躲你了", "彩蛋已关掉"), If(_EggDodgeActive, HintType.Green, HintType.Blue))
         Catch ex As Exception
             Logger.Warn(ex, "切换彩蛋失败")

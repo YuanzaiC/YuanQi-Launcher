@@ -536,6 +536,36 @@ Public Class PageSeedMap
         Btn.Foreground = If(Active, TryCast(FindResource("ColorBrush3"), Brush), TryCast(FindResource("BrushText2"), Brush))
     End Sub
 
+    ''' <summary>
+    ''' 换主题后，把页面里「取一次资源色再自己填上去」的元素重新刷一遍。
+    ''' 工具条开关、结构/群系面板的行底色与文字色、版本按钮都是建元素（或点开关）时从资源里取的色，
+    ''' 换主题不会自己跟着变，不主动刷一次就会一直停在旧颜色上，直到再点一下才更新。
+    ''' </summary>
+    Public Sub RefreshThemeColors()
+        Try
+            '工具条开关：按各自当前状态重新套色
+            SetToggleLook(BtnToolLayer, Not TerrainVisible)
+            SetToggleLook(BtnToolGrid, Not GridVisible)
+            SetToggleLook(BtnToolSlime, SlimeEnabled)
+            SetToggleLook(BtnToolRelief, ReliefEnabled)
+            SetToggleLook(BtnDetail, SeedMapQuality > 0)
+            SetToggleLook(BtnToolFPS, FpsSelecting)
+            If PanView3D IsNot Nothing AndAlso PanView3D.Visibility = Visibility.Visible Then
+                SetToggleLook(BtnTool3D, True)
+            Else
+                SetToggleLook(BtnTool3D, False)
+            End If
+            '结构 / 地形两个面板按钮
+            If STRUCT_PANEL_OPEN Then SetToggleLook(BtnToolStruct, True) Else SetToggleLook(BtnToolStruct, False)
+            RefreshBiomeButton()
+            '面板列表的行底色、色块与文字色都是建行时取的，直接重建一遍最省事（状态都在 Structs / SelectedBiomes 里）
+            If PanStructList IsNot Nothing AndAlso PanStructList.Children.Count > 0 Then BuildStructList()
+            If PanBiomeList IsNot Nothing AndAlso PanBiomeList.Children.Count > 0 Then BuildBiomeList()
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新种子地图配色失败")
+        End Try
+    End Sub
+
     ''' <summary>读取上次保存的五个开关，并同步按钮外观。</summary>
     Private Sub LoadSwitches()
         Try

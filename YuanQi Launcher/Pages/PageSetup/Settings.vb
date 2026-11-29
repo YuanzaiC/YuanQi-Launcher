@@ -1,4 +1,4 @@
-Imports System.Security.Cryptography
+﻿Imports System.Security.Cryptography
 
 Public Class Settings
 
@@ -22,6 +22,7 @@ Public Class Settings
         New Setting("HintSnapshot", False, Source:=Sources.Registry),
         New Setting("SystemEulaVersion", 0, Source:=Sources.Registry),
         New Setting("SystemGuideVersion", 0, Source:=Sources.Registry),
+        New Setting("SystemGuideResumeImport", False, Source:=Sources.Registry),
         New Setting("GuideFinished", False, Source:=Sources.Registry),
         New Setting("GuideTourFinished", False, Source:=Sources.Registry),
         New Setting("GuideTourStarted", False, Source:=Sources.Registry), '教程是否真的开始过：只有开始过又被打断才在下次启动续上
@@ -92,6 +93,7 @@ Public Class Settings
         New Setting("LaunchArgumentTitle", ""),
         New Setting("LaunchOAuthClientId", ""),
         New Setting("ToolCurseForgeApiKey", "", Source:=Sources.Registry),
+        New Setting("ToolTranslatorApiKey", "", Source:=Sources.Registry, Encrypted:=True),
         New Setting("LaunchArgumentInfo", "YQL"),
         New Setting("LaunchArgumentJavaSelect", "", Source:=Sources.Registry),
         New Setting("LaunchArgumentJavaAll", "[]", Source:=Sources.Registry),
@@ -121,6 +123,13 @@ Public Class Settings
         New Setting("ToolDownloadSpeed", 42, Source:=Sources.Registry, OnChanged:=AddressOf ModNet.UpdateNetTaskSpeedLimitHigh),
         New Setting("ToolDownloadSource", 1, Source:=Sources.Registry),
         New Setting("ToolDownloadVersion", 1, Source:=Sources.Registry),
+        New Setting("ToolDownloadCommunityTranslate", False, Source:=Sources.Registry, OnChanged:=AddressOf ModResourceTranslation.OnSettingChanged),
+        New Setting("ToolDownloadCommunityTranslateMode", 0, Source:=Sources.Registry, OnChanged:=AddressOf ModResourceTranslation.OnSettingChanged),
+        New Setting("ToolDownloadCommunityTranslateTitle", True, Source:=Sources.Registry, OnChanged:=AddressOf ModResourceTranslation.OnSettingChanged),
+        New Setting("ToolDownloadCommunityTranslateDescription", True, Source:=Sources.Registry, OnChanged:=AddressOf ModResourceTranslation.OnSettingChanged),
+        New Setting("ToolDownloadCommunityTranslateTitleMode", 0, Source:=Sources.Registry, OnChanged:=AddressOf ModResourceTranslation.OnSettingChanged),
+        New Setting("ToolDownloadCommunityTranslateDescriptionMode", 0, Source:=Sources.Registry, OnChanged:=AddressOf ModResourceTranslation.OnSettingChanged),
+        New Setting("ToolDownloadCommunityTranslateSplitModesMigrated", False, Source:=Sources.Registry, OnChanged:=AddressOf ModResourceTranslation.OnSettingChanged),
         New Setting("ToolDownloadTranslate", 0, Source:=Sources.Registry),
         New Setting("ToolDownloadTranslateV2", 1, Source:=Sources.Registry),
         New Setting("ToolDownloadCert", False, Source:=Sources.Registry, OnChanged:=AddressOf ModNet.ShouldValidateSslCertificateOnLogin),
@@ -292,8 +301,7 @@ Public Class Settings
 
         ''' <summary>
         ''' 立即将当前的 Value 写入对应的文件。
-        ''' Registry 类设置项现在也写进 YQL\Setup.ini（便携版不写注册表），
-        ''' 历史注册表数据由 ModPortable 在启动时一次性迁移过来。
+        ''' Registry 类设置项现在也写进 YQL\Setup.ini（便携版不写注册表）。
         ''' </summary>
         Public Sub Save(Optional Instance As McInstance = Nothing)
             Dim Value As String = GetCache(Instance)
@@ -485,7 +493,7 @@ Public Class Settings
     ''' <summary>
     ''' 使用 DES 对称加密算法解密字符串。
     ''' </summary>
-    Private Shared Function DesDecrypt(encryptedString As String, Optional key As String = Nothing) As String
+    Friend Shared Function DesDecrypt(encryptedString As String, Optional key As String = Nothing) As String
         key = If(key Is Nothing, "@;$ Abv2", key.GetStableHashCode().ToString().EnsureLength("X"c, 8).Substring(0, 8))
         Dim btKey As Byte() = Encoding.UTF8.GetBytes(key)
         Using des As New DESCryptoServiceProvider()

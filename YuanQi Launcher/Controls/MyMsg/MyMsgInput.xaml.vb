@@ -13,7 +13,13 @@ Public Class MyMsgInput
             LabTitle.Text = Converter.Title
             LabText.Text = Converter.Text
             PanText.Visibility = If(Converter.Text = "", Visibility.Collapsed, Visibility.Visible)
-            TextArea.Text = Converter.Content
+            TextArea.Visibility = If(Converter.IsPassword, Visibility.Collapsed, Visibility.Visible)
+            PassArea.Visibility = If(Converter.IsPassword, Visibility.Visible, Visibility.Collapsed)
+            If Converter.IsPassword Then
+                PassArea.Password = Convert.ToString(Converter.Content)
+            Else
+                TextArea.Text = Converter.Content
+            End If
             TextArea.HintText = Converter.HintText
             TextArea.ValidateRules = Converter.ValidateRules
             Btn1.Text = Converter.Button1
@@ -35,8 +41,12 @@ Public Class MyMsgInput
 
             'UI 初始化
             If Btn2.IsVisible AndAlso Not Btn1.ColorType = MyButton.ColorState.Red Then Btn1.ColorType = MyButton.ColorState.Highlight
-            TextArea.Focus()
-            TextArea.SelectionStart = TextArea.Text.Length
+            If MyConverter.IsPassword Then
+                PassArea.Focus()
+            Else
+                TextArea.Focus()
+                TextArea.SelectionStart = TextArea.Text.Length
+            End If
             '动画
             Opacity = 0
             AniStart(AaColor(FrmMain.PanMsg, Grid.BackgroundProperty, If(MyConverter.IsWarn, New MyColor(140, 80, 0, 0), New MyColor(90, 0, 0, 0)) - FrmMain.PanMsg.Background, 200), "PanMsg Background")
@@ -46,7 +56,7 @@ Public Class MyMsgInput
                 AaDouble(Sub(i) TransformRotate.Angle += i, -TransformRotate.Angle, 300, 60, New AniEaseOutFluent(AniEasePower.Weak))
             }, "MyMsgBox " & Uuid)
             '记录日志
-            Logger.Info($"输入弹窗：{LabTitle.Text}")
+            Logger.Trace($"输入弹窗：{LabTitle.Text}")
 
         Catch ex As Exception
             Logger.Error(ex, "输入弹窗加载失败", LogBehavior.Toast)
@@ -72,6 +82,13 @@ Public Class MyMsgInput
     End Sub
 
     Public Sub Btn1_Click() Handles Btn1.Click
+        If MyConverter.IsPassword Then
+            If MyConverter.IsExited Then Return
+            MyConverter.IsExited = True
+            MyConverter.Result = PassArea.Password
+            Close()
+            Return
+        End If
         TextArea.Validate() '#5773
         If MyConverter.IsExited OrElse Not TextArea.IsValidated Then Return
         MyConverter.IsExited = True

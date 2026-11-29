@@ -118,9 +118,31 @@ Public Class SetupForm
             IsUpdating = Installer.IsInstalled(TargetPath)
             TxtPath.Text = TargetPath
             RefreshMode()
+            If Installer.UpdateMode Then EnterUpdateMode()
         Catch ex As Exception
             LabStatus.Text = "读取安装信息失败：" & ex.Message
         End Try
+    End Sub
+
+    ''' <summary>
+    ''' 启动器发起的更新：不再让人填路径、勾选项，直接把界面变成进度页，装完自动打开缘启。
+    ''' </summary>
+    Private Sub EnterUpdateMode()
+        LabSub.Text = $"正在更新到 {Installer.AppVersion}。" & vbCrLf & "程序文件会被替换，YQL（设置与缓存）与 .minecraft 保持不动，完成后会自动打开缘启。"
+        LabPath.Visible = False
+        TxtPath.Visible = False
+        BtnBrowse.Visible = False
+        CheckShortcut.Visible = False
+        CheckLaunch.Visible = False
+        CheckShortcut.Checked = False
+        CheckLaunch.Checked = True
+        BtnInstall.Visible = False
+        BtnCancel.Visible = False
+        Bar.Visible = True
+        Bar.Value = 0
+        LabStatus.Text = "正在准备更新……"
+        '等窗体真正显示出来再开始，避免进度条还没画就已经装完了
+        BeginInvoke(New Action(AddressOf RunInstallAsync))
     End Sub
 
     ''' <summary>根据是否已安装刷新文案。更新模式下默认不再创建桌面快捷方式。</summary>
@@ -164,6 +186,13 @@ Public Class SetupForm
     End Sub
 
     Private Async Sub OnInstallClick(sender As Object, e As EventArgs)
+        RunInstallAsync()
+    End Sub
+
+    ''' <summary>
+    ''' 真正跑安装/更新的流程：手动点按钮、以及更新模式（/update）下的自动开始，都走这里。
+    ''' </summary>
+    Private Async Sub RunInstallAsync()
         If IsBusy Then Return
         Dim Target As String = TxtPath.Text.Trim()
         If Target = "" Then
@@ -182,7 +211,8 @@ Public Class SetupForm
             Return
         End If
 
-        Dim NeedShortcut As Boolean = CheckShortcut.Checked
+        '由启动器发起的更新一律不碰快捷方式（用户桌面上本来就有，或他自己删掉了）
+        Dim NeedShortcut As Boolean = If(Installer.UpdateMode OrElse Installer.NoShortcut, False, CheckShortcut.Checked)
         Dim NeedLaunch As Boolean = CheckLaunch.Checked
 
         '目标目录需要管理员权限时，直接申请提权，由提权后的静默安装完成

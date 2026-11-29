@@ -1,4 +1,4 @@
-<!-- PageSetupAdvanced —— 设置 · 高级页：调试模式、下载不复用文件、随机延迟、动画边界。 -->
+<!-- PageSetupAdvanced —— 设置 · 高级页：调试选项与可选的服务凭据。 -->
 <local:MyPageRight
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -37,6 +37,9 @@
                     <local:MyTextBox x:Name="TextCurseForgeKey" local:SettingService.Key="ToolCurseForgeApiKey"
                                      HintText="用官方 CurseForge 源时才需要填写" MaxLength="120"
                                      ToolTip="在 https://console.curseforge.com/ 免费申请。&#xa;用镜像源（默认）时不填也能用；切到官方 CurseForge 源就必须填，否则会 403。" />
+                    <TextBlock x:Name="LabCurseForgeHidden" Visibility="Collapsed" Margin="0,3,0,0"
+                               FontSize="12.5" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap"
+                               Text="已通过隐藏入口获取，当前正常工作。" />
                 </StackPanel>
             </local:MyCard>
 
@@ -51,6 +54,20 @@
                     <local:MyTextBox x:Name="TextOAuthClientId" local:SettingService.Key="LaunchOAuthClientId"
                                      HintText="未填写时无法登录微软账户" MaxLength="80"
                                      ToolTip="格式形如 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx。&#xa;只填「应用程序(客户端) ID」，不要填客户端密码。&#xa;应用要支持个人 Microsoft 账户，并允许公共客户端流。" />
+                    <TextBlock x:Name="LabOAuthClientIdHidden" Visibility="Collapsed" Margin="0,3,0,0"
+                               FontSize="12.5" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap"
+                               Text="已通过隐藏入口获取，当前正常工作。" />
+                </StackPanel>
+            </local:MyCard>
+            <local:MyCard Margin="0,15">
+                <StackPanel Margin="25,18,25,22">
+                    <TextBlock Text="微软翻译 API Key" FontSize="13.5" FontWeight="SemiBold"
+                               Foreground="{StaticResource ColorBrush1}" Margin="0,0,0,10" />
+                    <local:MyTextBox x:Name="TextTranslatorKey" local:SettingService.Key="ToolTranslatorApiKey"
+                                     HintText="用于下载页社区资源的微软翻译" MaxLength="120" />
+                    <TextBlock x:Name="LabTranslatorKeyHidden" Visibility="Collapsed" Margin="0,3,0,0"
+                               FontSize="12.5" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap"
+                               Text="已通过隐藏入口获取，当前正常工作。" />
                 </StackPanel>
             </local:MyCard>
         </StackPanel>

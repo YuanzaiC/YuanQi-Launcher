@@ -371,7 +371,7 @@ pause"
         '添加 Java Wrapper 作为主 Jar
         Dim Arguments As String
         If UseJavaWrapper AndAlso Not Settings.Get(Of Boolean)("LaunchAdvanceDisableJLW") Then
-            Arguments = $"-Doolloo.jlw.tmpdir=""{PathUtils.RemoveSlashSuffix(PathPure.Value)}"" -Duser.home=""{PathUtils.RemoveSlashSuffix(BaseMcFolderHome)}"" -cp ""{Target}"" -jar ""{LaunchUtils.ExtractPatch("Launch\JavaWrapper.jar", PathPure.Value)}"" optifine.Installer"
+            Arguments = $"-Doolloo.jlw.tmpdir=""{PathUtils.RemoveSlashSuffix(PathJavaWrapperTemp)}"" -Duser.home=""{PathUtils.RemoveSlashSuffix(BaseMcFolderHome)}"" -cp ""{Target}"" -jar ""{LaunchUtils.ExtractPatch("Launch\JavaWrapper.jar", PathPure.Value)}"" optifine.Installer"
         Else
             Arguments = $"-Duser.home=""{PathUtils.RemoveSlashSuffix(BaseMcFolderHome)}"" -cp ""{Target}"" optifine.Installer"
         End If
@@ -935,7 +935,7 @@ Retry:
         '添加 Java Wrapper 作为主 Jar
         Dim Arguments As String
         If UseJavaWrapper AndAlso Not Settings.Get(Of Boolean)("LaunchAdvanceDisableJLW") Then
-            Arguments = $"-Doolloo.jlw.tmpdir=""{PathUtils.RemoveSlashSuffix(PathPure.Value)}"" -cp ""{PathTemp}Cache\forge_installer.jar;{Target}"" -jar ""{LaunchUtils.ExtractPatch("Launch\JavaWrapper.jar", PathPure.Value)}"" com.bangbang93.ForgeInstaller ""{McFolder}"
+            Arguments = $"-Doolloo.jlw.tmpdir=""{PathUtils.RemoveSlashSuffix(PathJavaWrapperTemp)}"" -cp ""{PathTemp}Cache\forge_installer.jar;{Target}"" -jar ""{LaunchUtils.ExtractPatch("Launch\JavaWrapper.jar", PathPure.Value)}"" com.bangbang93.ForgeInstaller ""{McFolder}"
         Else
             Arguments = $"-cp ""{PathTemp}Cache\forge_installer.jar;{Target}"" com.bangbang93.ForgeInstaller ""{McFolder}"
         End If
@@ -2128,11 +2128,12 @@ Retry:
     ''' 安装加载器状态改变后进行提示和重载文件夹列表的方法。
     ''' </summary>
     Public Sub McInstallState(Loader As LoaderBase)
+        Dim RefreshFolder As String = McFolderSelected
         Select Case Loader.State
             Case LoadState.Finished
-                WriteIni(McFolderSelected & "YQL.ini", "InstanceCache", "") '清空缓存（合并安装会先生成文件夹，这会在刷新时误判为可以使用缓存）
+                '安装结束后立刻选择新版本；整合包导入时也会从实际 Minecraft 根目录中找到版本。
+                RefreshFolder = McInstallSelectFinishedInstance(Loader)
                 Hint(Loader.Name & "成功！", HintType.Green)
-                'TODO: 自动选择安装成功的版本
             Case LoadState.Failed
                 MyMsgBox(Loader.Error.GetDisplay(True), Loader.Name & "失败", IsWarn:=True)
             Case LoadState.Canceled
@@ -2141,7 +2142,83 @@ Retry:
                 Return '不重新加载版本列表
         End Select
         McInstallFailedClearFolder(Loader)
-        LoaderFolderRun(McInstanceListLoader, McFolderSelected, LoaderFolderRunType.ForceRun, MaxDepth:=1, ExtraPath:="versions\")
+        LoaderFolderRun(McInstanceListLoader, RefreshFolder, LoaderFolderRunType.ForceRun, MaxDepth:=1, ExtraPath:="versions\")
+    End Sub
+
+    ''' <summary>
+    ''' 选择刚安装完成的版本，并返回它所在的 Minecraft 根目录。
+    ''' </summary>
+    Private Function McInstallSelectFinishedInstance(Loader As LoaderBase) As String
+        Dim FallbackFolder As String = McFolderSelected
+        Try
+            Dim InstallLoader = TryCast(Loader, LoaderCombo(Of String))
+            If InstallLoader Is Nothing OrElse String.IsNullOrWhiteSpace(InstallLoader.Input) Then Return FallbackFolder
+            Dim VersionPath As String = McInstallFindVersionPath(InstallLoader.Input)
+            If String.IsNullOrEmpty(VersionPath) Then
+                WriteIni(FallbackFolder & "YQL.ini", "InstanceCache", "")
+                Logger.Warn($"安装完成，但未能定位新版本：{InstallLoader.Input}")
+                Return FallbackFolder
+            End If
+
+            Dim VersionFolder As String = VersionPath.TrimEnd("\"c)
+            Dim VersionsFolder As String = IO.Path.GetDirectoryName(VersionFolder)
+            Dim GameFolder As String = PathUtils.AddSlashSuffix(IO.Path.GetDirectoryName(VersionsFolder))
+            Dim VersionName As String = PathUtils.GetLastPart(VersionPath)
+
+            If Not PathUtils.IsSame(McFolderSelected, GameFolder) Then McFolderSelected = GameFolder
+            WriteIni(GameFolder & "YQL.ini", "InstanceCache", "") '要求下次按新文件重新读取
+            WriteIni(GameFolder & "YQL.ini", "Version", VersionName)
+
+            Dim NewInstance As McInstance = New McInstance(VersionPath).Load()
+            If NewInstance IsNot Nothing AndAlso NewInstance.State <> McInstance.McInstanceState.Error Then
+                McInstanceSelected = NewInstance
+                Logger.Info($"安装完成，自动选择版本：{NewInstance.PathVersion}")
+            Else
+                Logger.Warn($"安装完成，但新版本无法作为可用版本加载：{VersionPath}")
+            End If
+            Return GameFolder
+        Catch ex As Exception
+            Logger.Warn(ex, "安装完成后自动选择版本失败")
+            WriteIni(FallbackFolder & "YQL.ini", "InstanceCache", "")
+            Return FallbackFolder
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 从安装加载器输入路径中寻找最近的、文件夹名与 json 同名的版本。
+    ''' </summary>
+    Private Function McInstallFindVersionPath(InputPath As String) As String
+        InputPath = PathUtils.AddSlashSuffix(InputPath)
+        Dim DirectName As String = PathUtils.GetLastPart(InputPath)
+        If FileUtils.Exists(IO.Path.Combine(InputPath, DirectName & ".json")) Then Return InputPath
+
+        Dim VersionRoots As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        McInstallAddVersionRoots(InputPath, VersionRoots, 2)
+        Dim Candidates As New List(Of KeyValuePair(Of String, Date))
+        For Each VersionsFolder In VersionRoots
+            If Not DirectoryUtils.Exists(VersionsFolder) Then Continue For
+            For Each VersionFolder In IO.Directory.EnumerateDirectories(VersionsFolder)
+                Dim FolderName As String = IO.Path.GetFileName(VersionFolder)
+                Dim JsonPath As String = IO.Path.Combine(VersionFolder, FolderName & ".json")
+                If FileUtils.Exists(JsonPath) Then
+                    Candidates.Add(New KeyValuePair(Of String, Date)(PathUtils.AddSlashSuffix(VersionFolder), IO.File.GetLastWriteTimeUtc(JsonPath)))
+                End If
+            Next
+        Next
+        Return Candidates.OrderByDescending(Function(Item) Item.Value).Select(Function(Item) Item.Key).FirstOrDefault()
+    End Function
+
+    Private Sub McInstallAddVersionRoots(Folder As String, VersionRoots As HashSet(Of String), Depth As Integer)
+        If Depth < 0 OrElse Not DirectoryUtils.Exists(Folder) Then Return
+        VersionRoots.Add(IO.Path.Combine(Folder, "versions"))
+        If Depth = 0 Then Return
+        Dim SkipFolders As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+            "versions", "libraries", "assets", "mods", "saves", "resourcepacks", "shaderpacks", "logs", "crash-reports"
+        }
+        For Each ChildFolder In IO.Directory.EnumerateDirectories(Folder)
+            If SkipFolders.Contains(IO.Path.GetFileName(ChildFolder)) Then Continue For
+            McInstallAddVersionRoots(ChildFolder, VersionRoots, Depth - 1)
+        Next
     End Sub
     Public Sub McInstallFailedClearFolder(Loader)
         If Loader.State <> LoadState.Failed AndAlso Loader.State <> LoadState.Canceled Then Return

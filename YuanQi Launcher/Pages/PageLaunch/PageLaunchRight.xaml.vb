@@ -34,7 +34,7 @@ Public Class PageLaunchRight
         Select Case Settings.Get(Of Integer)("UiCustomType")
             Case 1
                 '加载本地文件
-                Logger.Info("主页自定义数据来源：本地文件")
+                Logger.Trace("主页自定义数据来源：本地文件")
                 Dim LocalPath As String = Settings.Get(Of String)("UiCustomLocal")
                 If String.IsNullOrWhiteSpace(LocalPath) Then LocalPath = Paths.Base & "YQL\Custom.xaml"
                 Content = FileUtils.TryReadAsString(LocalPath)
@@ -45,7 +45,7 @@ Public Class PageLaunchRight
                 '预设
                 Select Case Settings.Get(Of Integer)("UiCustomPreset")
                     Case 0
-                        Logger.Info("主页预设：你知道吗")
+                        Logger.Trace("主页预设：你知道吗")
                         Content = "
                             <local:MyCard Title=""你知道吗？"" Margin=""0,0,0,15"">
                                 <TextBlock Margin=""25,38,23,15"" FontSize=""13.5"" IsHitTestVisible=""False"" Text=""{hint}"" TextWrapping=""Wrap"" Foreground=""{DynamicResource ColorBrush1}"" />
@@ -54,7 +54,7 @@ Public Class PageLaunchRight
                                     Logo=""M512.0 838.3c-80.2 0-153.4-29.3-210.2-77.4l75.5-75.5c11.5-11.5 25.8-22.0 25.8-37.0a27.2 27.2 0 0 0-27.1-27.1H104.0c-27.1 0-27.1 23.9-27.1 27.1v271.9a27.1 27.1 0 0 0 27.1 27.1c15.0 0 27.8-16.6 42.5-31.2l77.9-77.9c76.6 67.7 177.1 108.9 287.4 108.9 221.7 0 404.5-166.0 431.2-380.6h-109.8c-25.9 154.2-159.7 271.9-321.3 271.9zM919.9 76.6c-15.0 0-27.8 16.6-42.5 31.3L799.5 185.8c-76.5-67.7-177.1-108.9-287.4-108.9-221.8 0-404.5 166.1-431.3 380.6H190.6c25.9-154.2 159.7-271.9 321.4-271.9 80.2 0 153.4 29.3 210.1 77.4l-75.5 75.5c-11.6 11.5-25.8 22.0-25.8 37.1a27.2 27.2 0 0 0 27.1 27.1h271.9c27.1 0 27.1-23.9 27.1-27.1V103.8a27.1 27.1 0 0 0-27.1-27.1z"" />
                             </local:MyCard>"
                     Case 1
-                        Logger.Info("主页预设：回声洞")
+                        Logger.Trace("主页预设：回声洞")
                         Content = "
                             <local:MyCard Title=""回声洞"" Margin=""0,0,0,15"">
                                 <TextBlock Margin=""25,38,23,15"" FontSize=""13.5"" IsHitTestVisible=""False"" Text=""{cave}"" TextWrapping=""Wrap"" Foreground=""{DynamicResource ColorBrush1}"" />
@@ -63,73 +63,73 @@ Public Class PageLaunchRight
                                     Logo=""M512.0 838.3c-80.2 0-153.4-29.3-210.2-77.4l75.5-75.5c11.5-11.5 25.8-22.0 25.8-37.0a27.2 27.2 0 0 0-27.1-27.1H104.0c-27.1 0-27.1 23.9-27.1 27.1v271.9a27.1 27.1 0 0 0 27.1 27.1c15.0 0 27.8-16.6 42.5-31.2l77.9-77.9c76.6 67.7 177.1 108.9 287.4 108.9 221.7 0 404.5-166.0 431.2-380.6h-109.8c-25.9 154.2-159.7 271.9-321.3 271.9zM919.9 76.6c-15.0 0-27.8 16.6-42.5 31.3L799.5 185.8c-76.5-67.7-177.1-108.9-287.4-108.9-221.8 0-404.5 166.1-431.3 380.6H190.6c25.9-154.2 159.7-271.9 321.4-271.9 80.2 0 153.4 29.3 210.1 77.4l-75.5 75.5c-11.6 11.5-25.8 22.0-25.8 37.1a27.2 27.2 0 0 0 27.1 27.1h271.9c27.1 0 27.1-23.9 27.1-27.1V103.8a27.1 27.1 0 0 0-27.1-27.1z"" />
                             </local:MyCard>"
                     Case 2
-                        Logger.Info("主页预设：Minecraft 新闻")
+                        Logger.Trace("主页预设：Minecraft 新闻")
                         Url = "https://mcnews.meloong.com"
                     Case 3
-                        Logger.Info("主页预设：简单主页")
+                        Logger.Trace("主页预设：简单主页")
                         Url = "https://pclhomeplazaoss.lingyunawa.top:26994/d/Homepages/MFn233/Custom.xaml"
                     Case 4
-                        Logger.Info("主页预设：每日整合包推荐")
+                        Logger.Trace("主页预设：每日整合包推荐")
                         Url = "https://pclsub.sodamc.com/"
                     Case 5
-                        Logger.Info("主页预设：Minecraft 皮肤推荐")
+                        Logger.Trace("主页预设：Minecraft 皮肤推荐")
                         Url = "https://forgepixel.com/pcl_sub_file"
                     Case 6
-                        Logger.Info("主页预设：OpenBMCLAPI 仪表盘 Lite")
+                        Logger.Trace("主页预设：OpenBMCLAPI 仪表盘 Lite")
                         Url = "https://pcl-bmcl.milu.ink/"
                     Case 7
-                        Logger.Info("主页预设：主页市场")
+                        Logger.Trace("主页预设：主页市场")
                         Url = "https://pclhomeplazaoss.lingyunawa.top:26994/p/Homepages/Homepage.Market/Custom.xaml"
                     Case 8
-                        Logger.Info("主页预设：更新日志")
+                        Logger.Trace("主页预设：更新日志")
                         Url = "https://pclhomeplazaoss.lingyunawa.top:26994/d/Homepages/Joker2184/UpdateHomepage.xaml"
                     Case 9
-                        Logger.Info("主页预设：缘启 新功能说明书")
+                        Logger.Trace("主页预设：缘启 新功能说明书")
                         Url = "https://raw.gitcode.com/WForst-Breeze/WhatsNewPCL/raw/main/Custom.xaml"
                     Case 10
-                        Logger.Info("主页预设：OpenMCIM Dashboard")
+                        Logger.Trace("主页预设：OpenMCIM Dashboard")
                         Url = "https://files.mcimirror.top/PCL"
                     Case 11
-                        Logger.Info("主页预设：杂志主页")
+                        Logger.Trace("主页预设：杂志主页")
                         Url = "https://gh-proxy.com/https://github.com/Neclyon/Magazine-Homepage-PCL/raw/main/output/Custom.xaml"
                     Case 12
-                        Logger.Info("主页预设：缘启 GitHub 仪表盘")
+                        Logger.Trace("主页预设：缘启 GitHub 仪表盘")
                         Url = "https://ddf.pcl-community.top/Custom.xaml"
                     Case 13
-                        Logger.Info("主页预设：缘启 更新摘要")
+                        Logger.Trace("主页预设：缘启 更新摘要")
                         Url = "https://raw.gitcode.com/ENC_Euphony/PCL-AI-Summary-HomePage/raw/master/Custom.xaml"
                     Case 14
-                        Logger.Info("主页预设：今日新闻热点")
+                        Logger.Trace("主页预设：今日新闻热点")
                         Url = "https://pcl.wyc-w.top/index.xaml"
                     Case 15
-                        Logger.Info("主页预设：Minecraft 芝士站")
+                        Logger.Trace("主页预设：Minecraft 芝士站")
                         Url = "https://mkss-services.awaeric.xyz"
                     Case 16
-                        Logger.Info("主页预设：整合包推荐引擎")
+                        Logger.Trace("主页预设：整合包推荐引擎")
                         Url = "https://qawsedrftgyhujiko.fun/pcl2/Custom.xaml"
                     Case 17
-                        Logger.Info("主页预设：Bangumi 番剧主页")
+                        Logger.Trace("主页预设：Bangumi 番剧主页")
                         Url = "https://bangumi.p.kaphia.top"
                     Case 18
-                        Logger.Info("主页预设：Bilibili 热门")
+                        Logger.Trace("主页预设：Bilibili 热门")
                         Url = "https://bilibili.p.kaphia.top"
                     Case 19
-                        Logger.Info("主页预设：Music 云音乐热门")
+                        Logger.Trace("主页预设：Music 云音乐热门")
                         Url = "https://cloudmusic.p.kaphia.top"
                     Case 20
-                        Logger.Info("主页预设：模组推荐")
+                        Logger.Trace("主页预设：模组推荐")
                         Url = "https://g-fish.dpdns.org/download/ModPage.xaml"
                     Case 21
-                        Logger.Info("主页预设：每日游戏推荐")
+                        Logger.Trace("主页预设：每日游戏推荐")
                         Url = "https://pcl.xn--9iq209asnop94b.top/download/GamePage.xaml"
                     Case 22
-                        Logger.Info("主页预设：Wallpaper 每日壁纸")
+                        Logger.Trace("主页预设：Wallpaper 每日壁纸")
                         Url = "https://wallpaper.p.kaphia.top"
                     Case 23
-                        Logger.Info("主页预设：Weather 天气预报")
+                        Logger.Trace("主页预设：Weather 天气预报")
                         Url = "https://weather-p.kaphia.top/{variable:PCLDailyWeatherPage:choose}.xaml"
                     Case 24
-                        Logger.Info("主页预设：新一代狗屁王大杂烩主页")
+                        Logger.Trace("主页预设：新一代狗屁王大杂烩主页")
                         Url = "https://end.g-fish.dpdns.org/Custom.xaml"
                 End Select
         End Select
@@ -139,13 +139,13 @@ Public Class PageLaunchRight
             Url = ArgumentReplace(Url, AddressOf WebUtility.HtmlEncode)
             If Url = Settings.Get(Of String)("CacheSavedPageUrl") AndAlso FileUtils.Exists(PathTemp & "Cache\Custom.xaml") Then
                 '缓存可用
-                Logger.Info("主页自定义数据来源：联网缓存文件")
+                Logger.Trace("主页自定义数据来源：联网缓存文件")
                 Content = FileUtils.TryReadAsString(PathTemp & "Cache\Custom.xaml")
                 '后台更新缓存
                 OnlineLoader.Start((Url, False))
             Else
                 '缓存不可用
-                Logger.Info("主页自定义数据来源：联网全新下载")
+                Logger.Trace("主页自定义数据来源：联网全新下载")
                 Hint("正在加载主页……")
                 RunInUiWait(Sub() LoadContent(Nothing)) '在加载结束前清空页面
                 Settings.Set("CacheSavedPageVersion", "")
@@ -181,17 +181,17 @@ Public Class PageLaunchRight
                 If Version.Length > 1000 Then Throw New Exception($"获取的主页版本过长（{Version.Length} 字符）")
                 Dim CurrentVersion As String = Settings.Get(Of String)("CacheSavedPageVersion")
                 If Version <> "" AndAlso CurrentVersion <> "" AndAlso Version = CurrentVersion Then
-                    Logger.Info($"当前缓存的主页已为最新，当前版本：{Version}，检查源：{VersionAddress}")
+                    Logger.Trace($"当前缓存的主页已为最新，当前版本：{Version}，检查源：{VersionAddress}")
                     Return
                 End If
-                Logger.Info($"需要下载联网主页，当前版本：{Version}，检查源：{VersionAddress}")
+                Logger.Trace($"需要下载联网主页，当前版本：{Version}，检查源：{VersionAddress}")
             Catch exx As Exception
                 Logger.Warn(exx, $"联网获取主页版本失败")
-                Logger.Info($"无法检查联网主页版本，将直接下载，检查源：{VersionAddress}")
+                Logger.Trace($"无法检查联网主页版本，将直接下载，检查源：{VersionAddress}")
             End Try
             '实际下载
             Dim FileContent As String = NetRequestByClientRetry(Address)
-            Logger.Info($"已联网下载主页，内容长度：{FileContent.Length}，来源：{Address}")
+            Logger.Trace($"已联网下载主页，内容长度：{FileContent.Length}，来源：{Address}")
             Settings.Set("CacheSavedPageUrl", Address)
             Settings.Set("CacheSavedPageVersion", Version)
             FileUtils.Write(PathTemp & "Cache\Custom.xaml", FileContent)
@@ -207,7 +207,7 @@ Public Class PageLaunchRight
     ''' 必须在 UI 线程调用。
     ''' </summary>
     Public Sub ForceRefresh() Implements IRefreshable.Refresh
-        Logger.Info("要求强制刷新主页")
+        Logger.Trace("要求强制刷新主页")
         ClearCache()
         '实际的刷新
         If FrmMain.PageCurrent.Page = FormMain.PageType.Launch Then
@@ -226,7 +226,7 @@ Public Class PageLaunchRight
         OnlineLoader.Input = ("", True)
         Settings.Set("CacheSavedPageUrl", "")
         Settings.Set("CacheSavedPageVersion", "")
-        Logger.Info("已清空主页缓存")
+        Logger.Trace("已清空主页缓存")
     End Sub
 
     ''' <summary>
@@ -243,7 +243,7 @@ Public Class PageLaunchRight
                 '实际加载内容
                 PanCustom.Children.Clear()
                 If String.IsNullOrWhiteSpace(Content) Then
-                    Logger.Info($"实例化：清空主页 UI，来源为空")
+                    Logger.Trace($"实例化：清空主页 UI，来源为空")
                     Return
                 End If
                 Dim LoadStartTime As Date = Date.Now
@@ -252,11 +252,11 @@ Public Class PageLaunchRight
                     Content = Content.RegexReplace("xmlns[^""']*(""|')[^""']*(""|')", "").Replace("xmlns", "") '禁止声明命名空间
                 Loop
                 Content = "<StackPanel xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation"" xmlns:sys=""clr-namespace:System;assembly=mscorlib"" xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"" xmlns:local=""clr-namespace:YuanQi;assembly=YuanQi Launcher"" xmlns:core=""clr-namespace:MeloongCore;assembly=MeloongCore"" xmlns:corewpf=""clr-namespace:MeloongCore.Wpf;assembly=MeloongCore.Wpf"">" & Content & "</StackPanel>"
-                Logger.Info($"实例化：加载主页 UI 开始，最终内容长度：{Content.Count}")
+                Logger.Trace($"实例化：加载主页 UI 开始，最终内容长度：{Content.Count}")
                 PanCustom.Children.Add(GetObjectFromXML(Content))
                 '加载计时
                 Dim LoadCostTime = (Date.Now - LoadStartTime).Milliseconds
-                Logger.Info($"实例化：加载主页 UI 完成，耗时 {LoadCostTime}ms")
+                Logger.Trace($"实例化：加载主页 UI 完成，耗时 {LoadCostTime}ms")
                 If LoadCostTime > 3000 Then Hint($"主页加载过于缓慢（花费了 {Math.Round(LoadCostTime / 1000, 1)} 秒），请向主页作者反馈此问题，或暂时停止使用该主页")
             End SyncLock
         Catch ex As Exception

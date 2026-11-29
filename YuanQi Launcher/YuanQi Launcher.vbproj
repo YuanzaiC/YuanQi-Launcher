@@ -190,6 +190,7 @@
     </Reference>
     <Reference Include="System.Numerics" />
     <Reference Include="System.Runtime.Caching" />
+    <Reference Include="System.Security" />
     <Reference Include="System.ServiceModel" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xml.Linq" />
@@ -221,6 +222,21 @@
       <Link>cubiomes.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Resources\libwebp64.dll">
+      <Link>libwebp.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\PCLCS\Launch\JavaWrapper.jar">
+      <Link>Resources\Launch\JavaWrapper.jar</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\PCLCS\Launch\LwjglUnsafeAgent.jar">
+      <Link>Resources\Launch\LwjglUnsafeAgent.jar</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>    <!-- 指令查询用的固定 ID 表：随启动器发布，新用户没有游戏文件也能查 -->
+    <Content Include="Resources\CommandIds.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Terracotta\*.exe;Terracotta\*.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
@@ -241,6 +257,7 @@
       <DependentUpon>MyExtraTextButton.xaml</DependentUpon>
     </Compile>
     <Compile Include="Controls\MyImage.vb" />
+    <Compile Include="Controls\MySaveListDialog.vb" />
     <Compile Include="Controls\MyMcText.vb" />
     <Compile Include="Controls\MyWordmark.vb" />
     <Compile Include="Controls\MySleepOverlay.xaml.vb">
@@ -258,6 +275,7 @@
     <Compile Include="Controls\MyVirtualizingElement.vb" />
     <Compile Include="Modules\Base\PclLogger.vb" />
     <Compile Include="Modules\Resource\LocalResourceFile.vb" />
+    <Compile Include="Modules\Resource\ModResourceTranslation.vb" />
     <Compile Include="Modules\Resource\ResourceProject.vb" />
     <Compile Include="Modules\Resource\ResourceVersion.vb" />
     <Compile Include="Modules\Resource\ResourceSearcher.vb" />
@@ -276,7 +294,7 @@
       <DependentUpon>MyLocalModItem.xaml</DependentUpon>
     </Compile>
     <Compile Include="Modules\ModEvent.vb" />
-    <Compile Include="Modules\ModPortable.vb" />
+    <Compile Include="Modules\CacheManager.vb" />
     <Compile Include="Modules\ModTools.vb" />
     <Compile Include="Modules\AccountPool.vb" />
     <Compile Include="Modules\AccountSkin.vb" />
@@ -882,6 +900,8 @@
     <Compile Include="Modules\Base\MyBitmap.vb" />
     <Compile Include="Modules\ModMain.vb" />
     <Compile Include="Modules\ModGuide.vb" />
+    <Compile Include="Modules\ModHiddenSetup.vb" />
+    <Compile Include="Modules\Minecraft\MsLoginFlow.vb" />
     <Compile Include="Modules\ModSeedMap.vb" />
     <Compile Include="Modules\Base\ModBase.vb" />
     <Compile Include="Modules\Base\ModPinyin.vb" />
@@ -1088,7 +1108,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Resources\Imazen.WebP.dll" />
-    <None Include="Resources\libwebp64.dll" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Resources\CacheCow.Client.FileStore.dll" />

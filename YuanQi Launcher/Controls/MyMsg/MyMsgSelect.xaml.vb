@@ -53,7 +53,7 @@ Public Class MyMsgSelect
                 AaDouble(Sub(i) TransformRotate.Angle += i, -TransformRotate.Angle, 300, 60, New AniEaseOutFluent(AniEasePower.Weak))
             }, "MyMsgBox " & Uuid)
             '记录日志
-            Logger.Info($"选择弹窗：{LabTitle.Text}")
+            Logger.Trace($"选择弹窗：{LabTitle.Text}")
 
         Catch ex As Exception
             Logger.Error(ex, "选择弹窗加载失败", LogBehavior.Toast)
@@ -80,8 +80,37 @@ Public Class MyMsgSelect
 
     Public Sub Btn1_Click() Handles Btn1.Click
         If MyConverter.IsExited OrElse SelectedIndex = -1 Then Return
+        '需要先等加载完再关窗的场合：把按钮切成「加载中」，弹窗留着，由调用方稍后关闭
+        If MyConverter.ConfirmHold IsNot Nothing AndAlso MyConverter.ConfirmHold(SelectedIndex) Then
+            SetConfirmBusy("加载中…")
+            Try
+                MyConverter.OnConfirmHold?.Invoke(SelectedIndex)
+            Catch ex As Exception
+                Logger.Warn(ex, "处理确认动作失败")
+            End Try
+            Return
+        End If
         MyConverter.IsExited = True
         MyConverter.Result = SelectedIndex
+        Close()
+    End Sub
+
+    ''' <summary>把确认按钮切成加载中（禁用两个按钮，避免重复点）。</summary>
+    Public Sub SetConfirmBusy(Text As String)
+        Try
+            Btn1.IsEnabled = False
+            Btn1.Text = If(Text, "加载中…")
+            Btn2.IsEnabled = False
+        Catch ex As Exception
+            Logger.Warn(ex, "切换选择弹窗按钮状态失败")
+        End Try
+    End Sub
+
+    ''' <summary>外部结束这个弹窗（配合 ConfirmHold 使用：加载完成后由代码关闭）。</summary>
+    Public Sub FinishWithResult(Result As Object)
+        If MyConverter Is Nothing OrElse MyConverter.IsExited Then Return
+        MyConverter.IsExited = True
+        MyConverter.Result = Result
         Close()
     End Sub
     Public Sub Btn2_Click() Handles Btn2.Click

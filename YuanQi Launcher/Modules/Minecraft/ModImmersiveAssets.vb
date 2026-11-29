@@ -558,7 +558,7 @@ Public Module ModImmersiveAssets
 
         If Path Is Nothing Then
             BuildBuiltInFont()
-            Logger.Info("休眠页：未找到游戏位图字体，改用内置像素字")
+            Logger.Trace("休眠页：未找到游戏位图字体，改用内置像素字")
             Return
         End If
 

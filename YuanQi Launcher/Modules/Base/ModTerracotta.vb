@@ -1,4 +1,4 @@
-﻿Imports System.Net.Http
+Imports System.Net.Http
 
 ''' <summary>
 ''' 陶瓦联机（Terracotta）的本地客户端。
@@ -60,22 +60,12 @@ Public Module ModTerracotta
     Public Const FallbackVersion As String = "0.4.2"
 
     ''' <summary>
-    ''' 陶瓦联机的数据目录，以 \ 结尾。
-    ''' 放在程序目录下的 YQL\Terracotta，不写 %AppData%，保持便携。
+    ''' 联机模块唯一的文件目录，以 \ 结尾。
+    ''' 随包文件、下载更新和运行状态都放在这里，不再维护 YQL\Terracotta 副本。
     ''' </summary>
-    Public ReadOnly DataPath As String = Paths.Base & "YQL\Terracotta\"
-    ''' <summary>
-    ''' 数据目录中的陶瓦可执行文件路径。
-    ''' </summary>
+    Public ReadOnly DataPath As String = Paths.Base & "Terracotta\"
+    ''' <summary>联机模块可执行文件路径。</summary>
     Public ReadOnly CorePath As String = DataPath & "terracotta.exe"
-    ''' <summary>
-    ''' 随启动器一同分发的陶瓦文件夹（位于启动器目录下），以 \ 结尾。
-    ''' </summary>
-    Public ReadOnly BundledDataPath As String = Paths.Base & "Terracotta\"
-    ''' <summary>
-    ''' 随启动器分发的陶瓦可执行文件路径。
-    ''' </summary>
-    Public ReadOnly BundledCorePath As String = BundledDataPath & "terracotta.exe"
     ''' <summary>
     ''' 当前启动器实例的进程 ID，用于隔离多开时的联机模块。
     ''' </summary>
@@ -117,54 +107,110 @@ Public Module ModTerracotta
     ''' </summary>
     Private BootstrapProcess As Process = Nothing
 
+    ''' <summary>保证多个退出入口不会同时操作同一套联机进程和临时目录。</summary>
+    Private ReadOnly CoreStopLock As New Object()
+
+    ''' <summary>正在执行或等待执行的退出请求数量；启动模块前必须等它们全部结束。</summary>
+    Private PendingStopCount As Integer = 0
+    ''' <summary>每次请求退出都会递增，用于让仍在启动中的流程立刻发现取消。</summary>
+    Private StopVersion As Integer = 0
+    Private ReadOnly StopFinished As New Threading.ManualResetEventSlim(True)
+
+    Private Function BeginCoreStop() As Integer
+        Threading.Interlocked.Increment(PendingStopCount)
+        StopFinished.Reset()
+        Return Threading.Interlocked.Increment(StopVersion)
+    End Function
+
+    Private Sub EndCoreStop()
+        If Threading.Interlocked.Decrement(PendingStopCount) = 0 Then StopFinished.Set()
+    End Sub
+
+    Private Sub WaitForPendingStop()
+        Do While Threading.Volatile.Read(PendingStopCount) > 0
+            StopFinished.Wait(50)
+        Loop
+    End Sub
+
+    ''' <summary>等待上一轮退出完成，并记录本次启动对应的退出版本号。</summary>
+    Private Function BeginCoreStart() As Integer
+        Do
+            WaitForPendingStop()
+            Dim Version As Integer = Threading.Volatile.Read(StopVersion)
+            If Threading.Volatile.Read(PendingStopCount) = 0 Then Return Version
+        Loop
+    End Function
+
+    Private Sub ThrowIfStartCanceled(StartVersion As Integer)
+        If Threading.Volatile.Read(StopVersion) <> StartVersion Then
+            Throw New OperationCanceledException("联机模块启动已取消")
+        End If
+    End Sub
+
     ''' <summary>
-    ''' 清理上次运行遗留的实例目录与孤儿联机模块进程。
-    ''' 启动器被强制结束（任务管理器、崩溃）时来不及清理，多开时更容易残留，因此在启动时兜底处理。
+    ''' 找出属于当前启动器实例的陶瓦工作进程。
+    ''' --hmcl 引导进程写出端口文件后会退出，真正驻留的是它派生的进程；两者命令行都带有当前实例专属的端口文件名。
     ''' </summary>
-    Public Sub CleanupStaleInstances()
+    Private Function GetWorkerProcessIds() As List(Of Integer)
+        Dim Result As New List(Of Integer)
         Try
-            If Not DirectoryUtils.Exists(DataPath) Then Return
-            For Each Folder As String In DirectoryUtils.EnumerateDirectories(DataPath, searchPattern:="Instance-*").ToList()
-                Dim FolderName As String = IO.Path.GetFileName(Folder.TrimEnd("\"c))
-                Dim OwnerPid As Integer = 0
-                If Not Integer.TryParse(FolderName.Replace("Instance-", ""), OwnerPid) Then Continue For
-                If OwnerPid = InstanceId Then Continue For
-                '所属启动器仍在运行，说明是正常的其他实例，保留
+            Dim PortFileKey As String = $"hmcl-port-{InstanceId}.json"
+            Using Searcher As New Management.ManagementObjectSearcher(
+                "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'terracotta.exe'")
+                For Each Item As Management.ManagementObject In Searcher.Get()
+                    Dim CommandLine As String = If(Item("CommandLine"), "")
+                    If CommandLine.IndexOf(PortFileKey, StringComparison.OrdinalIgnoreCase) < 0 Then Continue For
+                    Dim TargetPid As Integer = CInt(Item("ProcessId"))
+                    If Not Result.Contains(TargetPid) Then Result.Add(TargetPid)
+                Next
+            End Using
+        Catch ex As Exception
+            Logger.Warn(ex, "查询联机模块工作进程失败")
+        End Try
+        Return Result
+    End Function
+
+    ''' <summary>等待指定进程全部退出；超时返回 False。</summary>
+    Private Function WaitForWorkerExit(ProcessIds As IEnumerable(Of Integer), TimeoutMs As Integer) As Boolean
+        If ProcessIds Is Nothing Then Return True
+        Dim Ids As Integer() = ProcessIds.Distinct().ToArray()
+        If Ids.Length = 0 Then Return True
+        Dim Watch As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+        Do
+            Dim AnyRunning As Boolean = False
+            For Each TargetPid As Integer In Ids
                 Try
-                    Process.GetProcessById(OwnerPid)
-                    Continue For
-                Catch
-                End Try
-                '结束该实例遗留的联机模块进程
-                Try
-                    Dim PortFileKey As String = $"hmcl-port-{OwnerPid}.json"
-                    Using Searcher As New Management.ManagementObjectSearcher(
-                        $"SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'terracotta.exe'")
-                        For Each Item As Management.ManagementObject In Searcher.Get()
-                            Dim Cmd As String = If(Item("CommandLine"), "")
-                            If Not Cmd.Contains(PortFileKey) Then Continue For
-                            Dim TargetPid As Integer = CInt(Item("ProcessId"))
-                            Logger.Info($"清理遗留的联机模块进程，PID：{TargetPid}")
-                            Try
-                                Process.GetProcessById(TargetPid).Kill()
-                            Catch ex As Exception
-                                Logger.Warn(ex, $"结束遗留联机模块失败（PID {TargetPid}）")
-                            End Try
-                        Next
+                    Using Target As Process = Process.GetProcessById(TargetPid)
+                        If Not Target.HasExited Then AnyRunning = True
                     End Using
-                Catch ex As Exception
-                    Logger.Warn(ex, "查询遗留联机模块进程失败")
-                End Try
-                Try
-                    DirectoryUtils.Delete(Folder)
-                Catch ex As Exception
-                    Logger.Warn(ex, $"清理遗留实例目录失败：{Folder}")
+                Catch
+                    '取不到说明进程已经退出
                 End Try
             Next
-        Catch ex As Exception
-            Logger.Warn(ex, "清理遗留联机实例失败")
-        End Try
+            If Not AnyRunning Then Return True
+            If Watch.ElapsedMilliseconds >= TimeoutMs Then Return False
+            Thread.Sleep(100)
+        Loop
+    End Function
+
+    ''' <summary>强制结束指定工作进程；调用方已通过专属端口文件名确认它们属于当前实例。</summary>
+    Private Sub KillWorkerProcesses(ProcessIds As IEnumerable(Of Integer))
+        If ProcessIds Is Nothing Then Return
+        For Each TargetPid As Integer In ProcessIds.Distinct()
+            Try
+                Using Target As Process = Process.GetProcessById(TargetPid)
+                    If Target.HasExited Then Continue For
+                    Logger.Trace($"强制结束联机模块工作进程，PID：{TargetPid}")
+                    Target.Kill()
+                    Target.WaitForExit(500)
+                End Using
+            Catch ex As Exception
+                Logger.Warn(ex, $"强制结束联机模块工作进程失败（PID {TargetPid}）")
+            End Try
+        Next
     End Sub
+
+
 
 #End Region
 
@@ -195,13 +241,11 @@ Public Module ModTerracotta
     End Sub
 
     ''' <summary>
-    ''' 当前实际会用的联机模块版本：数据目录里有下载版就以它记录为准，否则按启动器内置版本算。
+    ''' 当前联机模块版本：优先读取 Terracotta\version.txt，没有记录时使用随包版本。
     ''' </summary>
     Public Function GetEffectiveVersion() As String
-        If FileUtils.Exists(CorePath) Then
-            Dim Installed As String = GetInstalledVersion()
-            If Not String.IsNullOrWhiteSpace(Installed) Then Return Installed
-        End If
+        Dim Installed As String = GetInstalledVersion()
+        If Not String.IsNullOrWhiteSpace(Installed) Then Return Installed
         Return FallbackVersion
     End Function
 
@@ -240,7 +284,7 @@ Public Module ModTerracotta
     ''' <summary>
     ''' 读取陶瓦自身 application.log 的末尾若干行。
     ''' 模块在 --hmcl 模式下不输出控制台日志，真正的连接过程只写在
-    ''' Instance-*\terracotta\<时间>\application.log 里，所以失败时要把它取出来。
+    ''' Instance-*\terracotta\[时间]\application.log 里，所以失败时要把它取出来。
     ''' </summary>
     Public Function GetApplicationLogTail(LineCount As Integer) As String
         Try
@@ -358,32 +402,9 @@ Public Module ModTerracotta
         End Try
     End Sub
 
-    ''' <summary>
-    ''' 联机模块是否已经就绪（随启动器分发，或此前已经下载过）。
-    ''' </summary>
+    ''' <summary>联机模块可执行文件是否已经存在。</summary>
     Public Function IsCorePresent() As Boolean
-        Return FileUtils.Exists(BundledCorePath) OrElse FileUtils.Exists(CorePath)
-    End Function
-
-    ''' <summary>
-    ''' 把随启动器分发的联机模块复制到数据目录，并返回实际使用的可执行文件路径。
-    ''' 若启动器没有附带模块，则直接返回数据目录中的路径（可能并不存在）。
-    ''' </summary>
-    Public Function EnsureCoreCopy() As String
-        If Not FileUtils.Exists(BundledCorePath) Then Return CorePath
-        Dim NeedCopy As Boolean = True
-        If FileUtils.Exists(CorePath) Then
-            '只在「内置那份更新」时才覆盖：否则会把刚下载的新版模块换回安装包里带的旧版，
-            '两边版本不一致时访客就会一直卡在"正在建立连接"
-            NeedCopy = FileUtils.GetInfo(BundledCorePath).LastWriteTimeUtc > FileUtils.GetInfo(CorePath).LastWriteTimeUtc
-        End If
-        If Not NeedCopy Then Return CorePath
-        Logger.Info($"正在把内置的联机模块复制到数据目录：{BundledDataPath} → {DataPath}")
-        DirectoryUtils.Create(DataPath)
-        FileUtils.Copy(BundledCorePath, CorePath)
-        Dim BundledDll As String = BundledDataPath & "VCRUNTIME140.dll"
-        If FileUtils.Exists(BundledDll) Then FileUtils.Copy(BundledDll, DataPath & "VCRUNTIME140.dll")
-        Return CorePath
+        Return FileUtils.Exists(CorePath)
     End Function
 
     ''' <summary>
@@ -392,6 +413,7 @@ Public Module ModTerracotta
     ''' 若模块缺失或无法启动则抛出异常。
     ''' </summary>
     Public Sub StartCore()
+        Dim StartVersion As Integer = BeginCoreStart()
         '已有可用实例则直接复用（关闭房间后模块会留在待机状态）
         If ApiPort > 0 Then
             Try
@@ -402,14 +424,16 @@ Public Module ModTerracotta
                 Catch ex As Exception
                     Logger.Warn(ex, "重置联机模块状态失败")
                 End Try
+                ThrowIfStartCanceled(StartVersion)
                 Logger.Info($"复用已在运行的联机模块，端口 {ApiPort}")
                 Return
             Catch ex As Exception
+                ThrowIfStartCanceled(StartVersion)
                 Logger.Warn(ex, "联机模块无响应，将重新启动")
                 ApiPort = 0
             End Try
         End If
-        Dim Exe As String = EnsureCoreCopy()
+        Dim Exe As String = CorePath
         If Not FileUtils.Exists(Exe) Then
             Throw New Exception($"$找不到联机模块，请重新下载 缘启 或手动放置联机模块。{vbCrLf}预期位置：{Exe}")
         End If
@@ -435,6 +459,9 @@ Public Module ModTerracotta
         Logger.Info($"正在启动联机模块：{Info.FileName} {Info.Arguments}")
         FileUtils.Delete(ModuleLogPath)
         BootstrapProcess = Process.Start(Info)
+        '启动后的等待、握手解析或接口探测任一步失败，都必须结束已经拉起的陶瓦进程，避免半启动后驻留后台。
+        Try
+        ThrowIfStartCanceled(StartVersion)
         Try
             AddHandler BootstrapProcess.OutputDataReceived, Sub(Sender As Object, Args As DataReceivedEventArgs) AppendModuleLog(Args.Data)
             AddHandler BootstrapProcess.ErrorDataReceived, Sub(Sender As Object, Args As DataReceivedEventArgs) AppendModuleLog(Args.Data)
@@ -446,6 +473,7 @@ Public Module ModTerracotta
         '等待端口文件出现
         Dim StartTime As Date = Now
         Do
+            ThrowIfStartCanceled(StartVersion)
             If FileUtils.Exists(PortFile) Then Exit Do
             If (Now - StartTime).TotalSeconds > 20 Then
                 Throw New Exception($"$联机模块启动超时。{vbCrLf}它可能被杀毒软件拦截，请把 缘启 与联机模块加入白名单后重试。")
@@ -463,6 +491,7 @@ Public Module ModTerracotta
             End Try
             Thread.Sleep(50)
         Next
+        ThrowIfStartCanceled(StartVersion)
         FileUtils.Delete(PortFile)
         Dim PortValue As Integer = 0
         Try
@@ -476,6 +505,7 @@ Public Module ModTerracotta
         Logger.Info($"联机模块已启动，端口 {ApiPort}")
         '等待接口可用
         For i = 1 To 50
+            ThrowIfStartCanceled(StartVersion)
             Try
                 ApiGet("/meta", 1000)
                 Return
@@ -484,6 +514,10 @@ Public Module ModTerracotta
                 Thread.Sleep(100)
             End Try
         Next
+        Catch
+            StopCore(Graceful:=False)
+            Throw
+        End Try
     End Sub
 
     ''' <summary>
@@ -506,62 +540,101 @@ Public Module ModTerracotta
 
     ''' <summary>
     ''' 彻底停止联机模块。即使失败也不会抛出异常。
-    ''' 先回到待机让内嵌的 EasyTier 正常断开，再请求进程退出，
-    ''' 避免 EasyTier 在仍有连接时被强行连带结束而崩溃。
-    ''' 整个过程在后台线程执行，不会阻塞 UI。
+    ''' 先请求内嵌 EasyTier 正常断开并让进程自行退出；若超时，则按当前实例专属的端口文件名找到真正的工作进程并强制结束。
+    ''' 这是同步方法，调用方需要避免在界面线程直接执行较长等待。
     ''' </summary>
     Public Sub StopCore(Optional Graceful As Boolean = True)
-        Dim ExitPort As Integer = ApiPort
-        ApiPort = 0 '先清零，之后的本地接口请求不再等待这一端口
-        If ExitPort > 0 Then
-            RunInNewThread(
+        BeginCoreStop()
+        Try
+            StopCoreInternal(Graceful)
+        Finally
+            EndCoreStop()
+        End Try
+    End Sub
+
+    ''' <summary>异步彻底停止联机模块；入口处就登记退出请求，使仍在启动中的流程能立即发现自己已取消。</summary>
+    Public Sub StopCoreAsync(Optional Graceful As Boolean = True)
+        BeginCoreStop()
+        RunInNewThread(
             Sub()
-                If Graceful Then
-                    '第一步：回到待机，让 EasyTier 收尾
-                    Try
-                        RequestPort(ExitPort, "/state/ide", 3000)
-                    Catch ex As Exception
-                        Logger.Info($"联机模块已退出（{ex.Message}）")
-                        Return
-                    End Try
-                    For i = 1 To 10
-                        Try
-                            If RequestPort(ExitPort, "/state", 1000).Contains("waiting") Then Exit For
-                        Catch ex As Exception
-                            Return '进程已经没了
-                        End Try
-                        Thread.Sleep(100)
-                    Next
-                End If
-                '第二步：请求进程退出
                 Try
-                    RequestPort(ExitPort, "/panic?peaceful=true", 3000)
+                    StopCoreInternal(Graceful)
+                Finally
+                    EndCoreStop()
+                End Try
+            End Sub, "Terracotta Exit")
+    End Sub
+
+    Private Sub StopCoreInternal(Optional Graceful As Boolean = True)
+        SyncLock CoreStopLock
+            Dim ExitPort As Integer = ApiPort
+            ApiPort = 0 '先清零，避免界面时钟继续查询一个即将关闭的端口
+
+            If Graceful AndAlso ExitPort > 0 Then
+                '第一步：回到待机，让 EasyTier 收尾
+                Try
+                    RequestPort(ExitPort, "/state/ide", 1500)
+                Catch ex As Exception
+                    Logger.Info($"联机模块已退出或不再响应待机请求（{ex.Message}）")
+                End Try
+                For i = 1 To 8
+                    Try
+                        If RequestPort(ExitPort, "/state", 800).Contains("waiting") Then Exit For
+                    Catch ex As Exception
+                        Exit For '进程已经没了
+                    End Try
+                    Thread.Sleep(100)
+                Next
+            End If
+
+            '第二步：请求进程退出
+            If ExitPort > 0 Then
+                Try
+                    RequestPort(ExitPort, "/panic?peaceful=true", 2000)
                     Logger.Info("已请求联机模块退出")
                 Catch ex As Exception
                     '陶瓦会先退出再响应，连接被重置属于正常现象
                     Logger.Info($"联机模块已退出（{ex.Message}）")
                 End Try
-                '清理本实例专属的临时目录（内含内置 EasyTier 与锁文件）
-                Thread.Sleep(600)
-                PreserveApplicationLog()
-                Try
-                    DirectoryUtils.Delete(InstanceTempPath)
-                Catch ex As Exception
-                    Logger.Warn(ex, "清理联机模块临时目录失败")
-                End Try
-            End Sub, "Terracotta Exit")
-        End If
-        If BootstrapProcess IsNot Nothing AndAlso Not BootstrapProcess.HasExited Then
-            Try
-                BootstrapProcess.Kill()
-                BootstrapProcess.Close()
-            Catch ex As Exception
-                Logger.Warn(ex, "结束联机模块引导进程失败")
-            End Try
-        End If
-        BootstrapProcess = Nothing
-    End Sub
+            End If
 
+            '第三步：等真正的陶瓦工作进程退出；引导进程提前退出不能作为清理完成的依据
+            Dim Remaining As List(Of Integer) = GetWorkerProcessIds()
+            If Remaining.Count > 0 AndAlso Not WaitForWorkerExit(Remaining, 1800) Then
+                Remaining = GetWorkerProcessIds()
+                KillWorkerProcesses(Remaining)
+            End If
+            '退出期间可能刚好派生/重启工作进程，再查一次并确保清干净
+            Remaining = GetWorkerProcessIds()
+            If Remaining.Count > 0 Then
+                If Not WaitForWorkerExit(Remaining, 300) Then
+                    KillWorkerProcesses(Remaining)
+                End If
+            End If
+
+            If BootstrapProcess IsNot Nothing Then
+                Try
+                    If Not BootstrapProcess.HasExited Then
+                        BootstrapProcess.Kill()
+                        BootstrapProcess.WaitForExit(500)
+                    End If
+                    BootstrapProcess.Close()
+                Catch ex As Exception
+                    Logger.Warn(ex, "结束联机模块引导进程失败")
+                Finally
+                    BootstrapProcess = Nothing
+                End Try
+            End If
+
+            '清理本实例专属的临时目录（内含内置 EasyTier 与锁文件）
+            PreserveApplicationLog()
+            Try
+                DirectoryUtils.Delete(InstanceTempPath)
+            Catch ex As Exception
+                Logger.Warn(ex, "清理联机模块临时目录失败")
+            End Try
+        End SyncLock
+    End Sub
 #End Region
 
 #Region "本地接口"

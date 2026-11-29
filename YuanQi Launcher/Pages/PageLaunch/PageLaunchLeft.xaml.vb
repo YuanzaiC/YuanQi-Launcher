@@ -19,8 +19,9 @@ Public Class PageLaunchLeft
     Private Sub ScheduleLoadedRefresh()
         '实例信息（名称/版本徽标/图标/上次游玩）先立即刷新：从版本选择页回到主页时，
         '用户最关心的就是它变了没有，等 500ms 完整刷新会显得"内容切换慢"。
+        '这里只刷实例区：账户区要重建账户下拉、逐行解码头像，账户没变时没必要跟着跑一遍。
         Try
-            RefreshHomeInfoCore()
+            RefreshHomeInstanceArea()
         Catch ex As Exception
             Logger.Warn(ex, "立即刷新主页实例信息失败")
         End Try
@@ -92,6 +93,14 @@ Public Class PageLaunchLeft
     End Sub
 
     Public Sub PageLaunchLeft_Loaded() Handles Me.Loaded
+        '刷新图标：XAML 里只放了一个空 Path，路径在这里用启动器自带的图标填上（省得内联一大串）
+        Try
+            If PathSavesRefreshIcon IsNot Nothing AndAlso PathSavesRefreshIcon.Data Is Nothing Then
+                PathSavesRefreshIcon.Data = (New GeometryConverter).ConvertFromString(Logo.IconButtonRefresh)
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "设置存档刷新图标失败")
+        End Try
         '开屏动画正在播放时（启动流程）：主页模块直接就位，不播进入动画——
         '此时主页被纯白覆盖层挡着，动画看不见白跑一遍反而抢 CPU；页面本身是新建的，
         '所有模块本来就在最终位置。程序内切换页面回来时不走这个分支，入场动画照旧。
@@ -132,11 +141,14 @@ Public Class PageLaunchLeft
             RefreshInstanceLogos()
             RefreshPlayStats(True)
         End If
+        '兜底刷新：实例列表可能比主页晚就绪，这里补刷图标。
+        '不再强制重建日历与洞察——那是 42 格日历 + 统计全量重算，1.2s 那次正好落在开屏揭示上、
+        '3.2s 那次落在起飞动画上；列表就绪的回调里已经强制刷过一次，这里吃缓存即可。
         AniStart({
             AaCode(Sub() RefreshInstanceLogos(), 900),
-            AaCode(Sub() RefreshPlayStats(True), 1200),
+            AaCode(Sub() RefreshPlayStats(), 1200),
             AaCode(Sub() RefreshInstanceLogos(), 2000),
-            AaCode(Sub() RefreshPlayStats(True), 3200)
+            AaCode(Sub() RefreshPlayStats(), 3200)
         }, "Home Stats Refresh")
         '皮肤加载完成后刷新头像
         For Each SkinLoader In SkinLoaders
@@ -647,7 +659,7 @@ UnknownType:
                         LabGreetingTitle.Text = "这是一个彩蛋"
                         StartGreetingRainbow()
                     End If
-                    If LabGreetingSub IsNot Nothing Then LabGreetingSub.Text = BuildGreetingSub()
+                    If LabGreetingSub IsNot Nothing Then LabGreetingSub.Text = BuildGreetingSub(GreetingKind.Special)
                     Return
                 Case ModSplashEvent.SpecialSplashTypes.NationalDay
                     ShowFestiveGreeting("国庆节快乐")
@@ -658,15 +670,16 @@ UnknownType:
             End Select
             StopGreetingRainbow()
             Dim GreetName As String = GetGreetingName()
-            If GreetName = "未登录" OrElse GreetName = "点击注册账号" OrElse String.IsNullOrWhiteSpace(GreetName) Then GreetName = "冒险家"
+            If GreetName = "未登录" OrElse GreetName = "点击注册账号" OrElse String.IsNullOrWhiteSpace(GreetName) Then GreetName = "史蒂夫"
             Dim VersionName As String = If(McInstanceSelected Is Nothing, "", McInstanceSelected.Name)
             Dim Key As String = GreetName & "|" & VersionName
             EnsureGreetingPlayLogStarted()
             Dim CanCache As Boolean = (_GreetingPlayLog IsNot Nothing)
             If _GreetingCacheTitle Is Nothing OrElse Key <> _GreetingCacheKey OrElse Not CanCache Then
                 _GreetingCacheKey = Key
-                _GreetingCacheTitle = BuildGreetingTitle(GreetName, VersionName)
-                _GreetingCacheSub = BuildGreetingSub()
+                Dim TitleKind As GreetingKind = GreetingKind.General
+                _GreetingCacheTitle = BuildGreetingTitle(GreetName, TitleKind)
+                _GreetingCacheSub = BuildGreetingSub(TitleKind)
             End If
             If LabGreetingTitle IsNot Nothing Then LabGreetingTitle.Text = _GreetingCacheTitle
             If LabGreetingSub IsNot Nothing Then LabGreetingSub.Text = _GreetingCacheSub
@@ -679,9 +692,32 @@ UnknownType:
     ''' 从候选里抽一条，避开最近用过的（记录存在设置里，跨启动生效）。
     ''' 池子里的句子在同样的时间/数据下是固定的，纯随机很容易反复撞到同几句。
     ''' </summary>
-    Private Function PickGreeting(Candidates As List(Of String)) As String
+    Private Enum GreetingKind
+        Time
+        TodayDuration
+        TodayLaunchCount
+        LastPlayed
+        TotalLaunchCount
+        TotalDuration
+        General
+        Special
+    End Enum
+
+    Private Class GreetingCandidate
+        Public ReadOnly Text As String
+        Public ReadOnly Kind As GreetingKind
+
+        Public Sub New(Text As String, Kind As GreetingKind)
+            Me.Text = Text
+            Me.Kind = Kind
+        End Sub
+    End Class
+
+    Private Function PickGreeting(Candidates As List(Of GreetingCandidate)) As GreetingCandidate
         Try
-            If Candidates Is Nothing OrElse Candidates.Count = 0 Then Return "玩得开心"
+            If Candidates Is Nothing OrElse Candidates.Count = 0 Then
+                Return New GreetingCandidate("玩得开心", GreetingKind.General)
+            End If
             Dim Recent As New List(Of String)
             Try
                 Dim Raw As String = Settings.Get(Of String)("UiGreetingRecent")
@@ -690,17 +726,17 @@ UnknownType:
                 End If
             Catch ex As Exception
             End Try
-            Dim Pool As New List(Of String)
-            For Each Item As String In Candidates
-                If Not Recent.Contains(Item) Then Pool.Add(Item)
+            Dim Pool As New List(Of GreetingCandidate)
+            For Each Item As GreetingCandidate In Candidates
+                If Not Recent.Contains(Item.Text) Then Pool.Add(Item)
             Next
             '候选都被用过了：清掉历史重来
             If Pool.Count = 0 Then
                 Pool = Candidates
                 Recent.Clear()
             End If
-            Dim Picked As String = Pool(GreetingRandom.Next(Pool.Count))
-            Recent.Add(Picked)
+            Dim Picked As GreetingCandidate = Pool(GreetingRandom.Next(Pool.Count))
+            Recent.Add(Picked.Text)
             While Recent.Count > 10
                 Recent.RemoveAt(0)
             End While
@@ -715,6 +751,9 @@ UnknownType:
             Return Picked
         Catch ex As Exception
             Logger.Warn(ex, "抽取问候语失败")
+            If Candidates Is Nothing OrElse Candidates.Count = 0 Then
+                Return New GreetingCandidate("玩得开心", GreetingKind.General)
+            End If
             Return Candidates(GreetingRandom.Next(Candidates.Count))
         End Try
     End Function
@@ -770,7 +809,7 @@ UnknownType:
                 LabGreetingTitle.Text = Text
                 LabGreetingTitle.Foreground = New SolidColorBrush(FestiveColorFor(Text))
             End If
-            If LabGreetingSub IsNot Nothing Then LabGreetingSub.Text = BuildGreetingSub()
+            If LabGreetingSub IsNot Nothing Then LabGreetingSub.Text = BuildGreetingSub(GreetingKind.Special)
         Catch ex As Exception
             Logger.Warn(ex, "显示节日问候语失败")
         End Try
@@ -826,10 +865,25 @@ UnknownType:
         End Try
     End Sub
 
-    Private Function BuildGreetingSub() As String
+    Private Function BuildGreetingSub(MainKind As GreetingKind) As String
         Dim WeekNames = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
-        Dim Tails = {"祝你玩得开心", "今天也要好好玩", "玩一会儿记得起来走走"}
-        Return $"{Date.Now.Month} 月 {Date.Now.Day} 日 · {WeekNames(CInt(Date.Now.DayOfWeek))} · {Tails(GreetingRandom.Next(Tails.Length))}"
+        Dim DateText As String = $"{Date.Now.Month} 月 {Date.Now.Day} 日 · {WeekNames(CInt(Date.Now.DayOfWeek))}"
+        Try
+            Dim GreetName As String = GetGreetingName()
+            If GreetName = "未登录" OrElse GreetName = "点击注册账号" OrElse String.IsNullOrWhiteSpace(GreetName) Then GreetName = "史蒂夫"
+            Dim Candidates As List(Of GreetingCandidate) = CreateGreetingCandidates(GreetName)
+            Dim TailCandidates As New List(Of GreetingCandidate)
+            For Each Item As GreetingCandidate In Candidates
+                If Item.Kind <> MainKind Then TailCandidates.Add(Item)
+            Next
+            If TailCandidates.Count = 0 Then TailCandidates = Candidates
+            If TailCandidates.Count > 0 Then
+                Return $"{DateText} · {PickGreeting(TailCandidates).Text}"
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "生成问候语副标题失败")
+        End Try
+        Return $"{DateText} · 祝你玩得开心"
     End Function
 
     Private Function QuoteVersion(VersionName As String) As String
@@ -847,20 +901,12 @@ UnknownType:
     End Function
 
 
-    ''' <summary>
-    ''' 按当前时间、账号、版本和游玩记录抽一句问候语。
-    ''' 有数据就带上数据，满足条件就用条件句，其余是普通句子和梗。
-    ''' </summary>
-    Private Function BuildGreetingTitle(GreetName As String, VersionName As String) As String
+    ''' <summary>按当前时间、账号和游玩记录生成保留的问候语候选。</summary>
+    Private Function CreateGreetingCandidates(GreetName As String) As List(Of GreetingCandidate)
+        Dim Candidates As New List(Of GreetingCandidate)
         Try
             Dim NowTime As Date = Date.Now
             Dim HourNow As Integer = NowTime.Hour
-            Dim PartOfDay As String = If(HourNow >= 5 AndAlso HourNow < 11, "早上好",
-                                     If(HourNow < 13, "中午好", If(HourNow < 18, "下午好", "晚上好")))
-            Dim WeekNames = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
-            Dim WeekText As String = WeekNames(CInt(NowTime.DayOfWeek))
-            Dim IsWeekend As Boolean = (NowTime.DayOfWeek = DayOfWeek.Saturday OrElse NowTime.DayOfWeek = DayOfWeek.Sunday)
-            '游玩记录
             Dim TotalCount As Integer = 0
             Dim TodayCount As Integer = 0
             Dim TodaySeconds As Long = 0
@@ -883,113 +929,73 @@ UnknownType:
             Catch ex As Exception
             End Try
             Dim DaysSinceLast As Integer = If(LastStart > Date.MinValue, CInt((NowTime - LastStart).TotalDays), -1)
-            Dim HasVersion As Boolean = Not String.IsNullOrWhiteSpace(VersionName)
-            Dim Candidates As New List(Of String)
 
-            '----- 时段 · 凌晨 0–5 点 -----
-            If HourNow >= 0 AndAlso HourNow < 5 Then
-                Candidates.Add("这个点还没睡，小心明早起不来!")
-                Candidates.Add("夜深了，早点睡")
-                Candidates.Add($"{GreetName}，半夜还要玩？")
-                If HasVersion Then Candidates.Add($"这个点还在{QuoteVersion(VersionName)}里畅游，真爱党无疑")
-                Candidates.Add("凌晨了，还这么精神")
-                Candidates.Add($"{GreetName}，这个点了还不睡？")
-                Candidates.Add("夜里快开一局激情刺激的MC")
+            '----- 时段 -----
+            If HourNow < 5 Then
+                Candidates.Add(New GreetingCandidate("夜深了，早点睡", GreetingKind.Time))
+                Candidates.Add(New GreetingCandidate($"{GreetName}，这个点了还不睡？", GreetingKind.Time))
             ElseIf HourNow < 11 Then
-                Candidates.Add($"早上好，{GreetName}")
-                Candidates.Add($"{GreetName}，吃早饭了吗")
-                Candidates.Add("一大早就来玩MC，今天劲头不小")
-                If HasVersion Then Candidates.Add($"早上好，{QuoteVersion(VersionName)}已经就位")
-                Candidates.Add($"早，{GreetName}")
-                Candidates.Add("早上好，新的一天开始了")
+                Candidates.Add(New GreetingCandidate($"早上好，{GreetName}", GreetingKind.Time))
+                Candidates.Add(New GreetingCandidate($"早，{GreetName}", GreetingKind.Time))
             ElseIf HourNow < 14 Then
-                Candidates.Add("中午了，吃饭时间到")
-                Candidates.Add("午休与MC更配哦")
-                Candidates.Add($"中午好，{GreetName}")
+                Candidates.Add(New GreetingCandidate($"中午好，{GreetName}", GreetingKind.Time))
             ElseIf HourNow < 18 Then
-                Candidates.Add($"下午好，{GreetName}")
-                Candidates.Add($"{GreetName}，下午祝你活力满满")
-                Candidates.Add($"下午好，{GreetName}，今天玩点什么")
-                Candidates.Add($"{GreetName}，下午继续")
+                Candidates.Add(New GreetingCandidate($"下午好，{GreetName}", GreetingKind.Time))
             Else
-                Candidates.Add("晚上好，放松一下吧")
-                Candidates.Add("这个时间正是玩MC的好时机")
-                Candidates.Add($"{GreetName}，晚上好")
-                If HasVersion Then Candidates.Add($"今晚还在{QuoteVersion(VersionName)}里畅游？")
-                Candidates.Add("天黑了，正是玩MC的最佳时机")
+                Candidates.Add(New GreetingCandidate($"{GreetName}，晚上好", GreetingKind.Time))
             End If
-            '----- 周末 -----
-            If IsWeekend Then
-                Candidates.Add("周末快乐，玩他个昏天黑地")
-                Candidates.Add("周末愉快")
-                Candidates.Add("周末快乐，尽情享受")
-                Candidates.Add($"{GreetName}，周末两天玩他个痛快")
+
+            '----- 今日游玩时长 -----
+            If TodaySeconds >= 2 * 3600L Then
+                Candidates.Add(New GreetingCandidate($"{GreetName}，你今天已经玩了{FormatDurationText(TodaySeconds)}", GreetingKind.TodayDuration))
             End If
-            '----- 今日时长（三档互斥） -----
-            If TodaySeconds >= 5 * 3600L Then
-                Candidates.Add($"{GreetName}，今天竟然玩了 {FormatDurationText(TodaySeconds)}，真爱啊!")
-                Candidates.Add($"今天 {FormatDurationText(TodaySeconds)}，{GreetName} 是真能坐")
-            ElseIf TodaySeconds >= 2 * 3600L Then
-                Candidates.Add($"今天已经玩了 {FormatDurationText(TodaySeconds)}")
-                Candidates.Add($"今天 {FormatDurationText(TodaySeconds)}，{GreetName} 是真能坐")
-            ElseIf TodaySeconds > 0 Then
-                Candidates.Add($"今天才玩了 {FormatDurationText(TodaySeconds)}，继续继续!")
-                Candidates.Add($"今天才 {FormatDurationText(TodaySeconds)}，刚开始？")
-            End If
-            '----- 今日启动次数（三档互斥） -----
+
+            '----- 今日启动次数 -----
             If TodayCount >= 5 Then
-                Candidates.Add($"{GreetName}，这已经是今天第 {TodayCount} 次启动了")
-                Candidates.Add($"{GreetName}，今天第 {TodayCount} 次，闲不住啊")
-            ElseIf TodayCount >= 3 Then
-                Candidates.Add($"今天已经启动 {TodayCount} 次了")
-                Candidates.Add($"今天第 {TodayCount} 次了，我数着呢")
-            ElseIf TodayCount = 1 Then
-                Candidates.Add("今天的第一次启动!欢迎回来")
-                If HasVersion Then Candidates.Add($"今日第一次启动，快来玩{QuoteVersion(VersionName)}")
+                Candidates.Add(New GreetingCandidate($"{GreetName}，这已经是今天第 {TodayCount} 次启动了", GreetingKind.TodayLaunchCount))
             End If
-            '----- 距上次游玩（三档互斥） -----
+
+            '----- 距上次游玩 -----
             If DaysSinceLast >= 7 Then
-                Candidates.Add($"{GreetName}，都 {DaysSinceLast} 天没来了，有没有想我")
-                Candidates.Add($"{GreetName}，{DaysSinceLast} 天没来，我以为你退坑了")
-                If HasVersion Then Candidates.Add($"好久不见，要玩{QuoteVersion(VersionName)}吗")
-            ElseIf DaysSinceLast >= 2 Then
-                Candidates.Add($"上次启动是 {DaysSinceLast} 天前，今天继续？")
-                Candidates.Add($"隔了 {DaysSinceLast} 天，今天玩什么")
-                Candidates.Add($"{GreetName}，{DaysSinceLast} 天没见，进来坐坐")
-                If HasVersion Then Candidates.Add($"{DaysSinceLast} 天没玩{QuoteVersion(VersionName)}了，快来快来")
+                Candidates.Add(New GreetingCandidate("好久不见", GreetingKind.LastPlayed))
             ElseIf DaysSinceLast = 0 Then
-                Candidates.Add("又见面了")
+                Candidates.Add(New GreetingCandidate("又见面了", GreetingKind.LastPlayed))
             End If
+
             '----- 累计数据 -----
             If TotalCount > 0 Then
-                Candidates.Add($"这是你第 {TotalCount + 1} 次启动了哦")
-                Candidates.Add($"第 {TotalCount + 1} 次启动，保持住哦")
+                Candidates.Add(New GreetingCandidate($"这是你的第 {TotalCount + 1} 次启动", GreetingKind.TotalLaunchCount))
             End If
-            If TotalSeconds >= 3600L Then
-                Candidates.Add($"你已经累计玩了 {FormatDurationText(TotalSeconds)}")
-                If TotalSeconds >= 100 * 3600L Then
-                    Candidates.Add($"我的天你竟然已经玩了 {FormatDurationText(TotalSeconds)}")
-                    Candidates.Add($"累计 {FormatDurationText(TotalSeconds)}，{GreetName} 已经是骨灰级玩家了")
-                End If
+            If TotalSeconds > 0 Then
+                Candidates.Add(New GreetingCandidate($"你已经累计玩了 {FormatDurationText(TotalSeconds)}", GreetingKind.TotalDuration))
             End If
-            '----- 版本 -----
-            If HasVersion Then
-                Candidates.Add($"{VersionName} 已经准备好了")
-                Candidates.Add($"{QuoteVersion(VersionName)}就位，随时开始")
-                Candidates.Add($"{GreetName}，今天还玩{QuoteVersion(VersionName)}？")
-            Else
-                Candidates.Add("还没选版本，先挑一个吧")
-                Candidates.Add("挑好版本就能开始")
-            End If
-            '----- 通用 -----
-            Candidates.Add("玩得开心")
 
-            If Candidates.Count = 0 Then Return $"{PartOfDay}，{GreetName}"
-            Return PickGreeting(Candidates)
+            '----- 通用 -----
+            Candidates.Add(New GreetingCandidate("玩得开心", GreetingKind.General))
+        Catch ex As Exception
+            Logger.Warn(ex, "生成问候语候选失败")
+        End Try
+        Return Candidates
+    End Function
+
+    ''' <summary>抽取主问候语，并记录它所属的类型。</summary>
+    Private Function BuildGreetingTitle(GreetName As String, ByRef MainKind As GreetingKind) As String
+        MainKind = GreetingKind.Time
+        Try
+            Dim Candidates As List(Of GreetingCandidate) = CreateGreetingCandidates(GreetName)
+            If Candidates.Count = 0 Then Return $"{GetGreetingPartOfDay(Date.Now.Hour)}，{GreetName}"
+            Dim Picked As GreetingCandidate = PickGreeting(Candidates)
+            MainKind = Picked.Kind
+            Return Picked.Text
         Catch ex As Exception
             Logger.Warn(ex, "生成问候语失败")
-            Return "祝你玩得开心"
+            Return $"{GetGreetingPartOfDay(Date.Now.Hour)}，{GreetName}"
         End Try
+    End Function
+
+    Private Function GetGreetingPartOfDay(HourNow As Integer) As String
+        Return If(HourNow >= 5 AndAlso HourNow < 11, "早上好",
+                  If(HourNow < 13, "中午好", If(HourNow < 18, "下午好", "晚上好")))
     End Function
 
     ''' <summary>按设置决定主页问候语里显示的名字。</summary>
@@ -1141,21 +1147,154 @@ UnknownType:
         End Try
     End Sub
 
+    ''' <summary>存档列表里的一条（主页的 3 条与「全部存档」浮层共用同一份数据）。</summary>
+    Private Class SaveListEntry
+        Public Name As String
+        Public Info As String
+        Public Logo As String
+        ''' <summary>存档记录的游戏版本，例如 1.21.4；读不到时为空。</summary>
+        Public Version As String
+        ''' <summary>生存 / 创造 之类的游戏模式名。</summary>
+        Public GameType As String
+        ''' <summary>存档文件夹的上次修改时间，用于分组和相对时间显示。</summary>
+        Public Modified As Date
+    End Class
+
+    ''' <summary>当前实例的全部存档，按上次修改时间倒序。主页只取前 3 条，其余在浮层里看。</summary>
+    Private ReadOnly _SavesEntries As New List(Of SaveListEntry)    ''' <summary>_SavesEntries 属于哪个实例路径：切换实例后必须重扫，否则浮层会显示上一个版本的存档。</summary>
+    Private _SavesEntriesInstance As String = Nothing
+    ''' <summary>「查看全部」浮层只建一次，之后复用同一个实例（避免每次打开都重建列表与封面）。</summary>
+    Private _SavesDialog As MySaveListDialog = Nothing
+    ''' <summary>「查看全部」按钮当前是否显示（避免每次刷新都重播过渡动画）。</summary>
+    Private _SavesAllShown As Boolean = False
+    ''' <summary>「查看全部」宿主当前宽度：自己累加 + clamp，避免属性动画把 Width 写成负数。</summary>
+    Private _SavesAllWidth As Double = 0
+
     ''' <summary>
-    ''' 刷新存档数量显示。
+    ''' 刷新存档数量显示，同时决定「查看全部」要不要出现。
     ''' </summary>
     Private Sub RefreshSavesCount()
-        If PanSavesList Is Nothing OrElse LabSavesCount Is Nothing Then Return
-        Dim Count As Integer = PanSavesList.Children.OfType(Of MyListItem)().Count()
+        If LabSavesCount Is Nothing Then Return
+        Dim HasInstance As Boolean = McInstanceSelected IsNot Nothing
+        Dim Count As Integer = If(HasInstance, _SavesEntries.Count, 0)
         LabSavesCount.Text = If(Count = 0, "暂无", Count & " 个")
+        If BtnSavesAll IsNot Nothing Then
+            '只有超过 3 条才出现；出现/消失带过渡，切换版本时不会「啪」一下跳出来
+            UpdateSavesAllButton(HasInstance AndAlso Count > 3)
+        End If
     End Sub
+
+    ''' <summary>
+    ''' 「查看全部」的显隐过渡：宿主宽度 0↔76 平滑变化（外层 ClipToBounds 负责裁掉溢出的按钮），
+    ''' 同时按钮淡入淡出。切换版本后存档数跨过 3 条时，按钮会「让出来 / 让回去」而不是突然出现。
+    ''' </summary>
+    Private Sub UpdateSavesAllButton(Show As Boolean)
+        Try
+            If PanSavesAllHost Is Nothing OrElse BtnSavesAll Is Nothing Then Return
+            Const TargetWidth As Double = 76
+            Dim IsShown As Boolean = PanSavesAllHost.Visibility = Visibility.Visible
+            If Show = _SavesAllShown AndAlso Show = IsShown Then Return
+            _SavesAllShown = Show
+            AniStop("Saves All Button")
+            If Show Then
+                PanSavesAllHost.Visibility = Visibility.Visible
+                If AniControlEnabled <> 0 Then
+                    PanSavesAllHost.Width = TargetWidth
+                    BtnSavesAll.Opacity = 1
+                    _SavesAllWidth = TargetWidth
+                    Return
+                End If
+                Dim StartWidth As Double = If(Double.IsNaN(PanSavesAllHost.Width), 0, Math.Max(0, PanSavesAllHost.Width))
+                If StartWidth <= 0 Then BtnSavesAll.Opacity = 0
+                _SavesAllWidth = StartWidth
+                AniStart({
+                    AaOpacity(BtnSavesAll, 1 - BtnSavesAll.Opacity, 170, 40, New AniEaseOutFluent(AniEasePower.Weak)),
+                    AaDouble(Sub(d As Object)
+                                 Try
+                                     _SavesAllWidth = Math.Max(0, Math.Min(TargetWidth, _SavesAllWidth + CDbl(d)))
+                                     PanSavesAllHost.Width = _SavesAllWidth
+                                 Catch
+                                 End Try
+                             End Sub, Math.Max(0.1, TargetWidth - StartWidth), 210, 20, New AniEaseOutFluent(AniEasePower.Middle)),
+                    AaCode(Sub()
+                               PanSavesAllHost.Width = TargetWidth
+                               _SavesAllWidth = TargetWidth
+                           End Sub,, True)
+                }, "Saves All Button")
+            Else
+                If Not IsShown Then Return
+                If AniControlEnabled <> 0 Then
+                    PanSavesAllHost.Width = 0
+                    PanSavesAllHost.Visibility = Visibility.Collapsed
+                    _SavesAllWidth = 0
+                    Return
+                End If
+                Dim FromWidth As Double = If(Double.IsNaN(PanSavesAllHost.Width), PanSavesAllHost.ActualWidth, PanSavesAllHost.Width)
+                If Double.IsInfinity(FromWidth) OrElse Double.IsNaN(FromWidth) OrElse FromWidth <= 0 Then FromWidth = TargetWidth
+                _SavesAllWidth = FromWidth
+                AniStart({
+                    AaOpacity(BtnSavesAll, -BtnSavesAll.Opacity, 130, 0, New AniEaseInFluent(AniEasePower.Weak)),
+                    AaDouble(Sub(d As Object)
+                                 Try
+                                     _SavesAllWidth = Math.Max(0, _SavesAllWidth - CDbl(d))
+                                     PanSavesAllHost.Width = _SavesAllWidth
+                                 Catch
+                                 End Try
+                             End Sub, FromWidth, 170, 20, New AniEaseInFluent(AniEasePower.Middle)),
+                    AaCode(Sub()
+                               PanSavesAllHost.Width = 0
+                               PanSavesAllHost.Visibility = Visibility.Collapsed
+                               _SavesAllWidth = 0
+                           End Sub,, True)
+                }, "Saves All Button")
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "切换「查看全部」按钮失败")
+        End Try
+    End Sub
+
+    ''' <summary>存档目录指纹：换实例、增删存档后都会变，没变就不用重扫。</summary>
+    Private _SavesSign As String = Nothing
+    ''' <summary>是否已有一条存档扫描线程在跑：同一时刻只扫一遍，期间的请求合并成「跑完补一次」。</summary>
+    Private _SavesScanRunning As Boolean = False
+    Private _SavesScanPending As Boolean = False
+    Private _SavesScanPendingAnimate As Boolean = False
+    Private _SavesScanPendingForce As Boolean = False
+
+    ''' <summary>
+    ''' 存档目录指纹：目录最后修改时间 + 子目录数量。
+    ''' 只数文件夹、不读任何文件，比完整扫描便宜得多；增删/改名存档都会让它变化。
+    ''' 返回空字符串表示算不出来，调用方会照常扫描。
+    ''' </summary>
+    Private Function SavesSignature(InstancePath As String) As String
+        Try
+            Dim Di As New IO.DirectoryInfo(InstancePath & "saves\")
+            If Not Di.Exists Then Return "<none>"
+            Dim Count As Integer = 0
+            Dim MaxTick As Long = 0
+            Try
+                '只取目录元数据，不读任何文件：存档增删、改名、游戏内保存（Minecraft 会重写 level.dat）
+                '都会让某个子目录的修改时间变，指纹也就跟着变
+                For Each SubFolder As IO.DirectoryInfo In Di.EnumerateDirectories()
+                    Count += 1
+                    If SubFolder.LastWriteTimeUtc.Ticks > MaxTick Then MaxTick = SubFolder.LastWriteTimeUtc.Ticks
+                Next
+            Catch ex As Exception
+                Count = -1
+            End Try
+            Return Di.LastWriteTimeUtc.Ticks.ToString() & "#" & Count.ToString() & "#" & MaxTick.ToString()
+        Catch ex As Exception
+            Return ""
+        End Try
+    End Function
 
     ''' <summary>
     ''' 刷新当前版本下的存档列表。
     ''' </summary>
     ''' <param name="AnimateDone">True 时刷新完成后让列表依次淡入（手动点「刷新」时用）。</param>
     ''' <param name="OnDone">刷新结束（含未选版本、读取失败）后执行，用于恢复按钮状态。</param>
-    Public Sub RefreshSaves(Optional AnimateDone As Boolean = False, Optional OnDone As Action = Nothing)
+    ''' <param name="Force">True 时忽略目录指纹，强制重新扫描（手动点「刷新」时用）。</param>
+    Public Sub RefreshSaves(Optional AnimateDone As Boolean = False, Optional OnDone As Action = Nothing, Optional Force As Boolean = False)
         Try
             If PanSavesList Is Nothing Then
                 If OnDone IsNot Nothing Then OnDone()
@@ -1163,78 +1302,225 @@ UnknownType:
             End If
             '不在此时清空列表：等待后台读取完成后一次性「清空 + 重建」，避免每次进入首页图标闪烁
             If McInstanceSelected Is Nothing Then
-                PanSavesList.Children.Clear()
-                PanSavesList.Children.Add(New TextBlock With {.Text = "尚未选择版本", .Margin = New Thickness(0, 2, 0, 0), .Foreground = FindResource("ColorBrushGray3"), .Opacity = 0.6})
+                _SavesEntries.Clear()
+                _SavesEntriesInstance = Nothing
+                _SavesSign = Nothing
+                BuildSavesItems(PanSavesList, Nothing, "尚未选择版本")
                 RefreshSavesCount()
                 If OnDone IsNot Nothing Then OnDone()
                 Return
             End If
+            Dim InstancePath As String = McInstanceSelected.PathIndie
+            Dim Sign As String = SavesSignature(InstancePath)
+            '目录指纹没变、而且已经为这个实例建过列表：直接返回。
+            '启动期 RefreshPage 会被触发好几次，以前每次都要新开一条线程把整个存档目录扫一遍。
+            If Not Force AndAlso Sign <> "" AndAlso Sign = _SavesSign AndAlso _SavesEntriesInstance = InstancePath Then
+                If OnDone IsNot Nothing Then OnDone()
+                Return
+            End If
+            '已经有一条扫描线程在跑：合并成「跑完后再补一次」，不要并发开好几份扫同一个目录
+            If _SavesScanRunning Then
+                _SavesScanPending = True
+                _SavesScanPendingAnimate = _SavesScanPendingAnimate OrElse AnimateDone
+                _SavesScanPendingForce = _SavesScanPendingForce OrElse Force
+                If OnDone IsNot Nothing Then OnDone()
+                Return
+            End If
+            _SavesScanRunning = True
+            _SavesSign = Sign
             RunInNewThread(
             Sub()
-                Dim Entries As New List(Of (Name As String, Info As String, Logo As String))
+                Dim Entries As New List(Of SaveListEntry)
+                Dim ScanOk As Boolean = True
                 Try
-                    Dim SavesFolder = DirectoryUtils.GetInfo(McInstanceSelected.PathIndie & "saves\")
+                    Dim SavesFolder = DirectoryUtils.GetInfo(InstancePath & "saves\")
                     If SavesFolder.Exists Then
                         For Each Save In SavesFolder.EnumerateDirectories.OrderByDescending(Function(s) s.LastWriteTime)
                             Dim Sp = Save.FullName
-                            Dim Si = ModSave.LoadSaveInfo(Sp)
+                            '存档信息缓存：level.dat 没变就直接用上次解析的结果。
+                            '以前每次回主页都要把每个存档的 level.dat 完整解一遍 NBT，存档多的玩家越用越慢。
+                            Dim Info = GetSaveInfoCached(Sp)
+                            Dim GameType As String = Info.GameType
                             Dim Parts As New List(Of String)
-                            If Not String.IsNullOrWhiteSpace(Si.GameVersion) Then Parts.Add(Si.GameVersion)
-                            Parts.Add(ModSave.GameTypeName(Si.GameType))
+                            If Not String.IsNullOrWhiteSpace(Info.Version) Then Parts.Add(Info.Version)
+                            Parts.Add(GameType)
                             Parts.Add("上次修改：" & StringUtils.FormatTimeSpan(Save.LastWriteTime - Date.Now, False))
                             Dim Cover = Sp.TrimEnd("\"c) & "\icon.png"
-                            Entries.Add((Save.Name, String.Join(" · ", Parts), If(IO.File.Exists(Cover), Cover, PathImage & "Blocks/Grass.png")))
+                            Entries.Add(New SaveListEntry With {
+                                .Name = Save.Name,
+                                .Info = String.Join(" · ", Parts),
+                                .Logo = If(IO.File.Exists(Cover), Cover, PathImage & "Blocks/Grass.png"),
+                                .Version = Info.Version,
+                                .GameType = GameType,
+                                .Modified = Save.LastWriteTime
+                            })
                         Next
                     End If
                 Catch ex As Exception
+                    ScanOk = False
                     Logger.Warn(ex, "读取存档列表失败")
                 End Try
                 RunInUi(
                 Sub()
-                    Dim Build As Action =
-                    Sub()
-                        Try
-                            If PanSavesList Is Nothing Then Return
-                            PanSavesList.Children.Clear()
-                            If Not Entries.Any Then
-                                PanSavesList.Children.Add(New TextBlock With {.Text = "该版本还没有存档", .Margin = New Thickness(0, 2, 0, 0), .Foreground = FindResource("ColorBrushGray3"), .Opacity = 0.6})
-                            Else
-                                For Each Entry In Entries
-                                    '存档文件夹名里可能带 § 颜色码：列表里只放纯文本，否则会显示成一串 §a 之类的符号
-                                    Dim ShowName As String = McColorText.StripColorCodes(Entry.Name)
-                                    If String.IsNullOrWhiteSpace(ShowName) Then ShowName = Entry.Name
-                                    Dim Item As New MyListItem With {
-                                        .Title = ShowName,
-                                        .Info = Entry.Info,
-                                        .Height = 40,
-                                        .Type = MyListItem.CheckType.Clickable,
-                                        .Logo = Entry.Logo,
-                                        .LogoScale = 0.9
-                                    }
-                                    AddHandler Item.Click, Sub(sender As Object, e As MouseButtonEventArgs)
-                                                               OpenSavePage(Entry.Name)
-                                                           End Sub
-                                    PanSavesList.Children.Add(Item)
-                                Next
-                            End If
-                            RefreshSavesCount()
-                            If AnimateDone Then AnimateSavesRefreshed()
-                        Finally
-                            If OnDone IsNot Nothing Then OnDone()
-                        End Try
-                    End Sub
-                    '旧列表还在渐出时先别换内容：等它放完再重建，否则旧条目会被直接抹掉，渐出等于没播
-                    Dim Wait As Integer = CInt(_SavesFadeOutUntil - GetTimeMs())
-                    If Wait > 0 Then
-                        ScheduleSavesBuild(Build, Wait)
-                    Else
-                        Build()
-                    End If
+                    Try
+                        Dim Build As Action =
+                        Sub()
+                            Try
+                                _SavesEntries.Clear()
+                                _SavesEntries.AddRange(Entries)
+                                _SavesEntriesInstance = InstancePath
+                                '主页最多 3 条：其余只在「查看全部」浮层里出现
+                                BuildSavesItems(PanSavesList, _SavesEntries.Take(3), "该版本还没有存档")
+                                RefreshSavesCount()
+                                If AnimateDone Then AnimateSavesRefreshed()
+                                '扫描失败（权限、占用等）时不留下指纹：下次刷新还会重试，
+                                '否则列表会一直停在空的「还没有存档」上
+                                If Not ScanOk Then
+                                    _SavesSign = Nothing
+                                    _SavesEntriesInstance = Nothing
+                                End If
+                            Finally
+                                If OnDone IsNot Nothing Then OnDone()
+                            End Try
+                        End Sub
+                        '旧列表还在渐出时先别换内容：等它放完再重建，否则旧条目会被直接抹掉，渐出等于没播
+                        Dim Wait As Integer = CInt(_SavesFadeOutUntil - GetTimeMs())
+                        If Wait > 0 Then
+                            ScheduleSavesBuild(Build, Wait)
+                        Else
+                            Build()
+                        End If
+                    Finally
+                        '扫描收尾：期间又有人要求刷新（切了实例、点了刷新）就补跑一次
+                        _SavesScanRunning = False
+                        Dim Again As Boolean = _SavesScanPending
+                        Dim AgainAnimate As Boolean = _SavesScanPendingAnimate
+                        Dim AgainForce As Boolean = _SavesScanPendingForce
+                        _SavesScanPending = False
+                        _SavesScanPendingAnimate = False
+                        _SavesScanPendingForce = False
+                        If Again AndAlso Application.Current IsNot Nothing Then
+                            Application.Current.Dispatcher.BeginInvoke(
+                                New Action(Sub() RefreshSaves(AgainAnimate, Nothing, AgainForce)),
+                                System.Windows.Threading.DispatcherPriority.Background)
+                        End If
+                    End Try
                 End Sub)
             End Sub, "Refresh Saves List")
         Catch ex As Exception
             Logger.Error(ex, "刷新存档列表失败")
             If OnDone IsNot Nothing Then OnDone()
+        End Try
+    End Sub
+
+    ''' <summary>存档列表只需要「版本」与「游戏模式」两个字段，连同 level.dat 的指纹一起缓存。</summary>
+    Private Structure SaveInfoLite
+        Public LevelDatTick As Long
+        Public LevelDatSize As Long
+        Public Version As String
+        Public GameType As String
+    End Structure
+    Private Shared ReadOnly SaveInfoCache As New Dictionary(Of String, SaveInfoLite)
+    Private Shared ReadOnly SaveInfoCacheLock As New Object
+
+    ''' <summary>
+    ''' 取存档的版本与游戏模式。level.dat 的最后修改时间与大小都没变时直接用缓存，
+    ''' 避免每次刷新主页都把每个存档的 NBT 重新解析一遍。
+    ''' </summary>
+    Private Shared Function GetSaveInfoCached(SavePath As String) As SaveInfoLite
+        Dim LevelDat As String = SavePath.TrimEnd("\"c) & "\level.dat"
+        Dim Tick As Long = 0
+        Dim Size As Long = 0
+        Try
+            Dim Fi As New IO.FileInfo(LevelDat)
+            If Fi.Exists Then
+                Tick = Fi.LastWriteTimeUtc.Ticks
+                Size = Fi.Length
+            End If
+        Catch
+        End Try
+        SyncLock SaveInfoCacheLock
+            Dim Cached As SaveInfoLite = Nothing
+            If SaveInfoCache.TryGetValue(SavePath, Cached) AndAlso Cached.LevelDatTick = Tick AndAlso Cached.LevelDatSize = Size Then Return Cached
+        End SyncLock
+        Dim Info As New SaveInfoLite With {.LevelDatTick = Tick, .LevelDatSize = Size, .Version = "", .GameType = "未知"}
+        Try
+            Dim Si = ModSave.LoadSaveInfo(SavePath)
+            Info.Version = If(Si.GameVersion, "")
+            Info.GameType = ModSave.GameTypeName(Si.GameType)
+        Catch ex As Exception
+            Logger.Warn(ex, "读取存档信息失败")
+        End Try
+        SyncLock SaveInfoCacheLock
+            If SaveInfoCache.Count > 500 Then SaveInfoCache.Clear() '防止切换大量存档目录后无限增长
+            SaveInfoCache(SavePath) = Info
+        End SyncLock
+        Return Info
+    End Function
+
+    ''' <summary>
+    ''' 把若干存档条目画进指定容器（主页的 PanSavesList）。
+    ''' </summary>
+    ''' <param name="Items">要显示的条目；为 Nothing 或空时显示占位文案。</param>
+    ''' <param name="EmptyText">没有条目时的占位文案。</param>
+    Private Sub BuildSavesItems(Target As Panel, Items As IEnumerable(Of SaveListEntry), EmptyText As String)
+        If Target Is Nothing Then Return
+        Target.Children.Clear()
+        Dim HasAny As Boolean = False
+        If Items IsNot Nothing Then
+            For Each Entry In Items
+                HasAny = True
+                '存档文件夹名里可能带 § 颜色码：列表里只放纯文本，否则会显示成一串 §a 之类的符号
+                Dim ShowName As String = McColorText.StripColorCodes(Entry.Name)
+                If String.IsNullOrWhiteSpace(ShowName) Then ShowName = Entry.Name
+                Dim Item As New MyListItem With {
+                    .Title = ShowName,
+                    .Info = Entry.Info,
+                    .Height = 40,
+                    .Type = MyListItem.CheckType.Clickable,
+                    .Logo = Entry.Logo,
+                    .LogoScale = 0.9
+                }
+                '在循环体里另存一份名字：VB 的 For Each 变量只有一份，直接在闭包里用它会让所有行都打开同一条
+                Dim SaveName As String = Entry.Name
+                AddHandler Item.Click, Sub(sender As Object, e As MouseButtonEventArgs)
+                                           OpenSavePage(SaveName)
+                                       End Sub
+                Target.Children.Add(Item)
+            Next
+        End If
+        If Not HasAny Then
+            Target.Children.Add(New TextBlock With {
+                .Text = EmptyText,
+                .Margin = New Thickness(0, 2, 0, 0),
+                .Foreground = FindResource("ColorBrushGray3"),
+                .Opacity = 0.6
+            })
+        End If
+    End Sub
+
+    ''' <summary>「查看全部」：把当前版本的存档交给浮层，浮层从这颗按钮原地长出来。
+    ''' 浮层只建一次，之后开合都复用——不然每次打开都像重新加载一遍。</summary>
+    Private Sub BtnSavesAll_Click() Handles BtnSavesAll.Click
+        Try
+            If McInstanceSelected Is Nothing Then Return
+            Dim Items As New List(Of SaveDialogItem)
+            For Each Entry In _SavesEntries
+                Items.Add(New SaveDialogItem With {
+                    .Name = Entry.Name,
+                    .Info = Entry.Info,
+                    .Logo = Entry.Logo
+                })
+            Next
+            Dim OwnerName As String = ""
+            Try
+                OwnerName = McInstanceSelected.Name
+            Catch
+            End Try
+            If _SavesDialog Is Nothing Then _SavesDialog = New MySaveListDialog
+            _SavesDialog.Open(BtnSavesAll, OwnerName, Items, AddressOf OpenSavesFolder, AddressOf OpenSavePage)
+        Catch ex As Exception
+            Logger.Error(ex, "打开存档浮层失败")
         End Try
     End Sub
 
@@ -1621,11 +1907,23 @@ Finish:
 
 #End Region
 
+    '主页无版本快捷操作
+    Private Sub BtnImportFolder_Click() Handles BtnImportFolder.Click
+        If Not PageSetupUI.HiddenForceShow AndAlso Settings.Get(Of Boolean)("UiHiddenFunctionSelect") Then Return
+        PageSelectLeft.AddFolderFromDialog()
+    End Sub
+
+    Private Sub BtnImportModpack_Click() Handles BtnImportModpack.Click
+        If Not PageSetupUI.HiddenForceShow AndAlso Settings.Get(Of Boolean)("UiHiddenPageDownload") Then Return
+        ModpackInstall()
+    End Sub
+
     '版本选择按钮
     Private Sub BtnVersion_Click() Handles BtnVersion.Click
         If McLaunchLoader.State = LoadState.Loading Then Return
         FrmMain.PageChange(FormMain.PageType.InstanceSelect)
     End Sub
+
     '游玩洞察卡片：进入工具箱的「游戏统计」页
     Private Sub PanInsightCard_Click(sender As Object, e As MouseButtonEventArgs)
         If FrmMain Is Nothing Then Return
@@ -1856,18 +2154,32 @@ Finish:
         ScheduleLoadedRefresh()
         '获取当前状态
         Dim CurrentState As Integer
-        If (Not IsLoadFinished) OrElse McInstanceListLoader.State = LoadState.Loading OrElse McFolderListLoader.State = LoadState.Loading Then
+        Dim LoaderBusy As Boolean = McInstanceListLoader.State = LoadState.Loading OrElse McFolderListLoader.State = LoadState.Loading
+        '已经有可用实例时，不要因为后台又扫了一遍版本列表就退回「正在加载」：
+        '实例没变、按钮本来就能点，降级只会让按钮文字一退一进（日志里 41.749 → 42.275 → 42.489 就是它）。
+        '只有「还没有实例」或「实例已经不属于当前游戏文件夹」时才按加载中处理。
+        Dim InstanceUsable As Boolean = False
+        If McInstanceSelected IsNot Nothing Then
+            Try
+                InstanceUsable = String.IsNullOrEmpty(McFolderSelected) OrElse PathUtils.IsParentOf(McFolderSelected, McInstanceSelected.PathVersion)
+            Catch ex As Exception
+                InstanceUsable = False
+            End Try
+        End If
+        If Not IsLoadFinished Then
             CurrentState = 0
-        Else
-            If McInstanceSelected Is Nothing Then
-                If Settings.Get(Of Boolean)("UiHiddenPageDownload") AndAlso Not PageSetupUI.HiddenForceShow Then
-                    CurrentState = 1
-                Else
-                    CurrentState = 2
-                End If
+        ElseIf InstanceUsable Then
+            CurrentState = 3
+        ElseIf LoaderBusy Then
+            CurrentState = 0
+        ElseIf McInstanceSelected Is Nothing Then
+            If Settings.Get(Of Boolean)("UiHiddenPageDownload") AndAlso Not PageSetupUI.HiddenForceShow Then
+                CurrentState = 1
             Else
-                CurrentState = 3
+                CurrentState = 2
             End If
+        Else
+            CurrentState = 3
         End If
         '更新状态
         If CurrentState = BtnLaunchState AndAlso
@@ -1907,7 +2219,13 @@ Finish:
         End Select
 ExitRefresh:
         '功能隐藏
-        FrmLaunchLeft.BtnVersion.Visibility = If(Not PageSetupUI.HiddenForceShow AndAlso Settings.Get(Of Boolean)("UiHiddenFunctionSelect"), Visibility.Collapsed, Visibility.Visible)
+        Dim SelectAvailable As Boolean = PageSetupUI.HiddenForceShow OrElse Not Settings.Get(Of Boolean)("UiHiddenFunctionSelect")
+        Dim DownloadAvailable As Boolean = PageSetupUI.HiddenForceShow OrElse Not Settings.Get(Of Boolean)("UiHiddenPageDownload")
+        Dim ShowNoInstanceImports As Boolean = CurrentState <> 0 AndAlso McInstanceSelected Is Nothing
+        FrmLaunchLeft.BtnVersion.Visibility = If(SelectAvailable, Visibility.Visible, Visibility.Collapsed)
+        FrmLaunchLeft.BtnImportFolder.Visibility = If(ShowNoInstanceImports AndAlso SelectAvailable, Visibility.Visible, Visibility.Collapsed)
+        FrmLaunchLeft.BtnImportModpack.Visibility = If(ShowNoInstanceImports AndAlso DownloadAvailable, Visibility.Visible, Visibility.Collapsed)
+        FrmLaunchLeft.BtnInstanceFolder.Visibility = If(CurrentState = 3, Visibility.Visible, Visibility.Collapsed)
         If CurrentState = 3 Then
             FrmLaunchLeft.BtnMore.Visibility = FrmLaunchLeft.BtnVersion.Visibility
         End If
@@ -2177,10 +2495,20 @@ ExitRefresh:
         RefreshHomeInfoExtra()
     End Sub
 
-    ''' <summary>主页核心信息：账户、问候语、实例徽标/名称/元信息/上次游玩/实例图标。</summary>
+    ''' <summary>主页核心信息：账户区 + 实例区。两块各自带「没变就跳过」的判断。</summary>
     Public Sub RefreshHomeInfoCore()
         If LabChipInstance Is Nothing Then Return
         EnsureSkinHook()
+        RefreshHomeAccountArea()
+        RefreshHomeInstanceArea()
+    End Sub
+
+    ''' <summary>
+    ''' 主页账户区：账户名与类型、头像、账户下拉。
+    ''' 重建下拉会把每一行都解一次头像，所以只在账户真的变化后重做。
+    ''' </summary>
+    Public Sub RefreshHomeAccountArea()
+        If LabChipInstance Is Nothing Then Return
         Try
             '账户：优先显示当前版本在账户池中选定的账户
             Dim Ref = AccountPool.GetVersionAccount()
@@ -2210,12 +2538,16 @@ ExitRefresh:
                     Case Else
                         Dim LegacyName As String = ""
                         If ComboName IsNot Nothing Then LegacyName = If(ComboName.Text, "").Trim
-                        If String.IsNullOrWhiteSpace(LegacyName) AndAlso Not HasAnyAccount() Then
-                            '一个账户都没有：引导注册，而不是显示「离线账户」
+                        If Not HasAnyAccount() Then
+                            '一个账户都没有（新用户第一次用就是这个状态）：引导注册，
+                            '不能显示「离线账户」——那会让人以为启动器已经自动建好账号了
                             LabAccountName.Text = "点击注册账号"
                             LabAccountType.Text = "还没有账户"
+                        ElseIf String.IsNullOrWhiteSpace(LegacyName) Then
+                            LabAccountName.Text = "选择账户"
+                            LabAccountType.Text = "离线"
                         Else
-                            LabAccountName.Text = If(String.IsNullOrWhiteSpace(LegacyName), "离线账户", LegacyName)
+                            LabAccountName.Text = LegacyName
                             LabAccountType.Text = "离线"
                         End If
                 End Select
@@ -2230,9 +2562,54 @@ ExitRefresh:
             Catch ex As Exception
                 Logger.Warn(ex, "刷新问候语失败")
             End Try
+        Catch ex As Exception
+            Logger.Error(ex, "刷新主页账户信息失败")
+        End Try
+    End Sub
+
+    Private _HomeInstanceSign As String = Nothing
+    ''' <summary>
+    ''' 实例区依赖的数据签名：版本路径、显示名、图标，以及自定义图标的修改时间
+    ''' （用户换了版本图标但路径没变时也要能刷出来）。
+    ''' </summary>
+    Private Function HomeInstanceSignature() As String
+        If McInstanceSelected Is Nothing Then Return "<none>"
+        Dim Logo As String = If(McInstanceSelected.Logo, "")
+        Dim LogoTick As Long = 0
+        Try
+            If Logo <> "" AndAlso Not Logo.StartsWithF("pack://") AndAlso Not Logo.StartsWithF(PathImage) Then
+                Dim Fi As New IO.FileInfo(Logo)
+                If Fi.Exists Then LogoTick = Fi.LastWriteTimeUtc.Ticks
+            End If
+        Catch ex As Exception
+        End Try
+        Return McInstanceSelected.PathVersion & "|" & McInstanceSelected.Name & "|" & Logo & "|" & LogoTick.ToString()
+    End Function
+
+    ''' <summary>
+    ''' 主页实例区：版本徽标、名称、元信息、上次游玩、Hero 图标。
+    ''' 签名没变就直接返回 —— 启动期这个刷新会被触发好几次，而实例其实一直是同一个。
+    ''' </summary>
+    Public Sub RefreshHomeInstanceArea()
+        If LabChipInstance Is Nothing Then Return
+        Dim Sign As String = HomeInstanceSignature()
+        If Sign = _HomeInstanceSign Then Return
+        Try
+            '无版本时保留环境行来承载内存标签，但不重复显示“未选择版本”等实例信息。
+            Dim HasInstance As Boolean = McInstanceSelected IsNot Nothing
+            If PanInstanceEnvRow IsNot Nothing Then PanInstanceEnvRow.Visibility = Visibility.Visible
+            If LabInstanceEnvTitle IsNot Nothing Then LabInstanceEnvTitle.Visibility = If(HasInstance, Visibility.Visible, Visibility.Collapsed)
+            If PanChipInstance IsNot Nothing Then PanChipInstance.Visibility = If(HasInstance, Visibility.Visible, Visibility.Collapsed)
+            If PanChipVersion IsNot Nothing Then PanChipVersion.Visibility = If(HasInstance, Visibility.Visible, Visibility.Collapsed)
+            If PanChipJava IsNot Nothing Then PanChipJava.Visibility = If(HasInstance, Visibility.Visible, Visibility.Collapsed)
+            If PanChipRam IsNot Nothing Then PanChipRam.Visibility = Visibility.Visible
+            If PanPlayNote IsNot Nothing Then PanPlayNote.Visibility = If(HasInstance, Visibility.Visible, Visibility.Collapsed)
+            '无版本时把标题行上移，但把省下的间距补到行尾，保证启动按钮和整个模块高度都不跳动。
+            If PanInstanceIdentity IsNot Nothing Then
+                PanInstanceIdentity.Margin = If(HasInstance, New Thickness(0, 14, 0, 0), New Thickness(0, 0, 0, 14))
+            End If
 
             '实例
-            If PanChipInstance IsNot Nothing Then PanChipInstance.Visibility = If(McInstanceSelected Is Nothing, Visibility.Visible, Visibility.Collapsed)
             If McInstanceSelected Is Nothing Then
                 LabChipInstance.Text = "未选择版本"
                 LabChipVersion.Text = "—"
@@ -2287,8 +2664,9 @@ ExitRefresh:
             Catch ex As Exception
                 Logger.Warn(ex, "刷新实例图标失败")
             End Try
+            _HomeInstanceSign = Sign '刷新成功才记下签名：中途出错的话下次还会重试
         Catch ex As Exception
-            Logger.Error(ex, "刷新主页信息失败")
+            Logger.Error(ex, "刷新主页实例信息失败")
         End Try
     End Sub
 
@@ -2376,36 +2754,90 @@ ExitRefresh:
 
     '刷新存档列表
     Private _SavesRefreshing As Boolean = False
+    Private _SavesRefreshSpin As Boolean = False
     Private Sub BtnSavesRefresh_Click() Handles BtnSavesRefresh.Click
         If _SavesRefreshing Then Return
         _SavesRefreshing = True
         Try
-            '停掉上一次「已刷新 → 刷新」的复位，免得它在这次刷新中途把文字改回去
-            AniStop("Saves Refresh Button Reset")
+            '图标按钮没有文字可换：变淡 + 图标转圈表示正在扫描（都走过渡，不要一下跳过去）
             BtnSavesRefresh.IsEnabled = False
-            BtnSavesRefresh.Content = "刷新中…"
+            AniStart(AaOpacity(BtnSavesRefresh, 0.55 - BtnSavesRefresh.Opacity, 160, 0, New AniEaseOutFluent(AniEasePower.Weak)), "Saves Refresh Fade")
         Catch ex As Exception
             Logger.Warn(ex, "更新存档刷新按钮状态失败")
         End Try
+        StartSavesRefreshSpin()
         '先把当前列表渐变消失，等读完了再从左边一条条移进来
         AnimateSavesFadeOut()
-        RefreshSaves(AnimateDone:=True, OnDone:=AddressOf SavesRefreshDone)
+        RefreshSaves(AnimateDone:=True, OnDone:=AddressOf SavesRefreshDone, Force:=True)
     End Sub
 
-    ''' <summary>刷新结束：按钮恢复可用，先显示「已刷新」，一会儿再回到「刷新」。</summary>
+    ''' <summary>刷新图标转圈：点一下转一圈，没扫完就接着转。</summary>
+    Private Sub StartSavesRefreshSpin()
+        Try
+            If PathSavesRefreshIcon Is Nothing Then Return
+            If TypeOf PathSavesRefreshIcon.RenderTransform IsNot RotateTransform Then
+                PathSavesRefreshIcon.RenderTransform = New RotateTransform(0)
+            End If
+            PathSavesRefreshIcon.RenderTransformOrigin = New Point(0.5, 0.5)
+            _SavesRefreshSpin = True
+            AniStop("Saves Refresh Spin")
+            AniStop("Saves Refresh Spin Stop")
+            SpinSavesRefreshStep()
+        Catch ex As Exception
+            Logger.Warn(ex, "存档刷新图标旋转失败")
+        End Try
+    End Sub
+
+    Private Sub SpinSavesRefreshStep()
+        Try
+            If Not _SavesRefreshSpin OrElse PathSavesRefreshIcon Is Nothing OrElse AniControlEnabled <> 0 Then Return
+            Dim Rotate As RotateTransform = CType(PathSavesRefreshIcon.RenderTransform, RotateTransform)
+            Rotate.Angle = 0
+            AniStart({
+                AaRotateTransform(PathSavesRefreshIcon, 360, 620,, New AniEaseLinear),
+                AaCode(AddressOf SpinSavesRefreshStep,, True)
+            }, "Saves Refresh Spin")
+        Catch ex As Exception
+            Logger.Warn(ex, "存档刷新图标旋转失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 停下旋圈：不是戛然而止——把当前这一圈用缓出补完（约 260ms），同时把按钮透明度淡回 1。
+    ''' 否则扫完之后图标会「啪」一下归零、颜色瞬间恢复。
+    ''' </summary>
+    Private Sub StopSavesRefreshSpin()
+        Try
+            _SavesRefreshSpin = False
+            AniStop("Saves Refresh Spin")
+            If BtnSavesRefresh IsNot Nothing Then
+                AniStart(AaOpacity(BtnSavesRefresh, 1 - BtnSavesRefresh.Opacity, 220, 0, New AniEaseOutFluent(AniEasePower.Weak)), "Saves Refresh Fade")
+            End If
+            If PathSavesRefreshIcon IsNot Nothing AndAlso TypeOf PathSavesRefreshIcon.RenderTransform Is RotateTransform Then
+                Dim Rotate As RotateTransform = CType(PathSavesRefreshIcon.RenderTransform, RotateTransform)
+                Dim Rest As Double = 360 - (Rotate.Angle Mod 360)
+                If Rest <= 1 Then Rest = 360
+                AniStart({
+                    AaRotateTransform(PathSavesRefreshIcon, Rest, 260,, New AniEaseOutFluent(AniEasePower.Middle)),
+                    AaCode(Sub()
+                               If PathSavesRefreshIcon IsNot Nothing AndAlso TypeOf PathSavesRefreshIcon.RenderTransform Is RotateTransform Then
+                                   CType(PathSavesRefreshIcon.RenderTransform, RotateTransform).Angle = 0
+                               End If
+                           End Sub,, True)
+                }, "Saves Refresh Spin Stop")
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "停止存档刷新图标旋转失败")
+        End Try
+    End Sub
+
+    ''' <summary>刷新结束：图标缓冲停下即可，不弹提示（列表本身就是结果）。</summary>
     Private Sub SavesRefreshDone()
         Try
             _SavesRefreshing = False
+            StopSavesRefreshSpin()
             If BtnSavesRefresh Is Nothing Then Return
             BtnSavesRefresh.IsEnabled = True
-            BtnSavesRefresh.Content = "已刷新"
-            AniStart({AaCode(
-                Sub()
-                    Try
-                        If BtnSavesRefresh IsNot Nothing Then BtnSavesRefresh.Content = "刷新"
-                    Catch
-                    End Try
-                End Sub, 900, True)}, "Saves Refresh Button Reset")
         Catch ex As Exception
             Logger.Warn(ex, "恢复存档刷新按钮失败")
         End Try
@@ -2413,6 +2845,11 @@ ExitRefresh:
 
     '打开存档文件夹
     Private Sub BtnWorldFolder_Click() Handles BtnWorldFolder.Click
+        OpenSavesFolder()
+    End Sub
+
+    ''' <summary>在资源管理器里打开当前版本的存档文件夹（卡片底部与浮层底栏共用）。</summary>
+    Private Sub OpenSavesFolder()
         Try
             If McInstanceSelected Is Nothing Then
                 OpenExplorer(Paths.Base)
@@ -2493,18 +2930,29 @@ ExitRefresh:
             '浮层展开时关掉胶囊的悬浮提示，否则它会在列表上方弹出来挡住账户项（见 PanAccountMenu_IsVisibleChanged）
             If Open Then
                 PanAccountMenu.Visibility = Visibility.Visible
+                '量自然高度：临时放开 MaxHeight 同步量一次，立刻收回，这一帧还没排布所以不会闪
+                PanAccountMenu.MaxHeight = Double.PositiveInfinity
+                PanAccountMenu.Measure(New Size(Math.Max(1, PanAccountCard.ActualWidth - 24), Double.PositiveInfinity))
+                Dim Target As Double = Math.Max(1, PanAccountMenu.DesiredSize.Height)
+                If Double.IsInfinity(Target) OrElse Double.IsNaN(Target) Then Target = 120
+                PanAccountMenu.MaxHeight = 0
                 PanAccountMenu.Opacity = 0
-                '重建列表包含多次皮肤图片解码，若在弹出前同步执行会卡住展开动画：
-                '先以现有内容弹出，动画结束后再重建以保证内容最新
+                _AccountMenuHeight = 0
+                '卡片跟着长高。MaxHeight 不用属性动画：跑到末尾可能被写成负数（WPF 会抛），
+                '所以自己累加 + clamp，异常也不会冒到动画引擎里。
                 AniStart({
-                    AaOpacity(PanAccountMenu, 1, 120, 0, New AniEaseOutFluent(AniEasePower.Weak)),
+                    AaOpacity(PanAccountMenu, 1, 150, 0, New AniEaseOutFluent(AniEasePower.Weak)),
+                    AaDouble(Sub(d As Object)
+                                 Try
+                                     _AccountMenuHeight = Math.Min(Target, Math.Max(0, _AccountMenuHeight + CDbl(d)))
+                                     PanAccountMenu.MaxHeight = _AccountMenuHeight
+                                 Catch
+                                 End Try
+                             End Sub, Target, 240, 0, New AniEaseOutFluent(AniEasePower.Weak)),
                     AaCode(Sub() RefreshAccountMenu(), 30)
                 }, "Account Menu")
             Else
-                AniStart({
-                    AaOpacity(PanAccountMenu, -PanAccountMenu.Opacity, 90, 0, New AniEaseInFluent(AniEasePower.Weak)),
-                    AaCode(Sub() PanAccountMenu.Visibility = Visibility.Collapsed,, True)
-                }, "Account Menu")
+                CloseAccountMenu()
             End If
             AniStart(AaRotateTransform(PathAccountArrow, If(Open, 180, 0) - CType(PathAccountArrow.RenderTransform, RotateTransform).Angle, 180,, New AniEaseOutFluent(AniEasePower.Weak)), "Account Arrow")
         Catch ex As Exception
@@ -2513,26 +2961,75 @@ ExitRefresh:
     End Sub
 
     ''' <summary>
-    ''' 点击下拉面板以外的区域时收起（胶囊点击由 BtnAccount_Click 处理）。
+    ''' 收起账号列表：和展开对称（卡片高度 180ms 收回 + 淡出），任何路径收起都走这里，
+    ''' 包括选中某个账号之后——以前那条路径是直接把 Visibility 抹掉，看着像「啪」一下没了。
     ''' </summary>
-    Private Sub PageLaunchLeft_PreviewMouseDown(sender As Object, e As MouseButtonEventArgs) Handles Me.PreviewMouseDown
-        If PanAccountMenu.Visibility <> Visibility.Visible Then Return
-        Dim Source As DependencyObject = TryCast(e.OriginalSource, DependencyObject)
-        Do While Source IsNot Nothing
-            If Source Is BtnAccount OrElse Source Is PanAccountMenu Then Return
-            Try
-                Source = VisualTreeHelper.GetParent(Source)
-            Catch
-                Source = Nothing
-            End Try
-        Loop
-        PanAccountMenu.Visibility = Visibility.Collapsed
+    Private Sub CloseAccountMenu()
+        Try
+            If PanAccountMenu Is Nothing Then Return
+            If PanAccountMenu.Visibility <> Visibility.Visible Then
+                '已经收起了：只把状态归位
+                PanAccountMenu.MaxHeight = 0
+                _AccountMenuHeight = 0
+                Return
+            End If
+            AniStop("Account Menu")
+            Dim StartHeight As Double = PanAccountMenu.MaxHeight
+            If Double.IsInfinity(StartHeight) OrElse Double.IsNaN(StartHeight) OrElse StartHeight < 0 Then
+                StartHeight = Math.Max(0, PanAccountMenu.ActualHeight)
+            End If
+            _AccountMenuHeight = StartHeight
+            If AniControlEnabled <> 0 Then
+                PanAccountMenu.Visibility = Visibility.Collapsed
+                PanAccountMenu.MaxHeight = 0
+                _AccountMenuHeight = 0
+                Return
+            End If
+            AniStart({
+                AaOpacity(PanAccountMenu, -PanAccountMenu.Opacity, 140, 0, New AniEaseInFluent(AniEasePower.Weak)),
+                AaDouble(Sub(d As Object)
+                             Try
+                                 _AccountMenuHeight = Math.Max(0, _AccountMenuHeight - CDbl(d))
+                                 PanAccountMenu.MaxHeight = _AccountMenuHeight
+                             Catch
+                             End Try
+                         End Sub, StartHeight, 180, 0, New AniEaseInFluent(AniEasePower.Weak)),
+                AaCode(Sub()
+                           PanAccountMenu.Visibility = Visibility.Collapsed
+                           PanAccountMenu.MaxHeight = 0
+                           _AccountMenuHeight = 0
+                       End Sub,, True)
+            }, "Account Menu")
+            '胶囊上的箭头也一起归位（从选中账号、外部入口收起时同样有效）
+            If PathAccountArrow IsNot Nothing Then
+                AniStart(AaRotateTransform(PathAccountArrow, 0 - CType(PathAccountArrow.RenderTransform, RotateTransform).Angle, 180,, New AniEaseOutFluent(AniEasePower.Weak)), "Account Arrow")
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "收起账号列表失败")
+        End Try
     End Sub
 
-    ''' <summary>账号浮层一展开就关掉胶囊的悬浮提示：否则提示会弹在列表上方挡住账户项。</summary>
-    Private Sub PanAccountMenu_IsVisibleChanged(sender As Object, e As DependencyPropertyChangedEventArgs) Handles PanAccountMenu.IsVisibleChanged
-        SetAccountTooltipEnabled(PanAccountMenu.Visibility <> Visibility.Visible)
+    ''' <summary>
+    ''' 账号列表展开后不再「点空白收起」：只有再点一次账户胶囊才会收。
+    ''' （选择账号、添加账号这些操作都在列表里，点别处就收会让人手忙脚乱）
+    ''' </summary>
+    Private Sub PageLaunchLeft_PreviewMouseDown(sender As Object, e As MouseButtonEventArgs) Handles Me.PreviewMouseDown
+        '保留这个钩子只是为了让点击不被别的逻辑打断；这里有意不做任何收起。
     End Sub
+
+    ''' <summary>账号列表一展开就关掉胶囊的悬浮提示：否则提示会弹在列表上方挡住账户项。</summary>
+    Private Sub PanAccountMenu_IsVisibleChanged(sender As Object, e As DependencyPropertyChangedEventArgs) Handles PanAccountMenu.IsVisibleChanged
+        Dim Shown As Boolean = PanAccountMenu.Visibility = Visibility.Visible
+        SetAccountTooltipEnabled(Not Shown)
+        '不管从哪条路径收起（点外面、切页面），高度都要归零，否则下次展开会从一个奇怪的起点长
+        If Not Shown Then
+            PanAccountMenu.MaxHeight = 0
+            _AccountMenuHeight = 0
+        End If
+    End Sub
+
+    ''' <summary>账号列表的当前高度（自己累加，避免属性动画把 MaxHeight 写成负数）。</summary>
+    Private _AccountMenuHeight As Double = 0
 
     ''' <summary>账号浮层展开/收起时开关胶囊的悬浮提示。</summary>
     Private Sub SetAccountTooltipEnabled(Enabled As Boolean)
@@ -2541,6 +3038,7 @@ ExitRefresh:
             ToolTipService.SetIsEnabled(BtnAccount, Enabled)
             If Not Enabled Then BtnAccount.ToolTip = Nothing Else BtnAccount.ToolTip = "切换或管理账号"
         Catch ex As Exception
+            Logger.Warn(ex, "切换账号提示失败")
         End Try
     End Sub
 
@@ -2549,7 +3047,7 @@ ExitRefresh:
     ''' </summary>
     Private Sub BtnAccountAdd_Click() Handles BtnAccountAdd.Click
         Try
-            PanAccountMenu.Visibility = Visibility.Collapsed
+            '列表现在是卡片里的一块，点「创建账号」不该把它收回去（收回会让整张卡片跳一下）
             '选择要添加的账户类型
             Dim SelectionControl As New List(Of IMyRadio) From {
                 New MyRadioBox With {.Text = "微软正版（Microsoft 账户）"},
@@ -2558,11 +3056,14 @@ ExitRefresh:
                 New MyRadioBox With {.Text = "Authlib-Injector 第三方登录"},
                 New MyRadioBox With {.Text = "LittleSkin 登录"}
             }
-            Dim Index As Integer? = MyMsgBoxSelect(SelectionControl, "选择要添加的账户类型", "下一步", "取消")
+            '选「微软正版」时先别关窗：按钮变成「加载中…」，等内置网页真的出来了再关
+            Dim Index As Integer? = MyMsgBoxSelect(SelectionControl, "选择要添加的账户类型", "下一步", "取消",
+                ConfirmHold:=Function(I) I = 0,
+                OnConfirmHold:=Sub(I) StartMsLoginKeepingDialog())
             If Index Is Nothing Then Return
             Select Case Index.Value
                 Case 0
-                    AddMsAccount() '正版走 OAuth，无表单
+                    '微软登录已经在 OnConfirmHold 里启动过了，这里什么都不做
                 Case 1
                     Dim Ref = MyMsgBoxAccountAdd(McLoginType.Legacy, "添加离线账户")
                     If Ref IsNot Nothing Then FinishAddAccount(Ref)
@@ -2592,7 +3093,7 @@ ExitRefresh:
             AccountPool.SetVersionAccount(Ref)
         End If
         RestartSkinLoader(Ref.Type)
-        RefreshAccountMenu()
+        RefreshAccountMenuAndResize()
         RefreshHomeInfo()
         RefreshLaunchButtonText()
         PulseAccountCapsule()
@@ -2624,7 +3125,8 @@ ExitRefresh:
             For Each A In Others
                 Options.Add(New MyRadioBox With {.Text = $"{AccountPool.TypeDisplay(A.Type)} · {A.Name}"})
             Next
-            Dim Index As Integer? = MyMsgBoxSelect(Options, $"从「{If(Cur?.Name, "当前账户")}」切换全局账户", "切换", "取消")
+            Dim DialogTitle As String = If(Cur Is Nothing, "选择一个全局账号", $"从「{Cur.Name}」切换全局账户")
+            Dim Index As Integer? = MyMsgBoxSelect(Options, DialogTitle, "切换", "取消")
             If Index Is Nothing Then Return
             Dim Ref = Others(Index.Value)
             AccountPool.SetDefaultAccount(Ref)
@@ -2654,7 +3156,7 @@ ExitRefresh:
     ''' <summary>从导航栏头像入口：选择或注册全局默认账户。</summary>
     Public Sub ShowGlobalAccountPicker()
         Try
-            PanAccountMenu.Visibility = Visibility.Collapsed
+            CloseAccountMenu()
             Dim Accounts = AccountPool.GetAllAccounts()
             Dim Options As New List(Of IMyRadio)
             For Each A In Accounts
@@ -2795,11 +3297,30 @@ ExitRefresh:
     ''' 那些动画会被抑制，之前"一直不恢复"就是这个原因）；仍在解析中就先强制加载一次实例列表。
     ''' </summary>
     Private Sub EnsureInstanceLogosSettled()
+        '图标都已经解析出来了就别再起轮询：这个定时器 250ms 一跳、最多跑 10 秒，
+        '以前每次重建日历/最近游玩都会开一个，没玩过的记录也照样空转。
+        If AllLogoTargetsResolved() Then
+            StopLogoSettleTimer()
+            Return
+        End If
         _LogoSettleSerial += 1
         Dim MySerial As Integer = _LogoSettleSerial
         StopLogoSettleTimer()
         Dim Attempt As Integer = 0
         Dim Forced As Boolean = False
+        '重试上限按实例列表当前状态定：
+        '已加载完 → 找不到就是版本被删了，补一次就够；
+        '正在加载 → 等它的 LoadingStateChanged 回调即可，这里只补看几眼；
+        '其他（还没开始 / 失败）→ 允许长一点，期间会主动发起一次强制加载。
+        Dim MaxAttempt As Integer
+        Select Case If(McInstanceListLoader Is Nothing, LoadState.Waiting, McInstanceListLoader.State)
+            Case LoadState.Finished
+                MaxAttempt = 1
+            Case LoadState.Loading
+                MaxAttempt = 4
+            Case Else
+                MaxAttempt = 40
+        End Select
         Dim Timer As New DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(250)}
         AddHandler Timer.Tick,
             Sub(s, e)
@@ -2809,13 +3330,17 @@ ExitRefresh:
                 End If
                 RefreshInstanceLogos()
                 Attempt += 1
-                If AllInstanceLogosResolved() OrElse Attempt >= 40 Then
+                If AllLogoTargetsResolved() OrElse Attempt >= MaxAttempt Then
                     Timer.Stop()
                     Return
                 End If
-                '还没解析出来：多半是实例列表没就绪，后台强制加载一次（只做一次）
-                If Not Forced AndAlso (McInstanceListLoader Is Nothing OrElse McInstanceListLoader.State <> LoadState.Finished) Then
+                '还没解析出来：只有列表根本没在跑时才主动强制加载。
+                'State=Loading 时 ForceRun 会把正在跑的那次扫描打断重来（Start(IsForceRestart:=True)
+                '会 TriggerThreadInterrupt，旧线程结果直接丢掉），等于一次扫描干两遍；
+                '这种情况等它的 LoadingStateChanged 回调就够了（页面已经挂了刷新图标 + 重建日历）。
+                If Not Forced AndAlso NeedForceInstanceScan() Then
                     Forced = True
+                    Logger.Info("实例列表：图标未就绪，强制重扫一次版本列表")
                     RunInThread(
                         Sub()
                             Try
@@ -2836,6 +3361,25 @@ ExitRefresh:
         Timer.Start()
     End Sub
 
+    ''' <summary>
+    ''' 图标还没解析出来时，是否需要主动强制重扫实例列表。
+    ''' 只在列表根本没在跑（还没开始 / 失败 / 取消）时返回 True；正在跑就等它跑完，
+    ''' 已经跑完还找不到说明版本被删了，重扫也没有意义。
+    ''' </summary>
+    Private Function NeedForceInstanceScan() As Boolean
+        Try
+            If McInstanceListLoader Is Nothing Then Return True
+            Select Case McInstanceListLoader.State
+                Case LoadState.Loading, LoadState.Finished
+                    Return False
+                Case Else
+                    Return True
+            End Select
+        Catch ex As Exception
+            Return False
+        End Try
+    End Function
+
     Private Sub StopLogoSettleTimer()
         Try
             If _LogoSettleTimer IsNot Nothing Then
@@ -2851,6 +3395,16 @@ ExitRefresh:
     Private Function AllInstanceLogosResolved() As Boolean
         If PendingRecentLogos.Count = 0 Then Return True
         For Each T In PendingRecentLogos
+            If String.IsNullOrWhiteSpace(T.Name) Then Continue For
+            If FindInstanceByName(T.Name) Is Nothing Then Return False
+        Next
+        Return True
+    End Function
+
+    ''' <summary>两张登记表（日历当日列表、最近游玩）里的名字是否都已经能在实例列表里找到。</summary>
+    Private Function AllLogoTargetsResolved() As Boolean
+        If Not AllInstanceLogosResolved() Then Return False
+        For Each T In PendingInstanceLogos
             If String.IsNullOrWhiteSpace(T.Name) Then Continue For
             If FindInstanceByName(T.Name) Is Nothing Then Return False
         Next
@@ -3040,6 +3594,41 @@ ExitRefresh:
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 选了「微软正版」：账户类型弹窗先留着并显示「加载中…」，等内置网页真的显示出来再关掉它。
+    ''' 这样不会出现「弹窗先没了、网页还在转圈」的空档。
+    ''' </summary>
+    Private Sub StartMsLoginKeepingDialog()
+        Try
+            '没填客户端 ID：关掉弹窗，走原来的引导去「设置 → 高级」
+            If String.IsNullOrWhiteSpace(OAuthClientId) Then
+                MyMsgBoxSelectFinish(0)
+                Hint("还没有填写微软登录的客户端 ID，先到「设置 → 高级 → 微软登录」里填一下", HintType.Blue)
+                FrmMain.PageChange(FormMain.PageType.Setup, FormMain.PageSubType.SetupAdvanced)
+                Return
+            End If
+            RunInNewThread(
+            Sub()
+                Try
+                    AddMsAccount() '启动登录：会自己打开内置网页
+                    '等网页出现：内核就绪且首屏加载完成，最多等 8 秒
+                    Dim StartTick As Long = GetTimeMs()
+                    Do While GetTimeMs() - StartTick < 8000
+                        If PageWeb.LoginPageShown Then Exit Do
+                        Thread.Sleep(100)
+                    Loop
+                Catch ex As Exception
+                    Logger.Warn(ex, "等待微软登录网页出现失败")
+                Finally
+                    MyMsgBoxSelectFinish(0) '关掉弹窗（结果 0 表示「微软正版」）
+                End Try
+            End Sub, "Ms Login Keep Dialog")
+        Catch ex As Exception
+            Logger.Error(ex, "启动微软登录失败")
+            MyMsgBoxSelectFinish(Nothing)
+        End Try
+    End Sub
+
     ''' <summary>微软正版：触发 OAuth 登录，成功后自动入池。</summary>
     Private Sub AddMsAccount()
         '没填客户端 ID 就直接引导去「设置 → 高级」，别甩一条微软原始错误
@@ -3056,12 +3645,57 @@ ExitRefresh:
                     Thread.Sleep(50)
                 Loop
                 If McLoginMsLoader.State = LoadState.Finished Then
-                    RunInUi(Sub() FinishAddAccount(New AccountRef With {.Type = McLoginType.Ms, .Name = Settings.Get(Of String)("CacheMsV2Name")}))
+                    '账户的登记与选中由 McLoginMsStart 统一完成（RegisterMsAccount），这里只做「设为全局账户」和界面刷新
+                    Dim LoginName As String = If(McLoginMsLoader.Output.Name, "").Trim()
+                    Dim AsGlobal As Boolean = _AddAsGlobalDefault
+                    _AddAsGlobalDefault = False
+                    RunInUi(
+                    Sub()
+                        Try
+                            If AsGlobal AndAlso LoginName <> "" Then
+                                AccountPool.SetDefaultAccount(New AccountRef With {.Type = McLoginType.Ms, .Name = LoginName})
+                            End If
+                            RefreshAccountMenuAndResize()
+                            RefreshHomeInfo()
+                            RefreshLaunchButtonText()
+                            PulseAccountCapsule()
+                        Catch ex As Exception
+                            Logger.Warn(ex, "微软登录成功后刷新账户界面失败")
+                        End Try
+                    End Sub)
+                ElseIf McLoginMsLoader.State = LoadState.Canceled Then
+                    '取消不弹提示：网页横幅已经写明「已取消登录」
+                    Logger.Info("微软登录：已取消，未添加账户")
+                Else
+                    '失败要说出来：以前这里只处理了「成功」，登录失败就什么都不发生
+                    ShowLoginError(McLoginMsLoader.Error, "微软登录")
+                    PageWeb.NotifyLoginFailed(If(McLoginMsLoader.Error Is Nothing, "登录失败", McLoginMsLoader.Error.Message.TrimStart("$")))
                 End If
             Catch ex As Exception
-                If Not ex.IsCanceled Then Logger.Error(ex, "微软登录失败", LogBehavior.Alert)
+                ShowLoginError(ex, "微软登录")
+                PageWeb.NotifyLoginFailed(ex.Message.TrimStart("$"))
             End Try
         End Sub, "Add Ms Account")
+    End Sub
+
+    ''' <summary>
+    ''' 把登录失败的原因呈现给用户：以「$」开头的消息是给用户看的，直接弹提示；
+    ''' 其它异常按错误记录并弹错误框。取消不提示。
+    ''' </summary>
+    Private Shared Sub ShowLoginError(Ex As Exception, Action As String)
+        Try
+            If Ex Is Nothing Then
+                Logger.Error(New Exception("未知错误"), $"{Action}失败", LogBehavior.Alert)
+                Return
+            End If
+            If Ex.IsCanceled Then Return
+            If Ex.Message.StartsWithF("$") Then
+                Hint(Ex.Message.TrimStart("$"), HintType.Red)
+            Else
+                Logger.Error(Ex, $"{Action}失败", LogBehavior.Alert)
+            End If
+        Catch
+        End Try
     End Sub
 
     ''' <summary>账户下拉里的一行（先收集再统一排序，避免边收集边插入）。</summary>
@@ -3126,8 +3760,48 @@ ExitRefresh:
                 If Not RowMap.TryGetValue(Ref, Row) Then Continue For
                 PanAccountList.Children.Add(BuildAccountRow(Row.Ref.Name, Row.TypeText, GetPoolAccountSkin(Row.Ref.Type, Row.Ref.Name), Row.OnSelect, Row.OnRemove))
             Next
+            '候选池里没有可切账户时，列表区是空的：那条分割线也别留下
+            If RectAccountMenuDivider IsNot Nothing Then
+                RectAccountMenuDivider.Visibility = If(PanAccountList.Children.Count > 0, Visibility.Visible, Visibility.Collapsed)
+            End If
         Catch ex As Exception
             Logger.Error(ex, "刷新账号下拉列表失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 重建账号列表，并把卡片高度跟上。
+    ''' 列表展开时高度是固定写在 PanAccountMenu.MaxHeight 上的：增删账号后不重新量，
+    ''' 新加的行会被旧的 MaxHeight 裁掉（看起来像「刚添加的账号/之前的账号不见了」）。
+    ''' </summary>
+    Private Sub RefreshAccountMenuAndResize()
+        RefreshAccountMenu()
+        Try
+            If PanAccountMenu Is Nothing OrElse PanAccountMenu.Visibility <> Visibility.Visible Then Return
+            Dim StartHeight As Double = Math.Max(0, PanAccountMenu.ActualHeight)
+            '临时放开量自然高度，量完立刻按当前高度收回去，避免闪一帧
+            PanAccountMenu.MaxHeight = Double.PositiveInfinity
+            PanAccountMenu.Measure(New Size(Math.Max(1, PanAccountCard.ActualWidth - 24), Double.PositiveInfinity))
+            Dim Target As Double = PanAccountMenu.DesiredSize.Height
+            If Double.IsInfinity(Target) OrElse Double.IsNaN(Target) OrElse Target < 0 Then Target = StartHeight
+            PanAccountMenu.MaxHeight = StartHeight
+            _AccountMenuHeight = StartHeight
+            AniStop("Account Menu Resize")
+            AniStart({
+                AaDouble(Sub(d As Object)
+                             Try
+                                 _AccountMenuHeight = Math.Max(0, Math.Min(Target, _AccountMenuHeight + CDbl(d)))
+                                 PanAccountMenu.MaxHeight = _AccountMenuHeight
+                             Catch
+                             End Try
+                         End Sub, Math.Max(0, Target - StartHeight), 200, 0, New AniEaseOutFluent(AniEasePower.Weak)),
+                AaCode(Sub()
+                           PanAccountMenu.MaxHeight = Target
+                           _AccountMenuHeight = Target
+                       End Sub,, True)
+            }, "Account Menu Resize")
+        Catch ex As Exception
+            Logger.Warn(ex, "调整账号列表高度失败")
         End Try
     End Sub
 
@@ -3237,7 +3911,33 @@ ExitRefresh:
     Private Sub AccountRemove_Click(sender As Object, e As EventArgs)
         Try
             Dim Act = TryCast(CType(sender, MyIconButton).Tag, Action)
-            If Act IsNot Nothing Then Act()
+            If Act Is Nothing Then Return
+            '这一行整块（头像 + 名字 + 删除按钮）就是外层的 Grid
+            Dim Btn As FrameworkElement = TryCast(sender, FrameworkElement)
+            Dim RowEl As FrameworkElement = If(Btn IsNot Nothing, TryCast(Btn.Parent, FrameworkElement), Nothing)
+            If RowEl Is Nothing OrElse AniControlEnabled <> 0 Then
+                Act()
+                Return
+            End If
+            '先淡出 + 收高，下面的行自然补位；动画放完再改数据并重建列表（这时行已经是 0 高，重建看不出跳）
+            AniStop("Account Row Remove")
+            AniStart({
+                AaOpacity(RowEl, -RowEl.Opacity, 150, 0, New AniEaseOutFluent(AniEasePower.Weak)),
+                AaHeight(RowEl, -Math.Max(1, RowEl.ActualHeight), 200, 40, New AniEaseOutFluent(AniEasePower.Middle)),
+                AaCode(Sub()
+                           '放到本帧动画循环之后再做数据改动与重建，避免在动画刻里增删动画组
+                           Dispatcher.BeginInvoke(New Action(
+                               Sub()
+                                   Try
+                                       Act()
+                                   Catch ex As Exception
+                                       Logger.Error(ex, "移除账号失败")
+                                       '没删成：把刚收起来的那行恢复回来
+                                       RefreshAccountMenu()
+                                   End Try
+                               End Sub), DispatcherPriority.Background)
+                       End Sub,, True)
+            }, "Account Row Remove")
         Catch ex As Exception
             Logger.Error(ex, "移除账号失败")
         End Try
@@ -3265,7 +3965,10 @@ ExitRefresh:
                 End If
                 Dim LegacyRecorded As String = AccountSkinStore.AccountSkinGetSkin(Type, Name)
                 If Not String.IsNullOrWhiteSpace(LegacyRecorded) Then Return LegacyRecorded
-                Return LiveLegacy
+                '没有记录、实时的又是内置兜底：绝不能拿这个实时值当头像——
+                '它随皮肤加载器在 Steve / Alex 之间来回变，切换账号时整列头像会跟着一起闪。
+                '这里改为按账户名算一个固定的兜底头像。
+                Return GetAccountFallbackSkin(Name)
             End If
             '正在登录的那个账户：用刚加载出来的皮肤，并顺手记到它自己名下
             If String.Equals(GetSessionName(Type), If(Name, "").Trim(), StringComparison.OrdinalIgnoreCase) Then
@@ -3411,7 +4114,7 @@ ExitRefresh:
             Hint("该账号缺少登录令牌，无法切换", HintType.Red)
             Return
         End If
-        PanAccountMenu.Visibility = Visibility.Collapsed
+        CloseAccountMenu()
         SnapshotCurrentAccountSkin() '先把当前账户的头像存好
         PulseAccountCapsule() '点了就给反馈，不等登录结果
         AccountPool.SetVersionAccount(New AccountRef With {.Type = McLoginType.Ms, .Name = Name})
@@ -3444,7 +4147,7 @@ ExitRefresh:
     ''' </summary>
     Private Sub SwitchLegacyAccount(Name As String)
         Try
-            PanAccountMenu.Visibility = Visibility.Collapsed
+            CloseAccountMenu()
             SnapshotCurrentAccountSkin()
             PulseAccountCapsule() '点了就给反馈
             AccountPool.SetVersionAccount(New AccountRef With {.Type = McLoginType.Legacy, .Name = Name})
@@ -3473,7 +4176,7 @@ ExitRefresh:
     ''' </summary>
     Private Sub SwitchThirdPartyAccount(Token As String, Name As String, Pass As String)
         Try
-            PanAccountMenu.Visibility = Visibility.Collapsed
+            CloseAccountMenu()
             SnapshotCurrentAccountSkin()
             PulseAccountCapsule() '点了就给反馈
             Dim Ref As New AccountRef With {.Type = If(Token = "Nide", McLoginType.Nide, McLoginType.Auth), .Name = Name}
@@ -3568,7 +4271,7 @@ ExitRefresh:
             If Ref IsNot Nothing AndAlso Ref.Type = Type AndAlso Ref.Name = Name Then
                 AccountPool.ClearVersionAccount()
             End If
-            RefreshAccountMenu()
+            RefreshAccountMenuAndResize()
             RefreshHomeInfo()
         Catch ex As Exception
             Logger.Error(ex, "移除账号失败")
@@ -3584,6 +4287,9 @@ ExitRefresh:
     Private LastPlayLogVersion As Integer = -1
     Private LastCalendarMonth As Date = Date.MinValue
     Private LastSelectedDay As Date = Date.MinValue
+    Private ReadOnly CalendarDayCells As New Dictionary(Of Date, Button)
+    Private ReadOnly CalendarSelectionTimer As New DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(180)}
+    Private CalendarSelectionTimerHooked As Boolean
 
     ''' <summary>刷新「日历」与「游玩洞察」模块。</summary>
     ''' <param name="Force">忽略缓存强制重建（例如实例列表刚加载完，图标要从占位图换成真实图标）。</param>
@@ -3604,19 +4310,151 @@ ExitRefresh:
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 换主题后重建日历与洞察：日历里每天的热度色块是按主题强调色算好再填进去的，
+    ''' 不重建就会一直停在旧颜色上（以前必须点一下日期才会更新）。
+    ''' </summary>
+    Public Sub RefreshThemeColors()
+        Try
+            LastPlayLogVersion = -1 '强制重建，不吃「同一天同一月就不重建」的缓存
+            RefreshPlayStats(True)
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新主页配色失败")
+        End Try
+    End Sub
+
     Private Sub BtnCalPrev_Click() Handles BtnCalPrev.Click
+        CalendarSelectionTimer.Stop()
         DisplayMonth = DisplayMonth.AddMonths(-1)
         RefreshPlayStats()
     End Sub
+
     Private Sub BtnCalNext_Click() Handles BtnCalNext.Click
+        CalendarSelectionTimer.Stop()
         DisplayMonth = DisplayMonth.AddMonths(1)
         RefreshPlayStats()
     End Sub
+
+    ''' <summary>日期选中时先让旧边框淡出、新边框缩放淡入，再重建日历内容。</summary>
     Private Sub SelectDay(D As Date)
-        SelectedDay = D.Date
-        RefreshPlayStats()
+        D = D.Date
+        If D = SelectedDay Then Return
+
+        Dim OldDay As Date = SelectedDay
+        Dim OldCell As Button = Nothing
+        Dim NewCell As Button = Nothing
+        CalendarDayCells.TryGetValue(OldDay, OldCell)
+        CalendarDayCells.TryGetValue(D, NewCell)
+        SelectedDay = D
+
+        If NewCell Is Nothing Then
+            RefreshPlayStats(Force:=True)
+            Return
+        End If
+
+        PreviewCalendarCellSelection(NewCell)
+        If OldCell IsNot Nothing Then AnimateCalendarRing(OldCell, False)
+        AnimateCalendarRing(NewCell, True)
+
+        If Not CalendarSelectionTimerHooked Then
+            AddHandler CalendarSelectionTimer.Tick, AddressOf CalendarSelectionTimer_Tick
+            CalendarSelectionTimerHooked = True
+        End If
+        CalendarSelectionTimer.Stop()
+        CalendarSelectionTimer.Start()
     End Sub
 
+    Private Sub CalendarSelectionTimer_Tick()
+        CalendarSelectionTimer.Stop()
+        RefreshPlayStats(Force:=True)
+    End Sub
+
+    ''' <summary>点击后立刻把新日期按钮的描边切到选中样式；稍后重建时会再按正式状态生成。</summary>
+    Private Sub PreviewCalendarCellSelection(Cell As Button)
+        Dim Txt As TextBlock = TryCast(Cell.Content, TextBlock)
+        If Txt Is Nothing Then Return
+
+        Txt.FontWeight = FontWeights.Bold
+        Cell.BorderThickness = New Thickness(1.8)
+        If CalendarCellUsesWhiteInk(Cell) Then
+            Txt.Foreground = Brushes.White
+            Cell.Tag = "sel-dark"
+            Cell.BorderBrush = Brushes.White
+        Else
+            Txt.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush3")
+            Cell.Tag = "sel"
+            Cell.SetResourceReference(Border.BorderBrushProperty, "ColorBrush3")
+        End If
+    End Sub
+
+    Private Function CalendarCellUsesWhiteInk(Cell As Button) As Boolean
+        Dim BackgroundBrush As SolidColorBrush = TryCast(Cell.Background, SolidColorBrush)
+        Return BackgroundBrush IsNot Nothing AndAlso BackgroundBrush.Color.A >= 128
+    End Function
+
+    Private Sub AnimateCalendarRing(Cell As Button, Entering As Boolean)
+        If Cell Is Nothing Then Return
+        Dim Ring As Border = Nothing
+        Dim Scale As ScaleTransform = Nothing
+        Try
+            Cell.ApplyTemplate()
+            Ring = TryCast(Cell.Template.FindName("Ring", Cell), Border)
+            If Ring Is Nothing Then Return
+
+            '模板里不再放共享的 ScaleTransform：WPF 会冻结它，直接修改会抛 InvalidOperationException。
+            Scale = TryCast(Ring.RenderTransform, ScaleTransform)
+            If Scale Is Nothing OrElse Scale.IsFrozen Then
+                Scale = New ScaleTransform(1, 1)
+                Ring.RenderTransform = Scale
+            End If
+
+            If Entering Then
+                '鼠标点击时悬浮边框已经显示在格子上。若再从透明和缩小状态播放进入动画，
+                '用户会先看到浅色边框消失，再看到选中边框弹出来。这里保持描边连续可见，
+                '只让它从略大的尺寸轻微收拢；非悬浮场景才使用完整的淡入缩放动画。
+                If Cell.IsMouseOver Then
+                    Ring.Opacity = 1
+                    Scale.ScaleX = 1.025
+                    Scale.ScaleY = 1.025
+                    AniStart({
+                        AaScaleTransform(Ring, -0.025, 130, 0, New AniEaseOutFluent(AniEasePower.Weak))
+                    }, "Calendar Ring Settle " & Cell.GetHashCode())
+                Else
+                    Ring.Opacity = 0
+                    Scale.ScaleX = 0.74
+                    Scale.ScaleY = 0.74
+                    AniStart({
+                        AaOpacity(Ring, 1, 170, 0, New AniEaseOutFluent(AniEasePower.Weak)),
+                        AaScaleTransform(Ring, 1 - 0.74, 170, 0, New AniEaseOutBack(AniEasePower.Weak))
+                    }, "Calendar Ring In " & Cell.GetHashCode())
+                End If
+            Else
+                Ring.Opacity = 1
+                Scale.ScaleX = 1
+                Scale.ScaleY = 1
+                AniStart({
+                    AaOpacity(Ring, -1, 130, 0, New AniEaseOutFluent(AniEasePower.Weak)),
+                    AaScaleTransform(Ring, 0.74 - 1, 130, 0, New AniEaseOutFluent(AniEasePower.Weak))
+                }, "Calendar Ring Out " & Cell.GetHashCode())
+            End If
+        Catch ex As Exception
+            '动画只是反馈，不能因为模板冻结或资源状态异常把整个主页拖崩。
+            Logger.Warn(ex, "播放日历选中动画失败")
+            Try
+                If Ring IsNot Nothing Then
+                    Ring.Opacity = 1
+                    Dim CurrentScale As ScaleTransform = TryCast(Ring.RenderTransform, ScaleTransform)
+                    If CurrentScale Is Nothing OrElse CurrentScale.IsFrozen Then
+                        Ring.RenderTransform = New ScaleTransform(1, 1)
+                    Else
+                        CurrentScale.ScaleX = 1
+                        CurrentScale.ScaleY = 1
+                    End If
+                End If
+            Catch
+            End Try
+        End Try
+    End Sub
     Private Function GetAccentColor() As Color
         Try
             Dim B = TryCast(TryFindResource("ColorBrush3"), SolidColorBrush)
@@ -3646,7 +4484,10 @@ ExitRefresh:
         Dim Offset = (CInt(DisplayMonth.DayOfWeek) + 6) Mod 7
         Dim FirstDay = DisplayMonth.AddDays(-Offset)
         Dim Accent = GetAccentColor()
+        '样式只查一次：42 个格子各查一遍资源字典没有意义
+        Dim CellStyle As Style = TryCast(FindResource("CalDayCell"), Style)
         PanCalDays.Children.Clear()
+        CalendarDayCells.Clear()
         For i As Integer = 0 To 41
             Dim D = FirstDay.AddDays(i)
             If D.Month <> DisplayMonth.Month Then
@@ -3654,7 +4495,7 @@ ExitRefresh:
                 Continue For
             End If
             Dim Minutes As Integer = If(DayMinutes.ContainsKey(D.Ticks), DayMinutes(D.Ticks), 0)
-            Dim Cell As New Button With {.Style = FindResource("CalDayCell"), .Height = 34, .Margin = New Thickness(2), .Padding = New Thickness(0), .HorizontalContentAlignment = HorizontalAlignment.Center}
+            Dim Cell As New Button With {.Style = CellStyle, .Height = 34, .Margin = New Thickness(2), .Padding = New Thickness(0), .HorizontalContentAlignment = HorizontalAlignment.Center}
             Dim Txt As New TextBlock With {.Text = D.Day.ToString, .FontSize = 12.5, .VerticalAlignment = VerticalAlignment.Center, .HorizontalAlignment = HorizontalAlignment.Center}
             '热度背景
             Dim Op As Double = 0
@@ -3697,6 +4538,7 @@ ExitRefresh:
             Cell.Content = Txt
             Dim DayDate = D
             AddHandler Cell.Click, Sub() SelectDay(DayDate)
+            CalendarDayCells(DayDate) = Cell
             PanCalDays.Children.Add(Cell)
         Next
         BuildDayList(Sessions)
@@ -3976,6 +4818,8 @@ ExitRefresh:
     ''' </summary>
     '静默刷新只做一次，避免同一会话反复请求
     Private Shared NewsSilentRefreshed As Boolean = False
+    ''' <summary>是否已经有一次新闻请求在飞：启动时主页会从多处触发刷新，必须合并成一次。</summary>
+    Private Shared NewsFetching As Boolean = False
 
     Public Sub RefreshNews(Optional Force As Boolean = False, Optional Silent As Boolean = False)
         If LabNewsLine Is Nothing Then Return
@@ -3984,6 +4828,9 @@ ExitRefresh:
                 SetNewsLine(NewsCache)
                 Return
             End If
+            '已经有一次请求在飞：等它回来就行。以前这里没有合并，启动时同一个接口会被请求好几遍，
+            '每次都要建一个多线程下载任务、开一个临时目录、在任务列表里刷一条记录。
+            If Not Force AndAlso NewsFetching Then Return
             '会话内还没拉过：先看磁盘缓存（30 分钟内）直接显示，避免每次启动都等一次网络
             If Not Force AndAlso NewsCache Is Nothing Then
                 Try
@@ -4007,10 +4854,13 @@ ExitRefresh:
                 End Try
             End If
             If Not Silent Then LabNewsLine.Text = "加载中…"
+            NewsFetching = True
             RunInNewThread(
             Sub()
                 Try
-                    Dim Json As String = NetRequestByLoader(NewsApi, Timeout:=15000, IsJson:=True)
+                    '轻量 GET：直接走 HttpClient（带 HTTP 缓存），不再为了一行新闻创建多线程下载任务、
+                    '开临时目录、往任务列表里塞一条「下载 xxx」记录。
+                    Dim Json As String = NetRequestByClient(NewsApi, Timeout:=15000, RequireJson:=True, MakeLog:=False)
                     If String.IsNullOrWhiteSpace(Json) Then Throw New Exception("新闻服务器返回为空")
                     NewsCache = Json
                     NewsFetchedAt = Date.Now
@@ -4030,9 +4880,12 @@ ExitRefresh:
                 Catch ex As Exception
                     Logger.Warn(ex, "获取新闻失败")
                     If Not Silent Then RunInUi(Sub() LabNewsLine.Text = "新闻获取失败")
+                Finally
+                    NewsFetching = False
                 End Try
             End Sub, "News Fetch")
         Catch ex As Exception
+            NewsFetching = False '别让标志卡住，否则本次会话再也刷不了新闻
             Logger.Error(ex, "刷新新闻失败")
         End Try
     End Sub
@@ -4105,6 +4958,10 @@ ExitRefresh:
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 账户面板里的「登录微软账户」：和账户卡片的「微软正版」走同一条流程
+    ''' （内置网页 + 顶部横幅），不再自己跑一遍加载器、也不弹「已添加」提示。
+    ''' </summary>
     Private Sub BtnAddMs_Click() Handles BtnAddMs.Click
         Try
             '没填客户端 ID 就直接引导去「设置 → 高级」，别甩一条微软原始错误
@@ -4113,36 +4970,8 @@ ExitRefresh:
                 FrmMain.PageChange(FormMain.PageType.Setup, FormMain.PageSubType.SetupAdvanced)
                 Return
             End If
-            BtnAddMs.IsEnabled = False
-            BtnAddMs.Content = "登录中…"
-            RunInNewThread(
-            Sub()
-                Try
-                    McLoginMsLoader.Start(New McLoginMs, IsForceRestart:=True)
-                    Do While McLoginMsLoader.State = LoadState.Loading
-                        Thread.Sleep(50)
-                    Loop
-                    If McLoginMsLoader.State = LoadState.Finished Then
-                        RunInUi(Sub()
-                            AccountPool.SetVersionAccount(New AccountRef With {.Type = McLoginType.Ms, .Name = Settings.Get(Of String)("CacheMsV2Name")})
-                            PanAddAccount.Visibility = Visibility.Collapsed
-                            BtnAddMs.Content = "登录微软账户"
-                            RefreshAccountMenu()
-                            RefreshHomeInfo()
-                            Hint("微软账户已添加", HintType.Green)
-                        End Sub)
-                    Else
-                        If McLoginMsLoader.Error IsNot Nothing Then Throw McLoginMsLoader.Error
-                        Throw New Exception("未知错误")
-                    End If
-                Catch ex As Exception
-                    If Not ex.IsCanceled Then Logger.Error(ex, "微软登录失败", LogBehavior.Alert)
-                    RunInUi(Sub()
-                        BtnAddMs.IsEnabled = True
-                        BtnAddMs.Content = "登录微软账户"
-                    End Sub)
-                End Try
-            End Sub, "Add Ms Account")
+            PanAddAccount.Visibility = Visibility.Collapsed
+            AddMsAccount()
         Catch ex As Exception
             Logger.Error(ex, "添加微软账户失败")
         End Try

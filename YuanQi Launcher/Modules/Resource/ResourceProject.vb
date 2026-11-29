@@ -573,6 +573,7 @@ Public Class ResourceProject
             NewItem.LabDownload.Text =
                 If(DownloadCount > 100000000, Math.Round(DownloadCount / 100000000, 2) & " 亿",
                 If(DownloadCount > 100000, Math.Floor(DownloadCount / 10000) & " 万", DownloadCount))
+            ModResourceTranslation.Queue(NewItem, Me)
             Return NewItem
         End Function) With {.Height = 64}
     End Function

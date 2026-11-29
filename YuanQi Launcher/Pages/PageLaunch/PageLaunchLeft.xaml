@@ -25,9 +25,10 @@
                     <ControlTemplate TargetType="Button">
                         <Grid>
                             <Border x:Name="Bd" CornerRadius="6" Background="{TemplateBinding Background}" SnapsToDevicePixels="True" />
-                            <Border x:Name="Ring" CornerRadius="6" IsHitTestVisible="False"
+                            <Border x:Name="Ring" CornerRadius="6" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5"
                                     BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}" />
+                                    BorderThickness="{TemplateBinding BorderThickness}">
+                            </Border>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
@@ -185,6 +186,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
     </local:MyPageLeft.Resources>
     <!-- ==================== 主页：问候 + 左内容列（实例 / 存档 / 最近游玩）+ 右侧栏（账户 / 日历 / 洞察）+ 发现 ==================== -->
     <Grid Name="PanInput" Background="Transparent">
@@ -234,7 +236,7 @@
                         <Border Grid.Row="0" x:Name="PanHero" VerticalAlignment="Top" Style="{StaticResource Card}" Padding="22,16,22,16" Margin="0,0,0,12"
                                 BorderBrush="{DynamicResource ColorBrush5}">
                             <Border.Effect>
-                                <DropShadowEffect BlurRadius="16" ShadowDepth="3" Direction="270" Opacity="0.2" Color="{DynamicResource ColorObject2}" RenderingBias="Performance" />
+                                <DropShadowEffect BlurRadius="12" ShadowDepth="3" Direction="270" Opacity="0.2" Color="{DynamicResource ColorObject2}" RenderingBias="Performance" />
                             </Border.Effect>
                                         <Grid x:Name="PanHeroContent">
                                     <Grid.RowDefinitions>
@@ -258,8 +260,8 @@
                                     </Rectangle>
 
                                     <!-- 环境信息行：左侧标签 + 右侧环境胶囊 -->
-                                    <Grid Grid.Row="0">
-                                        <TextBlock Text="当前实例" FontSize="11.5" Foreground="{DynamicResource BrushText3}" VerticalAlignment="Center" />
+                                    <Grid Grid.Row="0" x:Name="PanInstanceEnvRow">
+                                        <TextBlock x:Name="LabInstanceEnvTitle" Text="当前实例" FontSize="11.5" Foreground="{DynamicResource BrushText3}" VerticalAlignment="Center" />
                                         <WrapPanel HorizontalAlignment="Right" VerticalAlignment="Center">
                                             <Border x:Name="PanChipInstance" Style="{StaticResource ChipAccent}" Margin="0,0,8,4">
                                                 <TextBlock x:Name="LabChipInstance" Text="未选择版本" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource ColorBrush3}" VerticalAlignment="Center" />
@@ -283,7 +285,7 @@
                                     </Grid>
 
                                     <!-- 实例身份：图标 + 名称 / 描述 -->
-                                    <Grid Grid.Row="1" Margin="0,14,0,0">
+                                    <Grid Grid.Row="1" x:Name="PanInstanceIdentity" Margin="0,14,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
@@ -327,14 +329,14 @@
                                                     <TranslateTransform x:Name="HeroBtnTrans" Y="0" />
                                                 </Border.RenderTransform>
                                                 <Border.Effect>
-                                                    <DropShadowEffect x:Name="HeroBtnShadow" Color="#26200F0A" BlurRadius="20" ShadowDepth="4" Direction="270" Opacity="1" RenderingBias="Performance" />
+                                                    <DropShadowEffect x:Name="HeroBtnShadow" Color="#26200F0A" BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="1" RenderingBias="Performance" />
                                                 </Border.Effect>
                                                 <local:MyButton x:Name="BtnLaunch" Height="60" MinWidth="284" Text="正在加载" ColorType="Highlight"
                                                                 ForceWhiteText="True" AccentShadow="True" IsEnabled="False" TextPadding="12,0,0,0" TextFontSize="17" TextFontWeight="Bold"
                                                                 Logo="M6.8,4.4 L15.4,10 L6.8,15.6 Z" LogoScale="0.92" />
                                             </Border>
                                         </Grid>
-                                        <StackPanel Grid.Column="2" Margin="20,2,0,0" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="2" x:Name="PanPlayNote" Margin="20,2,0,0" VerticalAlignment="Center">
                                             <TextBlock x:Name="LabPlayNoteTitle" Text="上次游玩" FontSize="11.5" Foreground="{DynamicResource BrushText3}" />
                                             <TextBlock x:Name="LabPlayNote" Text="—" FontSize="12.5" Foreground="{DynamicResource BrushText2}" FontWeight="SemiBold" Margin="0,4,0,0" />
                                             <TextBlock x:Name="LabPlayNoteRam" Text="" FontSize="12" Foreground="{DynamicResource BrushText3}" Margin="0,3,0,0" />
@@ -342,7 +344,7 @@
                                     </Grid>
 
                                     <!-- 次级操作组：三枚独立 Mica 按钮 -->
-                                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,18,0,0">
+                                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,18,0,0" MinHeight="32">
                                         <Button x:Name="BtnVersion" Style="{StaticResource BtnSegmentMica}" ToolTip="选择或安装游戏版本" IsEnabled="False">
                                             <StackPanel Orientation="Horizontal">
                                                 <Path Data="M0,2 h14 v2 h-14 Z M0,6 h8.5 v2 h-8.5 Z M0,10 h11.5 v2 h-11.5 Z" Fill="{DynamicResource BrushText2}"
@@ -357,7 +359,25 @@
                                                 <TextBlock Text="版本设置" FontSize="12.5" Margin="7,0,0,0" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </Button>
-                                        <Button x:Name="BtnInstanceFolder" Style="{StaticResource BtnSegmentMica}" Margin="8,0,0,0" ToolTip="打开实例所在文件夹">
+                                        <Button x:Name="BtnImportFolder" Visibility="Collapsed" Style="{StaticResource BtnSegmentMica}" Margin="8,0,0,0" ToolTip="导入已有的 Minecraft 文件夹">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Data="M1,3.5 H6 L7.5,5.5 H15 V14 H1 Z M8,7.5 V12 M5.75,9.75 H10.25"
+                                                      Stroke="{DynamicResource BrushText2}" StrokeThickness="1.3" Fill="Transparent"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" />
+                                                <TextBlock Text="导入已有文件夹" FontSize="12.5" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="BtnImportModpack" Visibility="Collapsed" Style="{StaticResource BtnSegmentMica}" Margin="8,0,0,0" ToolTip="导入本机的整合包文件">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Data="M1.5,4.5 L8,1.5 L14.5,4.5 V11.5 L8,14.5 L1.5,11.5 Z M1.5,4.5 L8,7.5 L14.5,4.5 M8,7.5 V14.5 M4.8,3 L11.3,6"
+                                                      Stroke="{DynamicResource BrushText2}" StrokeThickness="1.2" Fill="Transparent"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                      Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" />
+                                                <TextBlock Text="导入整合包" FontSize="12.5" Margin="7,0,0,0" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="BtnInstanceFolder" Visibility="Collapsed" Style="{StaticResource BtnSegmentMica}" Margin="8,0,0,0" ToolTip="打开实例所在文件夹">
                                             <StackPanel Orientation="Horizontal">
                                                 <Path Data="M1,3.5 h4.6 l1.4 1.8 H15 v7.2 H1 Z" Stroke="{DynamicResource BrushText2}" StrokeThickness="1.3" Fill="Transparent"
                                                       Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" />
@@ -376,16 +396,30 @@
                                         <TextBlock Text="存档" Style="{StaticResource CardTitle}" />
                                         <TextBlock x:Name="LabSavesCount" Style="{StaticResource MutedText}" Margin="8,3,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
-                                    <Button x:Name="BtnSavesRefresh" HorizontalAlignment="Right" VerticalAlignment="Center" MinWidth="64"
-                                            Style="{StaticResource BtnGhost}" Height="24" Padding="8,0" FontSize="11.5" Content="刷新" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <!-- 刷新：图标按钮，点一下图标转一圈 -->
+                                        <Button x:Name="BtnSavesRefresh" Width="24" Height="24" Padding="0"
+                                                Style="{StaticResource BtnGhost}">
+                                            <Path x:Name="PathSavesRefreshIcon" Width="12" Height="12" Stretch="Uniform"
+                                                  Fill="{DynamicResource BrushText3}" RenderTransformOrigin="0.5,0.5">
+                                                <Path.RenderTransform>
+                                                    <RotateTransform x:Name="PathSavesRefreshRotate" Angle="0" />
+                                                </Path.RenderTransform>
+                                            </Path>
+                                        </Button>
+                                        <!-- 查看全部：超过 3 条才出现，出现/消失走「宽度 + 透明度」的过渡（外面这层负责裁剪） -->
+                                        <Grid x:Name="PanSavesAllHost" Width="0" Visibility="Collapsed" Margin="4,0,0,0"
+                                              VerticalAlignment="Center" ClipToBounds="True">
+                                            <Button x:Name="BtnSavesAll" Height="24" MinWidth="76" Padding="12,0"
+                                                    Style="{StaticResource BtnBase}" FontSize="11.5" Content="查看全部"
+                                                    HorizontalAlignment="Left" />
+                                        </Grid>
+                                    </StackPanel>
                                 </Grid>
-                                <!-- 固定最大高度 + 内部滚动：卡片高度不随存档数量撑爆 -->
-                                <!-- 最多显示 3 条，其余在列表内部用滚轮滚动，卡片高度稳定 -->
-                                <Grid Margin="6,0,6,4" x:Name="PanSaves" MinHeight="24">
-                                    <local:MyScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                                          x:Name="PanSavesScroll" MaxHeight="120" MinHeight="120" DeltaMult="0.7">
-                                        <StackPanel x:Name="PanSavesList" />
-                                    </local:MyScrollViewer>
+                                <!-- 固定 3 个槽位（3 × 40 = 120）：只显示最近 3 个，不再有内部滚动条，卡片高度恒定 -->
+                                <!-- ClipToBounds：刷新时条目从左侧滑入，超出列表区域的部分不画到卡片外 -->
+                                <Grid Margin="6,0,6,4" x:Name="PanSaves" MinHeight="120" ClipToBounds="True">
+                                    <StackPanel x:Name="PanSavesList" />
                                 </Grid>
                                 <Button x:Name="BtnWorldFolder" Margin="6,0,0,4" HorizontalAlignment="Left" Style="{StaticResource BtnGhost}"
                                         Height="24" Padding="6,0" FontSize="11.5" Content="打开存档文件夹 ›" />
@@ -404,7 +438,6 @@
                                 <StackPanel x:Name="PanRecentPlay" Margin="2,0,2,2" />
                             </StackPanel>
                         </Border>
-
                     </Grid>
 
                     <!-- ============ 右侧栏 ============ -->
@@ -440,6 +473,27 @@
                                             </Path>
                                         </Grid>
                                     </Button>
+
+                                    <!-- 账号列表：就在这张卡片内部往下展开，卡片跟着长高（不再另开浮窗） -->
+                                    <Border x:Name="PanAccountMenu" Visibility="Collapsed" MaxHeight="0" ClipToBounds="True"
+                                            Background="Transparent" BorderThickness="0" Padding="0,8,0,0">
+                                        <StackPanel>
+                                            <local:MyScrollViewer x:Name="PanAccountScroll" DeltaMult="0.7" MaxHeight="220"
+                                                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                <StackPanel x:Name="PanAccountList" />
+                                            </local:MyScrollViewer>
+                                            <!-- 分割线：候选池里一个可切账户都没有时整条不显示（见 RefreshAccountMenu） -->
+                                            <Border x:Name="RectAccountMenuDivider" Height="1" Background="{DynamicResource BrushBorder}" Margin="4,6,4,2" />
+                                            <Button x:Name="BtnAccountAdd" Style="{StaticResource LinkRow}" Height="36" HorizontalContentAlignment="Stretch">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="M8,4 a4,4 0 1 0 0,8 a4,4 0 1 0 0,-8 Z M2.5,15 a5.5,5.5 0 0 1 11,0"
+                                                          Stroke="{DynamicResource ColorBrush3}" StrokeThickness="1.4" Fill="Transparent"
+                                                          Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" />
+                                                    <TextBlock Text="创建账号" FontSize="12.5" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
 
                                     <!-- 登录 / 注册页（点击「创建账号」时展开） -->
                                     <Grid x:Name="PanAccountLogin" Visibility="Collapsed" Margin="0,10,0,0">
@@ -594,27 +648,7 @@
                                 </StackPanel>
                             </Border>
 
-                        <!-- 账号下拉浮层：覆盖在内容之上（不挤压布局），点击胶囊展开 -->
-                        <Border x:Name="PanAccountMenu" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed" Panel.ZIndex="10"
-                                HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="12,60,12,0"
-                                Background="{DynamicResource BrushSurface}" BorderBrush="{DynamicResource BrushBorder}"
-                                BorderThickness="1" CornerRadius="8" Padding="6" SnapsToDevicePixels="True">
-                            <StackPanel>
-                                <local:MyScrollViewer x:Name="PanAccountScroll" DeltaMult="0.7" MaxHeight="220"
-                                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                    <StackPanel x:Name="PanAccountList" />
-                                </local:MyScrollViewer>
-                                <Border Height="1" Background="{DynamicResource BrushBorder}" Margin="6,4,6,2" />
-                                <Button x:Name="BtnAccountAdd" Style="{StaticResource LinkRow}" Height="36" HorizontalContentAlignment="Stretch">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Path Data="M8,4 a4,4 0 1 0 0,8 a4,4 0 1 0 0,-8 Z M2.5,15 a5.5,5.5 0 0 1 11,0"
-                                              Stroke="{DynamicResource ColorBrush3}" StrokeThickness="1.4" Fill="Transparent"
-                                              Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" />
-                                        <TextBlock Text="创建账号" FontSize="12.5" Margin="8,0,0,0" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-                            </StackPanel>
-                        </Border>
+                        <!-- 账号下拉：原先这里是覆盖在内容之上的浮窗，现在挪进账户卡片里（见 BtnAccount 下方） -->
                     </Grid>
                 </Grid>
 

@@ -138,6 +138,11 @@ Public Class PageSelectLeft
 
     '添加文件夹
     Public Sub Add_Click()
+        AddFolderFromDialog()
+    End Sub
+
+    ''' <summary>打开文件夹选择框，并把选中的 Minecraft 文件夹加入版本列表。</summary>
+    Public Shared Sub AddFolderFromDialog()
         Dim NewFolder As String = ""
         '下载或版本修改期间禁止更改游戏文件夹
         If McInstanceLock.IsAnyLocked OrElse HasDownloadingTask() Then

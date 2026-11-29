@@ -1,7 +1,7 @@
 Imports Microsoft.Win32
 
 ''' <summary>
-''' 杂项工具：更新检查、环境体检、空间体检。
+''' 杂项工具：更新检查、环境体检、批量归档候选。
 ''' </summary>
 Public Module ModTools
 
@@ -149,7 +149,19 @@ Public Module ModTools
         Logger.Info($"启动器最新版本：{Release.Version}（tag：{Release.Tag}），当前版本：{VersionBaseName}，比较结果：{CompareResult}")
         If CompareResult <= 0 AndAlso Not UpdateCheckIgnoreVersion Then
             If CompareResult < 0 Then Logger.Info($"仓库里的最新发布（{Release.Version}）比当前版本旧，按已是最新处理")
-            If Not Silent Then RunInUiWait(Sub() MyMsgBox($"当前已是最新版本（{VersionBaseName}）。", "检查更新"))
+            If Not Silent Then
+                '已经是最新版本时也给一条出路：文件坏了 / 装残了可以直接重装一次
+                RunInUiWait(
+                Sub()
+                    Dim Choice As Integer = MyMsgBox(
+                        $"当前已是最新版本（{VersionBaseName}）。",
+                        "检查更新", "重新安装最新版本", "确定")
+                    If Choice = 1 Then
+                        Settings.Set(PendingInstallerKey, "")
+                        DownloadInstaller(Release)
+                    End If
+                End Sub)
+            End If
             Return
         End If
         '自动检查：用户主动跳过过的版本不再打扰
@@ -411,9 +423,9 @@ Public Module ModTools
     End Sub
 
     ''' <summary>
-    ''' 静默安装已下载的更新包，然后关闭缘启（安装程序会重新拉起）。
-    ''' 参数说明：/s 静默、/d= 原地更新、/update 更新模式（安装失败时会弹窗说明原因）。
-    ''' 老版本安装程序不认识 /update 也没关系，/s /d= 已经能完成原地更新。
+    ''' 用已下载的更新包完成原地更新，然后关闭缘启。
+    ''' 参数说明：/d= 原地更新、/update 更新模式（显示安装进度界面，装完自动打开缘启）。
+    ''' 不再加 /s —— 更新时也要让人看见安装进度，而不是窗口一闪就没了。
     ''' </summary>
     Public Sub ApplyUpdate(InstallerPath As String)
         Try
@@ -423,11 +435,11 @@ Public Module ModTools
                 Return
             End If
             Dim Target As String = Paths.Base.TrimEnd("\"c, "/"c)
-            Dim Args As String = $"/s /d=""{Target}"" /update"
+            Dim Args As String = $"/d=""{Target}"" /update /noshortcut"
             Logger.Info($"开始安装更新：{InstallerPath} {Args}")
             Settings.Set(PendingInstallerKey, "")
             StartProcess(InstallerPath, Args)
-            Hint("正在安装更新，缘启即将自动重启……", HintType.Blue, False)
+            Hint("正在打开安装进度，安装完成后缘启会自动启动……", HintType.Blue, False)
             '稍等一下再退出，确保安装程序已经起来
             RunInNewThread(
             Sub()
@@ -568,10 +580,6 @@ Public Module ModTools
     ''' <summary>读取本地联机模块版本（从 exe 文件版本信息），读不到返回空串。</summary>
     Private Function GetLocalTerracottaVersion() As String
         Try
-            If FileUtils.Exists(ModTerracotta.BundledCorePath) Then
-                Dim Info = Diagnostics.FileVersionInfo.GetVersionInfo(ModTerracotta.BundledCorePath)
-                If Not String.IsNullOrWhiteSpace(Info.FileVersion) Then Return Info.FileVersion.Trim
-            End If
             If FileUtils.Exists(ModTerracotta.CorePath) Then
                 Dim Info = Diagnostics.FileVersionInfo.GetVersionInfo(ModTerracotta.CorePath)
                 If Not String.IsNullOrWhiteSpace(Info.FileVersion) Then Return Info.FileVersion.Trim
@@ -646,8 +654,7 @@ Public Module ModTools
         End Try
         'VC++ 运行库（联机模块依赖）
         Try
-            Dim HasVc As Boolean = FileUtils.Exists(ModTerracotta.BundledDataPath & "VCRUNTIME140.dll") OrElse
-                                   FileUtils.Exists(ModTerracotta.DataPath & "VCRUNTIME140.dll")
+            Dim HasVc As Boolean = FileUtils.Exists(ModTerracotta.DataPath & "VCRUNTIME140.dll")
             Result.Add(New KeyValuePair(Of String, String)("VC++ 运行库",
                 If(HasVc, "OK", "缺少 VCRUNTIME140.dll（联机模块无法启动）")))
         Catch
@@ -787,7 +794,7 @@ Public Module ModTools
 
 #End Region
 
-#Region "空间体检"
+#Region "批量归档"
 
     ''' <summary>单个版本的空间占用。</summary>
     Public Class SpaceItem
@@ -797,7 +804,7 @@ Public Module ModTools
         Public IsArchived As Boolean
     End Class
 
-    ''' <summary>统计当前文件夹下所有版本与可清理项的占用。</summary>
+    ''' <summary>统计当前文件夹下所有版本的占用。</summary>
     Public Function RunSpaceAudit() As List(Of SpaceItem)
         Dim Result As New List(Of SpaceItem)
         Try
@@ -822,106 +829,10 @@ Public Module ModTools
             Next
             Result = Result.OrderByDescending(Function(I) I.Bytes).ToList()
         Catch ex As Exception
-            Logger.Warn(ex, "空间体检失败")
+            Logger.Warn(ex, "统计版本占用失败")
         End Try
         Return Result
     End Function
-
-    ''' <summary>
-    ''' 枚举可安全清理的日志与崩溃报告文件。启动器日志只清理 7 天以前的，避免动到正在写入的文件。
-    ''' </summary>
-    Private Function EnumerateCleanableFiles() As List(Of String)
-        Dim Files As New List(Of String)
-        '游戏的日志与崩溃报告：可以全部清理
-        For Each Folder In {McFolderSelected & "crash-reports\", McFolderSelected & "logs\"}
-            Try
-                If DirectoryUtils.Exists(Folder) Then Files.AddRange(DirectoryUtils.EnumerateFiles(Folder, True))
-            Catch ex As Exception
-                Logger.Warn(ex, $"枚举清理目录失败：{Folder}")
-            End Try
-        Next
-        '启动器日志：保留最近 7 天
-        Try
-            Dim LogFolder As String = Paths.BaseThenName & "logs\"
-            If DirectoryUtils.Exists(LogFolder) Then
-                For Each FilePath As String In DirectoryUtils.EnumerateFiles(LogFolder, True)
-                    Try
-                        If IO.File.GetLastWriteTime(FilePath) < Now.AddDays(-7) Then Files.Add(FilePath)
-                    Catch
-                    End Try
-                Next
-            End If
-        Catch ex As Exception
-            Logger.Warn(ex, "枚举启动器日志失败")
-        End Try
-        Return Files
-    End Function
-
-    ''' <summary>可安全清理的临时内容（日志、崩溃报告）占用。</summary>
-    Public Function GetCleanableBytes() As Long
-        Dim Total As Long = 0
-        Try
-            For Each FilePath In EnumerateCleanableFiles()
-                Try
-                    Total += New IO.FileInfo(FilePath).Length
-                Catch
-                End Try
-            Next
-        Catch ex As Exception
-            Logger.Warn(ex, "统计可清理内容失败")
-        End Try
-        Return Total
-    End Function
-
-    ''' <summary>显示空间体检结果，并提供一键清理日志/崩溃报告。</summary>
-    Public Sub ShowSpaceAudit()
-        Try
-            Dim Items = RunSpaceAudit()
-            If Not Items.Any() Then
-                Hint("当前文件夹下没有版本。", HintType.Blue)
-                Return
-            End If
-            Dim Total As Long = Items.Sum(Function(I) I.Bytes)
-            Dim Cleanable As Long = GetCleanableBytes()
-            Dim Lines As New List(Of String) From {
-                $"当前文件夹：{McFolderSelected}",
-                $"版本总数：{Items.Count}　合计占用：{ModArchive.FormatSize(Total)}",
-                $"可清理（日志/崩溃报告）：{ModArchive.FormatSize(Cleanable)}",
-                ""
-            }
-            For Each Item In Items.Take(8)
-                Lines.Add($"{If(Item.IsArchived, "〔已归档〕", "")}{Item.Name}　{ModArchive.FormatSize(Item.Bytes)}")
-            Next
-            If Items.Count > 8 Then Lines.Add($"……另有 {Items.Count - 8} 个版本未列出")
-            Dim Answer = MyMsgBox(String.Join(vbCrLf, Lines) & vbCrLf & vbCrLf &
-                                  "是否清理日志与崩溃报告？（不会影响游戏与存档）",
-                                  "空间体检", "清理", "关闭", "归档候选")
-            If Answer = 1 Then CleanupSpace()
-            If Answer = 3 Then ShowArchiveCandidates(Items)
-        Catch ex As Exception
-            Logger.Error(ex, "空间体检失败")
-            MyMsgBox("空间体检失败：" & vbCrLf & ex.Message, "空间体检", IsWarn:=True)
-        End Try
-    End Sub
-
-    ''' <summary>清理日志与崩溃报告。</summary>
-    Private Sub CleanupSpace()
-        Try
-            Dim Count As Integer = 0
-            For Each FilePath In EnumerateCleanableFiles()
-                Try
-                    FileUtils.Delete(FilePath)
-                    Count += 1
-                Catch ex As Exception
-                    Logger.Warn(ex, $"清理失败：{FilePath}")
-                End Try
-            Next
-            Hint($"已清理 {Count} 个临时文件！", HintType.Green)
-        Catch ex As Exception
-            Logger.Error(ex, "清理空间失败")
-        End Try
-    End Sub
-
     ''' <summary>某个版本的最近游玩时间：优先按版本标识匹配（改名后依然有效），老记录才退回按名字。</summary>
     Private Function GetInstanceLastPlay(LastPlay As Dictionary(Of String, Date), Item As SpaceItem) As Date
         Try
@@ -939,9 +850,14 @@ Public Module ModTools
         Return Date.MinValue
     End Function
 
-    ''' <summary>列出长期未游玩、适合归档的版本，支持多选后一键归档。</summary>
-    Private Sub ShowArchiveCandidates(Items As List(Of SpaceItem))
+    ''' <summary>列出长期未游玩、适合归档的版本，支持多选后一键归档。版本管理页「批量归档」的入口。</summary>
+    Public Sub ShowArchiveCandidates()
         Try
+            Dim Items = RunSpaceAudit()
+            If Not Items.Any() Then
+                Hint("当前文件夹下没有可归档的版本", HintType.Blue)
+                Return
+            End If
             Dim Sessions = PlayLogModule.LoadSessions()
             '按「版本标识」归并：版本改名后，它的游玩记录仍然算在它头上
             Dim LastPlay As New Dictionary(Of String, Date)(StringComparer.OrdinalIgnoreCase)

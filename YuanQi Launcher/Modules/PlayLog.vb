@@ -9,6 +9,8 @@ Public Module PlayLogModule
 
     Private ReadOnly PlayLogLock As New Object
     Private PlayLogCache As JArray = Nothing
+    ''' <summary>解析后的游玩记录缓存，随 <see cref="PlayLogVersion"/> 变化失效。</summary>
+    Private PlaySessionsCache As List(Of PlaySession) = Nothing
     ''' <summary>记录版本号，UI 据此判断是否需要重新构建。</summary>
     Public PlayLogVersion As Integer = 0
 
@@ -35,7 +37,11 @@ Public Module PlayLogModule
     ''' <summary>读取全部游玩记录（按开始时间升序）。</summary>
     Public Function LoadSessions() As List(Of PlaySession)
         SyncLock PlayLogLock
-            Return Parse(LoadRaw())
+            '解析结果按「记录版本」缓存：主页日历、游玩洞察、游戏统计、设置里的统计会反复调用这里，
+            '以前每次都要把整个 JSON 重新解析一遍并排序，玩得越久越慢。
+            '返回副本，调用方自行排序/增删也不会污染缓存。
+            If PlaySessionsCache Is Nothing Then PlaySessionsCache = Parse(LoadRaw())
+            Return New List(Of PlaySession)(PlaySessionsCache)
         End SyncLock
     End Function
 
@@ -162,6 +168,7 @@ Public Module PlayLogModule
             End Try
         Next
         PlayLogCache = Trimmed
+        PlaySessionsCache = Nothing '记录变了，解析缓存作废
         PlayLogVersion += 1
         IO.Directory.CreateDirectory(Paths.Base & "YQL")
         IO.File.WriteAllText(PlayLogPath, Trimmed.ToString(Newtonsoft.Json.Formatting.None))

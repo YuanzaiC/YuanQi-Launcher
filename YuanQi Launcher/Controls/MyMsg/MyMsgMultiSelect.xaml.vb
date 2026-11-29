@@ -53,7 +53,7 @@ Public Class MyMsgMultiSelect
                 AaDouble(Sub(i) TransformPos.Y += i, -TransformPos.Y, 300, 60, New AniEaseOutBack(AniEasePower.Weak)),
                 AaDouble(Sub(i) TransformRotate.Angle += i, -TransformRotate.Angle, 300, 60, New AniEaseOutFluent(AniEasePower.Weak))
             }, "MyMsgBox " & Uuid)
-            Logger.Info($"多选弹窗：{LabTitle.Text}")
+            Logger.Trace($"多选弹窗：{LabTitle.Text}")
 
         Catch ex As Exception
             Logger.Error(ex, "多选弹窗加载失败", LogBehavior.Toast)

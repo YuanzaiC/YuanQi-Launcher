@@ -1,4 +1,4 @@
-﻿' =============================================================================
+' =============================================================================
 '  PageLinkMain —— 联机页（陶瓦 / Terracotta）
 '  结构：整页只有一张卡片，卡片内分三层——
 '        ① PanSelect  选择联机方式（创建房间 / 加入房间）
@@ -50,7 +50,7 @@ Public Class PageLinkMain
         If LinkState = NewState Then Return
         Dim OldState = LinkState
         LinkState = NewState
-        Logger.Info($"主状态由 {OldState} 变更为 {NewState}")
+        Logger.Trace($"主状态由 {OldState} 变更为 {NewState}")
         '触发状态切换
         RunInUi(
         Sub()
@@ -111,7 +111,9 @@ Public Class PageLinkMain
         SyncLock LinkLoader.LockState
             LinkLoader.State = LoadState.Waiting
         End SyncLock
-        ProcessStop(IsClosingApp)
+        '正常取消联机后立即结束陶瓦；若正在关闭启动器，则由 EndProgramForce 同步收尾后再退出，
+        '避免启动器先结束导致清理线程被一起掐断。
+        If Not IsClosingApp Then ProcessStop(False)
         IsClosingApp = False
         CurrentState = Nothing
         FailCount = 0
@@ -692,7 +694,7 @@ Public Class PageLinkMain
                         End If
                         LyricPhase = "strike"
                         LyricPhaseStart = GetTimeMs()
-                        Logger.Info($"联机阶段：开始划线（第 {LyricIndex + 1} 行，共 {LyricStages.Length} 行）")
+                        Logger.Trace($"联机阶段：开始划线（第 {LyricIndex + 1} 行，共 {LyricStages.Length} 行）")
                     End If
                 Case "strike"
                     ApplyStrike(Math.Min(1.0, Elapsed / LyricStrikeMs))
@@ -707,7 +709,7 @@ Public Class PageLinkMain
                             BarRollTo = BarRollFrom * 13.0 / 16.5
                         End If
                         ApplyRoll(0)
-                        Logger.Info("联机阶段：开始滚动")
+                        Logger.Trace("联机阶段：开始滚动")
                     End If
                 Case "roll"
                     Dim P As Double = EaseRoll(Math.Min(1.0, Elapsed / LyricRollMs))
@@ -715,14 +717,14 @@ Public Class PageLinkMain
                     If Elapsed - LyricLastLogTick >= 120 Then
                         LyricLastLogTick = Elapsed
                         Dim LabsLog As TextBlock() = LyricLabs()
-                        Logger.Info($"联机阶段：滚动 {Elapsed}ms 位移={PanLyricInner.Margin.Top:0.0} 上字号={LabsLog(1).FontSize:0.0} 中字号={LabsLog(2).FontSize:0.0} 线长={If(BarLyric1 Is Nothing, -1, BarLyric1.Width):0.0} 上色={ColorText(LabsLog(1).Foreground)} 中色={ColorText(LabsLog(2).Foreground)}")
+                        Logger.Trace($"联机阶段：滚动 {Elapsed}ms 位移={PanLyricInner.Margin.Top:0.0} 上字号={LabsLog(1).FontSize:0.0} 中字号={LabsLog(2).FontSize:0.0} 线长={If(BarLyric1 Is Nothing, -1, BarLyric1.Width):0.0} 上色={ColorText(LabsLog(1).Foreground)} 中色={ColorText(LabsLog(2).Foreground)}")
                     End If
                     If Elapsed >= LyricRollMs Then
                         '先把 p=1 这一帧画出来，落位帧与它完全一致，收尾不会有一点跳动
                         ApplyRoll(1.0)
                         Dim NextIdx As Integer = Math.Min(LyricIndex + 1, LyricStages.Length - 1)
                         RenderLyric(NextIdx)
-                        Logger.Info($"联机阶段：落位到第 {NextIdx + 1} 行 [{LabLyric0.Text}|{LabLyric1.Text}|{LabLyric2.Text}|{LabLyric3.Text}] 位移={PanLyricInner.Margin.Top:0.0}")
+                        Logger.Trace($"联机阶段：落位到第 {NextIdx + 1} 行 [{LabLyric0.Text}|{LabLyric1.Text}|{LabLyric2.Text}|{LabLyric3.Text}] 位移={PanLyricInner.Margin.Top:0.0}")
                         BeginDwell()
                     End If
                 Case Else
@@ -1242,7 +1244,7 @@ Public Class PageLinkMain
                 New FileChecker With {.MinSize = 1024 * 1024}))
             PendingModuleVersion = LatestModuleVersion
         ElseIf ModTerracotta.IsCorePresent() Then
-            Logger.Info($"已找到联机模块（版本 {LocalModuleVersion}）：{ModTerracotta.BundledCorePath}")
+            Logger.Info($"已找到联机模块（版本 {LocalModuleVersion}）：{ModTerracotta.CorePath}")
         Else
             Logger.Warn("未找到联机模块，将尝试下载")
             UpdateLoadingPage("正在获取联机模块下载地址……", "获取下载地址")
@@ -1512,15 +1514,15 @@ Public Class PageLinkMain
     Private Shared IsClosingApp As Boolean = False
 
     ''' <summary>
-    ''' 退出联机。
-    ''' 平时只把模块重置为待机并保持运行（下次建房直接复用，也避免反复启停导致 EasyTier 崩溃）；
-    ''' 仅在启动器退出时才真正结束模块。
+    ''' 退出联机并结束本次使用的陶瓦进程。
+    ''' 普通取消放到后台执行，避免动画和页面切换被进程退出等待卡住；
+    ''' 启动器关闭时由 EndProgramForce 在进程真正退出前同步等待清理完成。
     ''' </summary>
     Public Shared Sub ProcessStop(Optional Closing As Boolean = False)
         If Closing Then
             ModTerracotta.StopCore()
         Else
-            ModTerracotta.ResetRoomAsync()
+            ModTerracotta.StopCoreAsync()
         End If
     End Sub
 

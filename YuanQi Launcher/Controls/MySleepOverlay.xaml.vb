@@ -1,4 +1,4 @@
-'缘启 · 休眠观赏页（沉浸待机）
+﻿'缘启 · 休眠观赏页（沉浸待机）
 '
 '这不是启动页，是一个休眠 / 观赏页：启动器放着不管的时候点一下「全屏」，窗口变成无边框全屏，
 '画面只剩风景、时间、日期和当前版本，没有任何操作 —— 想回去就点一下屏幕或按 ESC。
@@ -79,6 +79,14 @@ Public Class MySleepOverlay
         Visibility = Visibility.Visible
         ResetVisualState()
 
+        '整层先保持透明，等窗口真正绘出第一帧后再开始淡入。
+        '否则 Show / Prepare / PlayEnter 挤在同一次 UI 操作里，首帧会被合并掉，看起来像直接切进全屏。
+        ClearAnim(Me, UIElement.OpacityProperty)
+        Me.Opacity = 0
+        ClearAnim(RectEnterShade, UIElement.OpacityProperty)
+        RectEnterShade.Opacity = 0.66
+        RectEnterShade.Visibility = Visibility.Visible
+
         '先按住风景与文字、把启动器画面摆上，再去做重活。
         '下面读字体、算度量要花一百多毫秒，这期间窗口可能已经画出去一帧；
         '要是那会儿风景还是可见的，就会闪出一帧完整场景（进全屏时"先闪一下"就是这么来的）。
@@ -128,6 +136,18 @@ Public Class MySleepOverlay
     ''' <summary>窗口已经贴到全屏，开始播进场动画。</summary>
     Public Sub PlayEnter()
         _EnteredAt = GetTimeMs()
+
+        '整层淡入不依赖启动器截图；截图失败时，仍能看见全屏画面从启动器背后推出来。
+        ClearAnim(Me, UIElement.OpacityProperty)
+        Me.Opacity = 0
+        Anim(Me, UIElement.OpacityProperty, 0, 1, 190, 0, EaseLight)
+
+        '先压暗一瞬再亮起，让进入动作有明确的起点，而不是一张静态风景图直接替换窗口。
+        ClearAnim(RectEnterShade, UIElement.OpacityProperty)
+        RectEnterShade.Opacity = 0.66
+        RectEnterShade.Visibility = Visibility.Visible
+        Anim(RectEnterShade, UIElement.OpacityProperty, 0.66, 0, 720, 0, EaseLight)
+
         ClearAnim(PanUi, UIElement.OpacityProperty)
         PanUi.Opacity = 1
         PlayIntro()
@@ -418,7 +438,7 @@ Public Class MySleepOverlay
     Private Sub StartPanoramaSpin(Yaw As AxisAngleRotation3D)
         '每次进场从随机方向开始：同一个机位看久了太死板
         Dim StartAngle As Double = SpinRandom.Next(0, 360)
-        Logger.Info($"休眠页：全景起始方向 {StartAngle:0}°")
+        Logger.Trace($"休眠页：全景起始方向 {StartAngle:0}°")
         '省电 / 无障碍：不转，随机停在一个方向，画面依然完整
         If Not SystemParameters.ClientAreaAnimation OrElse (RenderCapability.Tier >> 16) < 2 Then
             Yaw.Angle = StartAngle
@@ -500,6 +520,7 @@ Public Class MySleepOverlay
     ''' 再叠一张 0.96→1 的快照，屏幕上就是「两个启动器同时在放大」，看着像入场动画播了两遍。
     ''' </summary>
     Private Sub PlayOutro()
+        RectEnterShade.Visibility = Visibility.Collapsed
         Anim(PanUi, UIElement.OpacityProperty, PanUi.Opacity, 0, 120, 0, EaseExit)
         '退出时全景是放大出去的（继续「往里走」的惯性），不是缩回去 —— 反过来会像录像倒放
         Anim(TfWorld, ScaleTransform.ScaleXProperty, TfWorld.ScaleX, 1.06, 320, 0, EaseExit)
@@ -557,6 +578,12 @@ Public Class MySleepOverlay
 
     ''' <summary>重新进入前把上一次留下的动画与属性清干净，否则会停在上一轮结束时的状态。</summary>
     Private Sub ResetVisualState()
+
+        ClearAnim(Me, UIElement.OpacityProperty)
+        Me.Opacity = 1
+        ClearAnim(RectEnterShade, UIElement.OpacityProperty)
+        RectEnterShade.Opacity = 0
+        RectEnterShade.Visibility = Visibility.Collapsed
 
         ClearAnim(PanUi, UIElement.OpacityProperty)
         PanUi.Opacity = 1

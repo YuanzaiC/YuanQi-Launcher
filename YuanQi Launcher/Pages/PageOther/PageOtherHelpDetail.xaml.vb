@@ -10,6 +10,20 @@ Public Class PageOtherHelpDetail
     Public Shared ReadOnly ElementCache As New System.Collections.Concurrent.ConcurrentDictionary(Of String, FrameworkElement)
     Private Shared ReadOnly Prefetching As New System.Collections.Concurrent.ConcurrentDictionary(Of String, Boolean)
 
+    ''' <summary>
+    ''' 清空内存里的页面缓存。设置里清理了帮助页缓存后调用，
+    ''' 否则磁盘已经删了、内存里那份还会继续被用，看起来像「清了没生效」。
+    ''' </summary>
+    Public Shared Sub ClearMemoryCache()
+        Try
+            PageCache.Clear()
+            ElementCache.Clear()
+            Logger.Trace("已清空帮助页面的内存缓存")
+        Catch ex As Exception
+            Logger.Warn(ex, "清空帮助页面内存缓存失败")
+        End Try
+    End Sub
+
     ''' <summary>页面 XAML 的磁盘缓存目录：避免每次启动都重新下载同一份页面。</summary>
     Private Shared ReadOnly Property PageDiskDir As String
         Get
@@ -87,7 +101,7 @@ Public Class PageOtherHelpDetail
                     .Page = FormMain.PageType.HelpDetail,
                     .Additional = {If(String.IsNullOrWhiteSpace(KnownTitle), "正在加载…", KnownTitle), Page}
                 })
-                Logger.Info($"帮助页面切换耗时：创建 {T1} ms / 加载态 {T2 - T1} ms / 切页 {SwPage.ElapsedMilliseconds - T2} ms")
+                Logger.Trace($"帮助页面切换耗时：创建 {T1} ms / 加载态 {T2 - T1} ms / 切页 {SwPage.ElapsedMilliseconds - T2} ms")
             Catch ex As Exception
                 Logger.Error(ex, "打开帮助页面失败", LogBehavior.Toast)
                 Page = Nothing
@@ -153,7 +167,7 @@ Public Class PageOtherHelpDetail
                     If PageCache.Count > 30 Then PageCache.Clear()
                     PageCache(XamlUrl) = Content
                 End If
-                Logger.Info($"帮助页面内容就绪：{XamlUrl}（{Sw.ElapsedMilliseconds} ms，{Content.Length} 字符）")
+                Logger.Trace($"帮助页面内容就绪：{XamlUrl}（{Sw.ElapsedMilliseconds} ms，{Content.Length} 字符）")
                 '文本预处理（转义 + 去 xmlns）在后台线程做掉，UI 线程只负责解析
                 Dim Prepared As String = PrepareContent(Content)
                 Dim FillAction As Action =
@@ -161,7 +175,7 @@ Public Class PageOtherHelpDetail
                     Try
                         Page.ShowLoadingTip("正在解析页面…")
                         Page.FillContentPrepared(Prepared, XamlUrl)
-                        Logger.Info($"帮助页面渲染完成：{XamlUrl}（{Sw.ElapsedMilliseconds} ms）")
+                        Logger.Trace($"帮助页面渲染完成：{XamlUrl}（{Sw.ElapsedMilliseconds} ms）")
                     Catch ex As Exception
                         Logger.Error(ex, "解析帮助页面失败")
                         Page.ShowError("页面解析失败：" & ex.GetDisplay(False))
@@ -245,7 +259,7 @@ Public Class PageOtherHelpDetail
         Dim Cached As String = Nothing
         '① 磁盘缓存仍然新鲜：直接用，不联网（这是"每次启动都要重新加载"的主要优化点）
         If TryReadPageDisk(XamlUrl, PageDiskMaxAgeMinutes, Cached) Then
-            Logger.Info($"帮助页面命中磁盘缓存：{XamlUrl}")
+            Logger.Trace($"帮助页面命中磁盘缓存：{XamlUrl}")
             Return Cached
         End If
         '② 联网抓取
@@ -365,12 +379,12 @@ Public Class PageOtherHelpDetail
             IsFilled = True
             PanBack.ScrollToTop()
             AddChildrenInBatches(Host, Children)
-            Logger.Info($"帮助页面分批挂载：共 {Children.Count} 个子元素（{Sw.ElapsedMilliseconds} ms）")
+            Logger.Trace($"帮助页面分批挂载：共 {Children.Count} 个子元素（{Sw.ElapsedMilliseconds} ms）")
         Else
             PanCustom.Children.Add(Element)
             IsFilled = True
             PanBack.ScrollToTop()
-            Logger.Info($"帮助页面挂载完成（{Sw.ElapsedMilliseconds} ms）")
+            Logger.Trace($"帮助页面挂载完成（{Sw.ElapsedMilliseconds} ms）")
         End If
     End Sub
 
@@ -436,7 +450,7 @@ Public Class PageOtherHelpDetail
             FillElement(Element)
             CacheElement(CacheKey, Element)
         Catch ex As Exception
-            Logger.Info($"自定义信息内容：{vbCrLf}{Prepared}")
+            Logger.Trace($"自定义信息内容：{vbCrLf}{Prepared}")
             Logger.Error(ex, "加载帮助 XAML 文件失败", LogBehavior.Alert)
             ShowError("页面解析失败：" & ex.GetDisplay(False))
         End Try
@@ -741,12 +755,12 @@ Public Class PageOtherHelpDetail
                 If InsertAt > Host.Children.Count Then InsertAt = Host.Children.Count
                 Host.Children.Insert(InsertAt, NewFdv)
                 Loaded += 1
-                Logger.Info($"帮助页面正文分段 {Loaded}/{Sections.Count} 已加载（{SwSec.ElapsedMilliseconds} ms）")
+                Logger.Trace($"帮助页面正文分段 {Loaded}/{Sections.Count} 已加载（{SwSec.ElapsedMilliseconds} ms）")
                 If Loaded >= Sections.Count Then
                     Finished = True
                     If ScrollHandler IsNot Nothing Then RemoveHandler PanBack.ScrollChanged, ScrollHandler
                     CacheElement(CacheKey, Element)
-                    Logger.Info($"帮助页面正文全部加载完成（{Sw.ElapsedMilliseconds} ms）")
+                    Logger.Trace($"帮助页面正文全部加载完成（{Sw.ElapsedMilliseconds} ms）")
                 End If
             Catch ex As Exception
                 Logger.Warn(ex, "加载帮助页面正文分段失败")
@@ -778,7 +792,7 @@ Public Class PageOtherHelpDetail
             End If
         End Sub
         AddHandler PanBack.ScrollChanged, ScrollHandler
-        Logger.Info($"帮助页面首屏渲染完成（{Sw.ElapsedMilliseconds} ms，正文共 {Sections.Count + 1} 段，按滚动加载）")
+        Logger.Trace($"帮助页面首屏渲染完成（{Sw.ElapsedMilliseconds} ms，正文共 {Sections.Count + 1} 段，按滚动加载）")
 
         '第一段可能还撑不满一屏，先立刻补齐
         Dispatcher.BeginInvoke(Windows.Threading.DispatcherPriority.Background, Recheck)

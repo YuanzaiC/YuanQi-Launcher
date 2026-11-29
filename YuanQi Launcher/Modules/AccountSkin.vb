@@ -183,7 +183,10 @@ Public Module AccountSkinStore
     ''' 为所有还没有头像记录（或记录已过期）的第三方账户补齐一次（后台静默登录）。
     ''' 只做一次：补齐后刷新界面，刷新界面又会重建账户列表，不设标记会无限循环。
     ''' </summary>
+    ''' <summary>补齐线程是否已经在跑（0 否 / 1 是）：账户区每刷新一次都会调这里，不必反复开线程。</summary>
+    Private AccountSkinEnsuring As Integer = 0
     Public Sub AccountSkinEnsureAll()
+        If System.Threading.Interlocked.CompareExchange(AccountSkinEnsuring, 1, 0) <> 0 Then Return
         RunInNewThread(
         Sub()
             Dim Changed As Boolean = False
@@ -199,6 +202,8 @@ Public Module AccountSkinStore
                 Next
             Catch ex As Exception
                 Logger.Warn(ex, "补齐账户头像失败")
+            Finally
+                System.Threading.Interlocked.Exchange(AccountSkinEnsuring, 0)
             End Try
             If Not Changed Then Return
             RunInUi(Sub()

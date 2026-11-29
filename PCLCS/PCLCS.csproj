@@ -63,6 +63,7 @@
 	</ItemGroup>
 	<ItemGroup>
 	  <Reference Include="Microsoft.VisualBasic" />
+	  <Reference Include="System.IO.Compression" />
 	  <Reference Include="Newtonsoft.Json">
 	    <HintPath>..\YuanQi Launcher\Resources\Newtonsoft.Json.dll</HintPath>
 	  </Reference>

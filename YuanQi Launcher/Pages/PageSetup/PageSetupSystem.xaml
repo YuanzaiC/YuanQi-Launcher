@@ -66,6 +66,32 @@
                 </StackPanel>
             </local:MyCard>
 
+            <local:MyCard Margin="0,0,0,15" Title="社区资源翻译">
+                <StackPanel Margin="25,40,25,20">
+                    <local:MyCheckBox Height="24" Text="翻译总开关" local:SettingService.Key="ToolDownloadCommunityTranslate" />
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <TextBlock Text="名称翻译" VerticalAlignment="Center" Width="110" />
+                        <local:MyComboBox Height="32" x:Name="ComboCommunityTranslateTitleMode" local:SettingService.Key="ToolDownloadCommunityTranslateTitleMode"
+                                          Width="300" HorizontalAlignment="Left">
+                            <local:MyComboBoxItem Content="全部翻译" IsSelected="True" />
+                            <local:MyComboBoxItem Content="只翻译鼠标悬浮项" />
+                            <local:MyComboBoxItem Content="翻译非鼠标悬浮项" />
+                            <local:MyComboBoxItem Content="不翻译" />
+                        </local:MyComboBox>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <TextBlock Text="详情翻译" VerticalAlignment="Center" Width="110" />
+                        <local:MyComboBox Height="32" x:Name="ComboCommunityTranslateDescriptionMode" local:SettingService.Key="ToolDownloadCommunityTranslateDescriptionMode"
+                                          Width="300" HorizontalAlignment="Left">
+                            <local:MyComboBoxItem Content="全部翻译" IsSelected="True" />
+                            <local:MyComboBoxItem Content="只翻译鼠标悬浮项" />
+                            <local:MyComboBoxItem Content="翻译非鼠标悬浮项" />
+                            <local:MyComboBoxItem Content="不翻译" />
+                        </local:MyComboBox>
+                    </StackPanel>
+                </StackPanel>
+            </local:MyCard>
+
             <local:MyCard Margin="0,0,0,15" Title="下载速度">
                 <StackPanel Margin="25,40,25,20">
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">

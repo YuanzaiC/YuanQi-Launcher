@@ -180,18 +180,18 @@ Windows 10 及以上。Releases 里只有一个文件 `YuanQi-Setup-<版本号>.
 ## 便携目录 `YQL`
 
 <details>
-<summary>展开目录说明与首次启动的自动迁移</summary>
+<summary>展开目录说明</summary>
 
 | 路径 | 内容 |
 | --- | --- |
-| `YQL\Setup.ini` | 全部设置（2.15.0 起从注册表迁入） |
+| `YQL\Setup.ini` | 全部设置 |
 | `YQL\Cache` | 网络缓存（默认 2 天）、版本占用、Mod 信息、搜索结果 |
 | `YQL\Runtime` | 自动下载的 Java |
 | `YQL\Terracotta` | 联机模块与其数据、`module.log` |
 | `YQL\Temp` | 临时文件，每次启动清理 |
 | `YQL\CustomSkin.png` | 自定义皮肤 |
 
-首次启动会自动迁移：注册表里的历史设置搬进 `YQL\Setup.ini`，`%AppData%\YQL` 里的账户与缓存搬进程序目录，迁移前留一份 `YQL\RegistryBackup.ini` 备份。唯一还会写注册表的是「使用高性能显卡」（默认关闭）。
+设置、账户、缓存、日志等均保存在程序目录的 `YQL` 文件夹中。启动器不会在启动时自动迁移注册表或 `%AppData%\YQL` 中的旧数据。唯一还会写注册表的是「使用高性能显卡」（默认关闭）。
 
 </details>
 

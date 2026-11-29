@@ -6,15 +6,22 @@ Public Class MyMsgGuide
     ''' 当前显示到了第几步，从 0 开始。
     ''' </summary>
     Private CurrentStep As Integer = 0
-    Private Const StepCount As Integer = 6
+    Private Const StepCount As Integer = 7
+    Private Const StartupOptionsStep As Integer = 3
     ''' <summary>「导入已有的游戏」是第几步（从 0 开始）。</summary>
-    Private Const ImportStep As Integer = 3
+    Private Const ImportStep As Integer = 4
+    ''' <summary>硬件加速重启后，首次引导直接从导入页继续。</summary>
+    Public Const ResumeImportStep As Integer = ImportStep
 
     Public Sub New(Converter As MyMsgBoxConverter)
         Try
             InitializeComponent()
             MyConverter = Converter
             ShapeLine.StrokeThickness = GetWPFSize(1)
+            CurrentStep = If(Converter Is Nothing, 0, Converter.GuideStartStep)
+            CurrentStep = Math.Max(0, Math.Min(CurrentStep, StepCount - 1))
+            CheckStartupAutoUpdate.Checked = Settings.Get(Of Boolean)("UiAutoCheckUpdate")
+            CheckStartupHardwareAcceleration.Checked = Settings.Get(Of Boolean)("UiWindowAccelerated")
         Catch ex As Exception
             Logger.Error(ex, "使用引导弹窗初始化失败", LogBehavior.Toast)
         End Try
@@ -33,7 +40,7 @@ Public Class MyMsgGuide
                 AaDouble(Sub(i) TransformRotate.Angle += i, -TransformRotate.Angle, 300, 60, New AniEaseOutFluent(AniEasePower.Weak))
             }, "MyMsgGuide " & Uuid)
             '记录日志
-            Logger.Info("显示使用引导弹窗")
+            Logger.Trace("显示使用引导弹窗")
         Catch ex As Exception
             Logger.Error(ex, "使用引导弹窗加载失败", LogBehavior.Toast)
         End Try
@@ -41,8 +48,8 @@ Public Class MyMsgGuide
 
     ''' <summary>刷新步骤面板、进度点与按钮状态（带翻页动画）。</summary>
     Private Sub UpdateStep(Optional Animate As Boolean = False)
-        Dim Panels = {PanStep1, PanStep2, PanStep3, PanStep4, PanStep5, PanStep6}
-        Dim Dots = {Dot1, Dot2, Dot3, Dot4, Dot5, Dot6}
+        Dim Panels = {PanStep1, PanStep2, PanStep3, PanStep4, PanStep5, PanStep6, PanStep7}
+        Dim Dots = {Dot1, Dot2, Dot3, Dot4, Dot5, Dot6, Dot7}
         Dim OldStep As Integer = -1
         For i = 0 To StepCount - 1
             If Panels(i).Visibility = Visibility.Visible AndAlso i <> CurrentStep Then OldStep = i
@@ -64,6 +71,7 @@ Public Class MyMsgGuide
         BtnNext.Text = If(CurrentStep = 0, "同意并继续",
                           If(CurrentStep = StepCount - 1, "开始使用",
                              If(CurrentStep = ImportStep AndAlso ImportFolder IsNot Nothing, "导入并继续", "下一步")))
+        If CurrentStep = StartupOptionsStep Then UpdateStartupNextText()
         BtnDisagree.Visibility = If(CurrentStep = 0, Visibility.Visible, Visibility.Collapsed)
         '协议页不给"跳过"，必须明确同意或不同意
         BtnSkip.Visibility = If(CurrentStep = 0, Visibility.Collapsed, Visibility.Visible)
@@ -182,7 +190,45 @@ Public Class MyMsgGuide
         Sum.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush1")
         PanEnvResult.Children.Add(Sum)
     End Sub
+    Private Sub CheckStartupHardwareAcceleration_Change(sender As Object, user As Boolean) Handles CheckStartupHardwareAcceleration.Change
+        If CurrentStep = StartupOptionsStep Then UpdateStartupNextText()
+    End Sub
+
+    Private Sub UpdateStartupNextText()
+        If CurrentStep <> StartupOptionsStep Then Return
+        BtnNext.Text = If(CheckStartupHardwareAcceleration.Checked, "保存并重启", "保存并继续")
+    End Sub
+
+    Private Sub ApplyStartupOptionsAndContinue()
+        Dim NeedRestart As Boolean = CheckStartupHardwareAcceleration.Checked
+        Settings.Set("UiAutoCheckUpdate", CheckStartupAutoUpdate.Checked)
+        Settings.Set("UiWindowAccelerated", NeedRestart)
+        Settings.Set("SystemGuideResumeImport", NeedRestart)
+        ConfigUtils.SaveAll()
+        If Not NeedRestart Then
+            CurrentStep = ImportStep
+            UpdateStep(True)
+            Return
+        End If
+        Try
+            BtnNext.IsEnabled = False
+            BtnSkip.IsEnabled = False
+            StartProcess(PathExe, "--wait")
+            FrmMain.EndProgram(False)
+        Catch ex As Exception
+            Settings.Set("SystemGuideResumeImport", False)
+            ConfigUtils.SaveAll()
+            Logger.Warn(ex, "硬件加速重启失败，将在下次启动时生效")
+            CurrentStep = ImportStep
+            UpdateStep(True)
+        End Try
+    End Sub
+
     Private Sub BtnNext_Click() Handles BtnNext.Click
+        If CurrentStep = StartupOptionsStep Then
+            ApplyStartupOptionsAndContinue()
+            Return
+        End If
         '导入页：选了文件夹就先执行导入，成功后自动进下一步
         If CurrentStep = ImportStep AndAlso ImportFolder IsNot Nothing AndAlso Not ImportDone Then
             RunImport()

@@ -84,9 +84,132 @@
 
 #End Region
 
-    '强制刷新
-    Public Sub Refresh_Click(sender As Object, e As EventArgs) '由边栏按钮匿名调用
-        Refresh(Val(sender.Tag), Force:=True)
+    '强制刷新（只由边栏刷新按钮调用，按钮本身负责显示刷新进度）
+    Private _DownloadRefreshRunning As Boolean = False
+    Private _DownloadRefreshSpin As Boolean = False
+    Private _DownloadRefreshButton As MyIconButton = Nothing
+    Private _DownloadRefreshStartedAt As Long = 0
+
+    Public Sub Refresh_Click(sender As Object, e As EventArgs)
+        If _DownloadRefreshRunning Then Return
+        Dim Button = TryCast(sender, MyIconButton)
+        If Button Is Nothing Then Return
+
+        _DownloadRefreshRunning = True
+        _DownloadRefreshStartedAt = GetTimeMs()
+        Dim SubType As FormMain.PageSubType = CType(CInt(Val(sender.Tag)), FormMain.PageSubType)
+        Try
+            StartDownloadRefreshFeedback(Button)
+            Refresh(SubType, Force:=True)
+            WaitForDownloadRefresh(SubType)
+        Catch ex As Exception
+            Logger.Warn(ex, "启动下载页刷新失败")
+            FinishDownloadRefreshFeedback()
+        End Try
+    End Sub
+
+    Private Sub StartDownloadRefreshFeedback(Button As MyIconButton)
+        Try
+            _DownloadRefreshButton = Button
+            If TypeOf Button.RenderTransform IsNot RotateTransform Then Button.RenderTransform = New RotateTransform(0)
+            Button.RenderTransformOrigin = New Point(0.5, 0.5)
+            AniStop("Download Refresh Fade")
+            AniStart(AaOpacity(Button, 0.55 - Button.Opacity, 160, 0, New AniEaseOutFluent(AniEasePower.Weak)), "Download Refresh Fade")
+            _DownloadRefreshSpin = True
+            AniStop("Download Refresh Spin")
+            AniStop("Download Refresh Spin Stop")
+            SpinDownloadRefreshStep()
+        Catch ex As Exception
+            Logger.Warn(ex, "启动下载页刷新动画失败")
+        End Try
+    End Sub
+
+    Private Sub SpinDownloadRefreshStep()
+        Try
+            If Not _DownloadRefreshSpin OrElse _DownloadRefreshButton Is Nothing OrElse AniControlEnabled <> 0 Then Return
+            Dim Rotate As RotateTransform = CType(_DownloadRefreshButton.RenderTransform, RotateTransform)
+            Rotate.Angle = 0
+            AniStart({
+                AaRotateTransform(_DownloadRefreshButton, 360, 620,, New AniEaseLinear),
+                AaCode(AddressOf SpinDownloadRefreshStep,, True)
+            }, "Download Refresh Spin")
+        Catch ex As Exception
+            Logger.Warn(ex, "旋转下载页刷新图标失败")
+        End Try
+    End Sub
+
+    Private Sub WaitForDownloadRefresh(SubType As FormMain.PageSubType)
+        Dim Timer As New Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(70)}
+        AddHandler Timer.Tick,
+            Sub()
+                Try
+                    If Not _DownloadRefreshRunning Then
+                        Timer.Stop()
+                        Return
+                    End If
+                    If GetTimeMs() - _DownloadRefreshStartedAt < 480 Then Return
+                    If DownloadRefreshStillLoading(SubType) Then Return
+                    Timer.Stop()
+                    FinishDownloadRefreshFeedback()
+                Catch ex As Exception
+                    Timer.Stop()
+                    Logger.Warn(ex, "等待下载页刷新完成失败")
+                    FinishDownloadRefreshFeedback()
+                End Try
+            End Sub
+        Timer.Start()
+    End Sub
+
+    Private Function DownloadRefreshStillLoading(SubType As FormMain.PageSubType) As Boolean
+        Select Case SubType
+            Case FormMain.PageSubType.DownloadInstall
+                Dim Loaders As LoaderBase() = {
+                    DlClientListLoader, DlOptiFineListLoader, DlForgeListLoader,
+                    DlNeoForgeListLoader, DlLiteLoaderListLoader, DlFabricListLoader,
+                    DlFabricApiLoader, DlOptiFabricLoader}
+                Return Loaders.Any(Function(Loader) Loader.State = LoadState.Loading)
+            Case FormMain.PageSubType.DownloadMod
+                Return FrmDownloadMod IsNot Nothing AndAlso FrmDownloadMod.Content.Loader.State = LoadState.Loading
+            Case FormMain.PageSubType.DownloadPack
+                Return FrmDownloadPack IsNot Nothing AndAlso FrmDownloadPack.Content.Loader.State = LoadState.Loading
+            Case FormMain.PageSubType.DownloadResourcePack
+                Return FrmDownloadResourcePack IsNot Nothing AndAlso FrmDownloadResourcePack.Content.Loader.State = LoadState.Loading
+            Case FormMain.PageSubType.DownloadShader
+                Return FrmDownloadShader IsNot Nothing AndAlso FrmDownloadShader.Content.Loader.State = LoadState.Loading
+            Case FormMain.PageSubType.DownloadDataPack
+                Return FrmDownloadDataPack IsNot Nothing AndAlso FrmDownloadDataPack.Content.Loader.State = LoadState.Loading
+            Case FormMain.PageSubType.DownloadMap
+                Return FrmDownloadMap IsNot Nothing AndAlso FrmDownloadMap.Content.Loader.State = LoadState.Loading
+        End Select
+        Return False
+    End Function
+
+    Private Sub FinishDownloadRefreshFeedback()
+        Dim Button = _DownloadRefreshButton
+        _DownloadRefreshRunning = False
+        _DownloadRefreshSpin = False
+        AniStop("Download Refresh Spin")
+        Try
+            If Button IsNot Nothing Then
+                AniStart(AaOpacity(Button, 1 - Button.Opacity, 220, 0, New AniEaseOutFluent(AniEasePower.Weak)), "Download Refresh Fade")
+                If TypeOf Button.RenderTransform Is RotateTransform Then
+                    Dim Rotate As RotateTransform = CType(Button.RenderTransform, RotateTransform)
+                    Dim Rest As Double = 360 - (Rotate.Angle Mod 360)
+                    If Rest <= 1 Then Rest = 360
+                    AniStart({
+                        AaRotateTransform(Button, Rest, 260,, New AniEaseOutFluent(AniEasePower.Middle)),
+                        AaCode(Sub()
+                                   If Button IsNot Nothing AndAlso TypeOf Button.RenderTransform Is RotateTransform Then
+                                       CType(Button.RenderTransform, RotateTransform).Angle = 0
+                                   End If
+                               End Sub,, True)
+                    }, "Download Refresh Spin Stop")
+                End If
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "停止下载页刷新动画失败")
+        End Try
+        _DownloadRefreshButton = Nothing
     End Sub
     Public Sub Refresh() Implements IRefreshable.Refresh
         Refresh(FrmMain.PageCurrentSub)
@@ -195,7 +318,6 @@
                 End If
                 ItemMap.Checked = True
         End Select
-        Hint("正在刷新……", Log:=False)
     End Sub
 
     '点击返回

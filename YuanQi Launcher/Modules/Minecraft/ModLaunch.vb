@@ -533,6 +533,8 @@ NextInner:
                 .ProfileJson = Settings.Get(Of String)("CacheMsV2ProfileJson")
             }
             McLaunchLog("无需登录，AccessToken 尚未过期")
+            SaveMsAccount(Input.UserName, Settings.Get(Of String)("CacheMsV2OAuthRefresh"))
+            RegisterMsAccount(Input.UserName, Settings.Get(Of String)("CacheMsV2OAuthRefresh"))
             GoTo SkipLogin
         End If
         '尝试登录
@@ -573,14 +575,58 @@ Relogin:
         Settings.Set("CacheMsV2Name", Result.UserName)
         Settings.Set("CacheMsV2ProfileJson", Result.ProfileJson)
         Settings.Set("CacheMsV2Expires", LoginResult.ExpiresAt)
-        Dim MsJson As JObject = Settings.Get(Of String)("LoginMsJson").DeserializeJson()
-        MsJson.Remove(Input.UserName) '如果更改了玩家名……
-        MsJson(Result.UserName) = OAuthRefreshToken
-        Settings.Set("LoginMsJson", MsJson.ToString(Newtonsoft.Json.Formatting.None))
+        SaveMsAccount(Result.UserName, OAuthRefreshToken, Input.UserName)
         Data.Output = New McLoginResult With {.AccessToken = LoginResult.AccessToken, .Name = Result.UserName, .Uuid = Result.UUID, .Type = "Microsoft", .ClientToken = Result.UUID, .ProfileJson = Result.ProfileJson}
+        '账户登记只在这一处做：启动游戏、登录页、账户卡片「创建账号」三条入口最后都汇到这里，
+        '所以不存在「某个入口登录成功却没入池」的情况
+        RegisterMsAccount(Result.UserName, OAuthRefreshToken)
         '结束
 SkipLogin:
         McLaunchLog($"微软登录结束，AccessToken 将在 {DateTimeOffset.FromUnixTimeSeconds(ExpiresAt).LocalDateTime} 过期")
+    End Sub
+
+    ''' <summary>
+    ''' 把刚登录好的微软账户登记进账户池并设为当前账户，然后刷新界面。
+    ''' 只有「新出现的账户」才弹提示，日常启动游戏不会每回都冒一句「已添加账户」。
+    ''' </summary>
+    Private Sub RegisterMsAccount(UserName As String, RefreshToken As String)
+        Try
+            UserName = If(UserName, "").Trim()
+            If UserName = "" Then Return
+            Dim Ref As New AccountRef With {.Type = McLoginType.Ms, .Name = UserName}
+            Dim WasKnown As Boolean = AccountPool.AccountExists(Ref)
+            If Not AccountPool.EnsureLoginAccount(McLoginType.Ms, UserName, RefreshToken) Then
+                Logger.Warn($"微软登录：账户 {UserName} 没能写进账户池")
+                Return
+            End If
+            '有网页横幅时结果由横幅展示，不再额外弹提示；走弹窗回退路径时才给一句提示
+            AccountPool.NotifyAccountsChanged(
+                If(WasKnown OrElse PageWeb.HasLoginPage, "", $"微软登录成功，已添加账户 {UserName}"))
+            '内置网页上的横幅跟着变成「已完成登录」
+            PageWeb.NotifyLoginFinished(UserName)
+        Catch ex As Exception
+            Logger.Warn(ex, "微软登录：登记账户失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 把微软账户写进账户池（LoginMsJson：角色名 → OAuth RefreshToken）。
+    ''' <paramref name="OldName"/> 是本次登录前用的名字：玩家改名后要把旧名字清掉。
+    ''' </summary>
+    Private Sub SaveMsAccount(UserName As String, RefreshToken As String, Optional OldName As String = "")
+        Try
+            UserName = If(UserName, "").Trim()
+            If UserName = "" Then Return
+            Dim MsJson As JObject = Settings.Get(Of String)("LoginMsJson").DeserializeJson()
+            If MsJson Is Nothing Then MsJson = New JObject
+            If OldName IsNot Nothing AndAlso OldName.Trim <> "" AndAlso Not String.Equals(OldName.Trim(), UserName, StringComparison.Ordinal) Then
+                MsJson.Remove(OldName.Trim())
+            End If
+            If RefreshToken IsNot Nothing AndAlso RefreshToken.Trim <> "" Then MsJson(UserName) = RefreshToken.Trim()
+            Settings.Set("LoginMsJson", MsJson.ToString(Newtonsoft.Json.Formatting.None))
+        Catch ex As Exception
+            Logger.Warn(ex, "保存微软账户信息失败")
+        End Try
     End Sub
     Private Sub McLoginServerStart(Data As LoaderTask(Of McLoginServer, McLoginResult))
         Dim Input As McLoginServer = Data.Input
@@ -856,43 +902,14 @@ LoginFinish:
     End Function
 
     '微软登录步骤 1，原始登录：获取 DeviceCode 并开启登录网页
+    ''' <summary>
+    ''' 微软登录步骤 1/6（原始登录）：没有可用的 RefreshToken 时走设备代码流程。
+    ''' 申请代码 / 弹窗 / 轮询 / 取消全部交给 <see cref="MsLoginFlow"/>，这里只取结果。
+    ''' </summary>
     Private Function MsLoginStep1New(Data As LoaderTask(Of McLoginMs, McLoginResult)) As (OAuthAccessToken As String, OAuthRefreshToken As String)
-        '参考：https://learn.microsoft.com/zh-cn/entra/identity-platform/v2-oauth2-device-code
-
-        '开源版没有内置 Client ID（OAuthClientId 默认空），这里先挡住，免得直接被微软回一个看不懂的 AADSTS900144
-        If String.IsNullOrWhiteSpace(OAuthClientId) Then
-            Throw New Exception("这个版本没有内置微软登录的 Client ID，无法使用正版登录。" & vbCrLf &
-                                "要启用的话，需要自己注册一个 Azure 应用（支持个人 Microsoft 账户、允许公共客户端），" & vbCrLf &
-                                "再把它的 client_id 设到环境变量 YQL_MS_CLIENT_ID，然后重启启动器。")
-        End If
-
-        '初始请求
-Retry:
-        McLaunchLog("开始微软登录步骤 1/6（原始登录）")
-        Dim PrepareJson As JObject = NetRequestByClientRetry("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode", HttpMethod.Post,
-            Content:=$"client_id={OAuthClientId}&tenant=/consumers&scope=XboxLive.signin%20offline_access",
-            ContentType:="application/x-www-form-urlencoded", RequireJson:=True).DeserializeJson()
-        McLaunchLog("网页登录地址：" & PrepareJson("verification_uri").ToString)
-
-        '弹窗
-        Dim Converter As New MyMsgBoxConverter With {.Content = PrepareJson, .ForceWait = True, .Type = MyMsgBoxType.Login}
-        WaitingMyMsgBox.Enqueue(Converter)
-        While Converter.Result Is Nothing
-            Thread.Sleep(100)
-        End While
-        If TypeOf Converter.Result Is RestartException Then
-            If MyMsgBox($"请在登录时选择 {vbLQ}其他登录方法{vbRQ}，然后选择 {vbLQ}使用我的密码{vbRQ}。{vbCrLf}如果没有该选项，请选择 {vbLQ}设置密码{vbRQ}，设置完毕后再登录。",
-                "需要使用密码登录", "重新登录", "设置密码", "取消",
-                Button2Action:=Sub() OpenWebsite("https://account.live.com/password/Change")) = 1 Then
-                GoTo Retry
-            Else
-                Throw New OperationCanceledException
-            End If
-        ElseIf TypeOf Converter.Result Is Exception Then
-            Throw CType(Converter.Result, Exception)
-        Else
-            Return (Converter.Result(0), Converter.Result(1))
-        End If
+        McLaunchLog("开始微软登录步骤 1/6（设备代码登录）")
+        Dim Session As MsLoginSession = MsLoginFlow.Run(Function() Data.IsCanceled)
+        Return (Session.AccessToken, Session.RefreshToken)
     End Function
     '微软登录步骤 1，刷新登录：从 OAuth Code 或 OAuth RefreshToken 获取 {OAuth AccessToken, OAuth RefreshToken}
     Private Function MsLoginStep1Refresh(Code As String) As (OAuthAccessToken As String, OAuthRefreshToken As String)
@@ -1010,18 +1027,30 @@ Retry:
             Result = NetRequestByClientRetry("https://api.minecraftservices.com/authentication/login_with_xbox", HttpMethod.Post,
                 Content:=Request, ContentType:="application/json", RequireJson:=True)
         Catch ex As HttpRequestCodeException
+            Dim Resp As String = If(ex.Response, "")
             If ex.StatusCode = 429 Then
                 Logger.Warn(ex, "微软登录第 4 步汇报 429")
                 Throw New Exception("$登录尝试太过频繁，请等待几分钟后再试！")
             ElseIf ex.StatusCode = HttpStatusCode.Forbidden Then
                 Logger.Warn(ex, "微软登录第 4 步汇报 403")
-                Throw New Exception("$当前 IP 的登录尝试异常。" & vbCrLf & "如果你使用了 VPN 或加速器，请把它们关掉或更换节点后再试！")
+                If Resp.Contains("Invalid app registration") Then
+                    'Mojang 不认这个 Azure 应用：跟账号、网络、启动器都无关，硬按 IP 提示只会误导
+                    Throw New Exception("$微软登录使用的应用（客户端 ID）没有被 Minecraft 接受。" & vbCrLf &
+                                        "它来自「设置 → 高级 → 微软登录 · 应用客户端 ID」。" & vbCrLf & vbCrLf &
+                                        "请检查这个 Azure 应用注册：" & vbCrLf &
+                                        "· 支持的账户类型要包含「个人 Microsoft 账户」" & vbCrLf &
+                                        "· 平台选「移动和桌面应用程序」，并允许公共客户端流" & vbCrLf &
+                                        "· API 权限里加上 Xbox Live 的 XboxLive.signin，并授予管理员同意" & vbCrLf & vbCrLf &
+                                        "改好后重新登录；也可以直接换一个确认可用的客户端 ID。")
+                ElseIf Resp.Contains("ACCOUNT_SUSPENDED") Then '#8655
+                    MyMsgBox("该账号似乎已被微软封禁，无法登录。", "登录失败", "我知道了", IsWarn:=True)
+                    Throw New OperationCanceledException
+                Else
+                    Throw New Exception("$当前 IP 的登录尝试异常。" & vbCrLf & "如果你使用了 VPN 或加速器，请把它们关掉或更换节点后再试！")
+                End If
             ElseIf ex.StatusCode = HttpStatusCode.ServiceUnavailable Then
                 Logger.Warn(ex, "微软登录第 4 步汇报 503")
                 Throw New Exception("$Mojang 服务器出现问题，请稍后再试。" & vbCrLf & "你的网络是正常的，缘启也是正常的，是 Mojang 出问题了……")
-            ElseIf ex.Response?.Contains("ACCOUNT_SUSPENDED") Then '#8655
-                MyMsgBox("该账号似乎已被微软封禁，无法登录。", "登录失败", "我知道了", IsWarn:=True)
-                Throw New OperationCanceledException
             Else
                 Throw
             End If
@@ -1297,7 +1326,7 @@ NextInstance:
             If McLaunchJavaSelected.Version.Major >= 9 Then
                 Args.Add("--add-exports") : Args.Add("cpw.mods.bootstraplauncher/cpw.mods.bootstraplauncher=ALL-UNNAMED")
             End If
-            Args.Add("-Doolloo.jlw.tmpdir=${pure_directory}") '这里需要不以 \ 结尾
+            Args.Add("-Doolloo.jlw.tmpdir=${java_wrapper_temp_directory}") '这里需要不以 \ 结尾
         End If
         McLaunchLog("使用 JLW：" & UseJLW)
 
@@ -1507,6 +1536,7 @@ NextInstance:
         Yield ("${library_directory}", PathUtils.ToShortPath(McFolderSelected & "libraries"))
         Yield ("${libraries_directory}", PathUtils.ToShortPath(McFolderSelected & "libraries"))
         Yield ("${pure_directory}", PathUtils.RemoveSlashSuffix(PathPure.Value)) '由 缘启 添加，这会允许在分割参数并去重后再替换路径，防止路径中的特殊字符影响参数分割和去重
+        Yield ("${java_wrapper_temp_directory}", PathUtils.RemoveSlashSuffix(PathJavaWrapperTemp))
         Yield ("${launcher_name}", "YQL")
         Yield ("${launcher_version}", VersionCode)
         Yield ("${version_name}", McInstanceSelected.Name)

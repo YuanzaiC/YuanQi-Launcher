@@ -46,9 +46,9 @@
                 <StackPanel Margin="25,40,25,20">
                     <local:MyCheckBox x:Name="CheckWindowAccelerated" local:SettingService.Key="UiWindowAccelerated"
                                       Text="硬件加速（重启生效）" Margin="-1,0,0,10" Height="22"
-                                      ToolTip="关闭窗口圆角与外围阴影，改为整窗 GPU 绘制，后台运行游戏时界面响应更快。" />
+                                      ToolTip="使用显卡绘制启动器界面，降低界面绘制负担，后台运行游戏时响应更快。" />
                     <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="1,0,0,12"
-                        Text="窗口为直角无边框，界面由显卡绘制，切回启动器时响应更快。关闭后保留圆角与阴影。" />
+                        Text="界面由显卡绘制，减少 CPU 绘制负担；后台运行游戏时，切回启动器也能保持流畅。" />
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="渲染性能" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{StaticResource ColorBrushGray2}" />
                         <local:MyComboBox x:Name="ComboUiPerfMode" local:SettingService.Key="UiPerfMode" Width="150" Height="32" VerticalAlignment="Center" HorizontalAlignment="Left"
@@ -63,22 +63,46 @@
                 </StackPanel>
             </local:MyCard>
 
+            <local:MyCard Margin="0,0,0,15" Title="缓存">
+                <StackPanel Margin="25,40,25,20">
+                    <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="0,0,0,10"
+                        Text="联网数据、地图瓦片、头像与内置网页的数据都缓存在程序目录里。清理后用到时自动重新生成，存档与游戏不受影响。" />
+                    <Grid Margin="0,2,0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="LabCacheTotal" FontSize="13.5" VerticalAlignment="Center" Text="正在统计缓存占用……" />
+                            <TextBlock x:Name="LabCacheSub" FontSize="11.5" Margin="10,1,0,0" VerticalAlignment="Center" Foreground="{StaticResource ColorBrushGray4}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <local:MyButton Height="32" x:Name="BtnCacheRefresh" MinWidth="96" Text="重新统计" Padding="13,0" Margin="0,0,10,0"
+                                ToolTip="重新扫描各缓存目录的占用。" />
+                            <local:MyButton Height="32" x:Name="BtnCacheOpen" MinWidth="120" Text="打开缓存文件夹" Padding="13,0" Margin="0,0,10,0"
+                                ToolTip="在资源管理器里打开 YQL\Cache。" />
+                            <local:MyButton Height="32" x:Name="BtnCacheClearAll" MinWidth="100" Text="全部清理" Padding="13,0"
+                                ToolTip="清理下面列出的全部缓存，之后用到时自动重新生成。" />
+                        </StackPanel>
+                    </Grid>
+                    <local:MyButton Height="28" x:Name="BtnCacheExpand" MinWidth="120" HorizontalAlignment="Left" Padding="13,0" Margin="0,10,0,0"
+                        Text="展开各类占用 ▾" ToolTip="按类别查看各部分占用了多少，可以单独清理。" />
+                    <StackPanel x:Name="PanCacheList" Margin="0,2,0,0" Visibility="Collapsed" />
+                </StackPanel>
+            </local:MyCard>
+
             <local:MyCard Margin="0,0,0,15" Title="设置与体检">
                 <StackPanel Margin="25,40,25,22">
                     <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="0,0,0,12"
-                        Text="导出与导入全部设置，或检查磁盘空间与运行环境。" />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                        <local:MyButton Height="35" x:Name="BtnSystemSettingExp" MinWidth="140" Text="导出设置" Padding="13,0" Margin="0,0,20,0"
-                            ToolTip="将当前设置保存为文件。" />
-                        <local:MyButton Height="35" x:Name="BtnSystemSettingImp" MinWidth="140" Text="导入设置" Padding="13,0" Margin="0,0,20,0"
-                            ToolTip="从导出的设置文件恢复设置。" />
-                        <local:MyButton Height="35" x:Name="BtnSystemGuide" MinWidth="140" Text="重新查看使用引导" Padding="13,0"
-                            ToolTip="重新打开首次启动时的引导。" />
-                    </StackPanel>
+                        Text="导出与导入全部设置，或检查运行环境是否完整。" />
                     <StackPanel Orientation="Horizontal">
-                        <local:MyButton Height="35" x:Name="BtnSystemSpaceAudit" MinWidth="140" Text="空间体检" Padding="13,0" Margin="0,0,20,0"
-                            ToolTip="统计各版本占用，并列出可清理的内容。" />
-                        <local:MyButton Height="35" x:Name="BtnSystemEnvCheck" MinWidth="140" Text="环境体检" Padding="13,0" Margin="0,0,20,0"
+                        <local:MyButton Height="35" x:Name="BtnSystemSettingExp" MinWidth="130" Text="导出设置" Padding="13,0" Margin="0,0,16,0"
+                            ToolTip="将当前设置保存为文件。" />
+                        <local:MyButton Height="35" x:Name="BtnSystemSettingImp" MinWidth="130" Text="导入设置" Padding="13,0" Margin="0,0,16,0"
+                            ToolTip="从导出的设置文件恢复设置。" />
+                        <local:MyButton Height="35" x:Name="BtnSystemGuide" MinWidth="150" Text="重新查看使用引导" Padding="13,0" Margin="0,0,16,0"
+                            ToolTip="重新打开首次启动时的引导。" />
+                        <local:MyButton Height="35" x:Name="BtnSystemEnvCheck" MinWidth="130" Text="环境体检" Padding="13,0"
                             ToolTip="检查 .NET、WebView2 等运行环境是否完整。" />
                     </StackPanel>
                 </StackPanel>

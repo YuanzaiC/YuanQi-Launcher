@@ -10,15 +10,22 @@ Public Class PageLoginMs
         ComboAccounts.Items.Add(New MyComboBoxItem With {.Content = "添加新账号"})
         Try
             Dim MsJson As JObject = Settings.Get(Of String)("LoginMsJson").DeserializeJson()
-            For Each Account In MsJson
-                Dim Item As MyListItem = CType(FindResource("ComboBoxItemTemplateWithDelete"), DataTemplate).LoadContent()
-                Item.Tag = Account.Value.ToString
-                Item.Title = Account.Key
-                CType(Item.Buttons(0), MyIconButton).Tag = Account.Key
-                ComboAccounts.Items.Add(Item)
+            If MsJson Is Nothing Then MsJson = New JObject
+            For Each Account As JProperty In MsJson.Properties
+                '单个账号读失败（模板、字段之类的偶发问题）只跳过它，
+                '绝不能因为一个账号出错就把整份微软账号表清空
+                Try
+                    Dim Item As MyListItem = CType(FindResource("ComboBoxItemTemplateWithDelete"), DataTemplate).LoadContent()
+                    Item.Tag = Account.Value.ToString
+                    Item.Title = Account.Name
+                    CType(Item.Buttons(0), MyIconButton).Tag = Account.Name
+                    ComboAccounts.Items.Add(Item)
+                Catch ex As Exception
+                    Logger.Warn(ex, $"读取微软账号 {Account.Name} 失败，已跳过")
+                End Try
             Next
         Catch ex As Exception
-            Logger.Error(ex, $"微软登录信息出错，登录信息已被重置", LogBehavior.Toast)
+            Logger.Error(ex, "微软登录信息解析失败，登录信息已被重置", LogBehavior.Toast)
             Settings.Set("LoginMsJson", "{}")
         End Try
         '如果不保留输入，刷新列表后自动选择第一项
@@ -77,7 +84,10 @@ Public Class PageLoginMs
                     Thread.Sleep(50)
                 Loop
                 If McLoginMsLoader.State = LoadState.Finished Then
+                    '账户登记与选中由 McLoginMsStart 统一完成（见 RegisterMsAccount），
+                    '这里只把界面切到「已登录」那一页，并刷新主页账户卡片
                     RunInUi(Sub() FrmLaunchLeft.RefreshPage(False, True))
+                    RunInUi(Sub() FrmLaunchLeft.RefreshHomeInfo())
                 ElseIf McLoginMsLoader.State = LoadState.Canceled Then
                     Throw New OperationCanceledException
                 ElseIf McLoginMsLoader.Error Is Nothing Then
@@ -89,10 +99,13 @@ Public Class PageLoginMs
                 If ex.IsCanceled Then
                 ElseIf ex.Message.StartsWithF("$") Then
                     Hint(ex.Message.TrimStart("$"), HintType.Red)
+                    PageWeb.NotifyLoginFailed(ex.Message.TrimStart("$"))
                 ElseIf TypeOf ex Is Security.Authentication.AuthenticationException AndAlso ex.Message.Contains("SSL/TLS") Then
                     Logger.Error(ex, $"正版登录验证失败，请考虑在 [设置 → 其他] 中关闭 [在正版登录时验证 SSL 证书]，然后再试。{vbCrLf}{vbCrLf}原始错误信息：", LogBehavior.Alert)
+                    PageWeb.NotifyLoginFailed(ex.Message)
                 Else
                     Logger.Error(ex, "正版登录尝试失败", LogBehavior.Alert)
+                    PageWeb.NotifyLoginFailed(ex.Message)
                 End If
             Finally
                 RunInUi(

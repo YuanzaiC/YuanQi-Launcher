@@ -8,10 +8,18 @@
         <Grid x:Name="PanAllBack">
             <local:MyScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PanBack">
                 <StackPanel Margin="24,22,24,26" Grid.IsSharedSizeScope="True">
-                    <StackPanel Orientation="Horizontal" Margin="2,0,0,16">
-                        <TextBlock Text="版本管理" Style="{StaticResource PageTitle}" />
-                        <TextBlock Text="选择、配置与整理你的实例" Style="{StaticResource PageSub}" />
-                    </StackPanel>
+                    <Grid Margin="2,0,0,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="版本管理" Style="{StaticResource PageTitle}" />
+                            <TextBlock Text="选择、配置与整理你的实例" Style="{StaticResource PageSub}" />
+                        </StackPanel>
+                        <local:MyButton Grid.Column="1" Height="34" MinWidth="120" x:Name="BtnArchiveBatch" Text="批量归档" Padding="13,0" VerticalAlignment="Center"
+                            ToolTip="列出 60 天以上没玩过的版本，勾选后深度压缩，省出空间。存档与配置不受影响。" />
+                    </Grid>
                     <StackPanel Name="PanMain" />
                 </StackPanel>
 

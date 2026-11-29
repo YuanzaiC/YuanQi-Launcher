@@ -90,7 +90,7 @@ Public Module ModLoader
                 If value = LoadState.Finished AndAlso Settings.Get(Of Boolean)("SystemDebugDelay") Then Thread.Sleep(RandomInteger(100, 2000))
                 _State = value
                 If value = LoadState.Canceled Then CancellationTokenSource?.Cancel()
-                Logger.Log($"加载器 {[GetType].Name} {Name} 状态改变：{value}", If(value = LoadState.Failed, LogLevel.Error, LogLevel.Info))
+                Logger.Log($"加载器 {[GetType].Name} {Name} 状态改变：{value}", If(value = LoadState.Failed, LogLevel.Error, LogLevel.Trace))
                 '实现 ILoadingTrigger 接口与 OnStateChanged 回调
                 RunInUi(
                 Sub()
@@ -735,10 +735,17 @@ Restart:
     Public Sub LoaderTaskbarAdd(Of T)(Loader As LoaderCombo(Of T))
         If FrmSpeedLeft IsNot Nothing Then FrmSpeedLeft.TaskRemove(Loader)
         LoaderTaskbar.Add(Loader)
-        Logger.Info($"{Loader.Name} 已加入任务列表")
+        Logger.Trace($"{Loader.Name} 已加入任务列表")
     End Sub
+    ''' <summary>上一次推给下载按钮的进度值，用来避免每 50ms 重复写同一个值。</summary>
+    Private LoaderTaskbarProgressPushed As Double = -1
     Public Sub LoaderTaskbarProgressRefresh()
         Try
+            '空闲快照：没有任务、任务栏没在显示进度、按钮上的进度也已经归位 —— 直接返回。
+            '本函数每 50ms 被主时钟调用一次，以前即使什么都没发生，也要算一遍 LINQ 平均值、
+            '分配闭包、再往 UI 线程派发一次，白唤醒界面线程。
+            If LoaderTaskbar.Count = 0 AndAlso LoaderTaskbarProgressLast = Shell.TaskbarItemProgressState.None AndAlso
+               LoaderTaskbarProgress >= 1 AndAlso LoaderTaskbarProgressPushed >= 1 Then Return
             Dim NewState As Shell.TaskbarItemProgressState
             Dim NewProgress As Double = LoaderTaskbarProgressGet()
             '若单个任务已中止，或全部任务已完成，则刷新并移除
@@ -747,7 +754,7 @@ Restart:
                    (Task.State = LoadState.Waiting OrElse Task.State = LoadState.Canceled) Then
                     FrmSpeedLeft?.TaskRefresh(Task)
                     LoaderTaskbar.Remove(Task)
-                    Logger.Info($"{Task.Name} 已移出任务列表")
+                    Logger.Trace($"{Task.Name} 已移出任务列表")
                 End If
             Next
             '更新平滑后的进度
@@ -756,7 +763,11 @@ Restart:
             Else
                 LoaderTaskbarProgress = LoaderTaskbarProgress * 0.9 + NewProgress * 0.1
             End If
-            RunInUi(Sub() FrmMain.BtnExtraDownload.Progress = LoaderTaskbarProgress)
+            '进度没有变化就不必再往 UI 线程派发（值相同时 WPF 也要走一遍属性系统）
+            If LoaderTaskbarProgressPushed <> LoaderTaskbarProgress Then
+                LoaderTaskbarProgressPushed = LoaderTaskbarProgress
+                RunInUi(Sub() FrmMain.BtnExtraDownload.Progress = LoaderTaskbarProgress)
+            End If
             '更新任务栏信息
             If Not LoaderTaskbar.Any() OrElse LoaderTaskbarProgress = 1 Then
                 NewState = Shell.TaskbarItemProgressState.None

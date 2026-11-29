@@ -7,6 +7,10 @@ Public Class MyNavItem
     Inherits Grid
 
     Public Event Check(sender As Object, raiseByMouse As Boolean)
+    ''' <summary>
+    ''' 已经处于选中状态时又被点了一下。用于「再点一次回到该分区首页」。
+    ''' </summary>
+    Public Event ReCheck As Action(Of MyNavItem)
 
     Private ShapeLogo As Shapes.Path
     Private LabText As TextBlock
@@ -234,18 +238,37 @@ Public Class MyNavItem
     End Sub
 
     Private Sub NavItem_MouseUp() Handles Me.MouseLeftButtonUp
-        If Checked Then Return
         If Not IsMouseDown Then Return
         IsMouseDown = False
+        If Checked Then
+            '已经在这一页了：再点一次当作「回到首页」，用一次轻微的按压回弹作为反馈
+            PlayPressFeedback()
+            RaiseEvent ReCheck(Me)
+            Return
+        End If
         SetChecked(True, True, True)
     End Sub
     Private Sub NavItem_MouseDown() Handles Me.MouseLeftButtonDown
-        If Checked Then Return
         IsMouseDown = True
+        If Checked Then Return
         RefreshColor()
     End Sub
     Private Sub NavItem_MouseLeave2() Handles Me.MouseLeave
         IsMouseDown = False
+    End Sub
+
+    ''' <summary>
+    ''' 已选中时的点击反馈：整体轻轻一按再弹回，不弹任何提示。
+    ''' </summary>
+    Private Sub PlayPressFeedback()
+        Try
+            AniStart({
+                AaScaleTransform(Me, -0.05, 90),
+                AaScaleTransform(Me, 0.05, 170, 90, New AniEaseOutFluent(AniEasePower.Weak))
+            }, "MyNavItem Press " & Uuid)
+        Catch ex As Exception
+            Logger.Warn(ex, "导航项按压动画失败")
+        End Try
     End Sub
 
 End Class

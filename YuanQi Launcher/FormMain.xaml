@@ -359,6 +359,10 @@
                     <wv2:WebView2CompositionControl x:Name="BrowserSplashVideo" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                                     Visibility="Collapsed" IsHitTestVisible="False" />
                 </Grid>
+                <!-- ==================== 浮层宿主 ====================
+                     主页「查看全部」这类就地展开的浮层挂在这里（见 FormMain.ShowOverlay）。
+                     排在 PanMsg 之前：后台弹出的提示与报错依然压在浮层之上。 -->
+                <Grid x:Name="PanPopup" Grid.RowSpan="2" Visibility="Collapsed" Background="{x:Null}" />
                 <Grid x:Name="PanMsg" Grid.RowSpan="2" Background="#00000000" Visibility="Collapsed" />
                 <!-- ==================== 休眠观赏页（全屏待机） ====================
                      由主页右上角的「全屏」按钮触发，见 FormMain.EnterImmersiveMode()。

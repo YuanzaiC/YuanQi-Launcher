@@ -2,8 +2,25 @@ Public Class PageSelectRight
 
     '窗口基础
     Private Sub PageSelectRight_Loaded(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
-        LoaderFolderRun(McInstanceListLoader, McFolderSelected, LoaderFolderRunType.RunOnUpdated, MaxDepth:=1, ExtraPath:="versions\")
+        '收藏状态只做局部更新；离开版本页再回来时再重新分类一次。
+        Dim RefreshType = If(McInstanceListForceRefresh, LoaderFolderRunType.ForceRun, LoaderFolderRunType.RunOnUpdated)
+        LoaderFolderRun(McInstanceListLoader, McFolderSelected, RefreshType, MaxDepth:=1, ExtraPath:="versions\")
         PanBack.ScrollToHome()
+        AnimateArchiveBatchEnter()
+    End Sub
+    ''' <summary>右上角「批量归档」的入场：淡入 + 从左轻轻推到位，每次进入版本页播一次。</summary>
+    Private Sub AnimateArchiveBatchEnter()
+        Try
+            If BtnArchiveBatch Is Nothing OrElse AniControlEnabled <> 0 Then Return
+            BtnArchiveBatch.Opacity = 0
+            BtnArchiveBatch.RenderTransform = New TranslateTransform(16, 0)
+            AniStart({
+                AaOpacity(BtnArchiveBatch, 1, 240, 210, New AniEaseOutFluent(AniEasePower.Weak)),
+                AaTranslateX(BtnArchiveBatch, -16, 320, 210, New AniEaseOutFluent(AniEasePower.Weak))
+            }, "PageSelect Archive Enter")
+        Catch ex As Exception
+            Logger.Warn(ex, "批量归档按钮入场动画失败")
+        End Try
     End Sub
     Private Sub LoaderInit() Handles Me.Initialized
         PageLoaderInit(Load, PanLoad, PanAllBack, Nothing, McInstanceListLoader, AddressOf McInstanceListUI, AutoRun:=False)
@@ -12,6 +29,11 @@ Public Class PageSelectRight
         If McInstanceListLoader.State = LoadState.Failed Then
             LoaderFolderRun(McInstanceListLoader, McFolderSelected, LoaderFolderRunType.ForceRun, MaxDepth:=1, ExtraPath:="versions\")
         End If
+    End Sub
+
+    '批量归档：列出久未游玩的版本，勾选后统一深度压缩
+    Private Sub BtnArchiveBatch_Click(sender As Object, e As MouseButtonEventArgs) Handles BtnArchiveBatch.Click
+        ModTools.ShowArchiveCandidates()
     End Sub
 
     '窗口属性
@@ -169,9 +191,18 @@ Public Class PageSelectRight
         End If
         AddHandler BtnStar.Click,
         Sub()
-            WriteIni(Instance.PathVersion & "YQL\Setup.ini", "IsStar", Not Instance.IsStar)
-            McInstanceListForceRefresh = True
-            LoaderFolderRun(McInstanceListLoader, McFolderSelected, LoaderFolderRunType.ForceRun, MaxDepth:=1, ExtraPath:="versions\")
+            Try
+                Dim NewStar As Boolean = Not Instance.IsStar
+                WriteIni(Instance.PathVersion & "YQL\Setup.ini", "IsStar", NewStar)
+                Instance.IsStar = NewStar
+                BtnStar.ToolTip = If(NewStar, "取消收藏", "收藏")
+                BtnStar.Logo = If(NewStar, Logo.IconButtonLikeFill, Logo.IconButtonLikeLine)
+                WriteIni(McFolderSelected & "YQL.ini", "InstanceCache", "")
+                '不立刻重建整页；下次进入版本页时再让卡片移动到收藏夹。
+                McInstanceListForceRefresh = True
+            Catch ex As Exception
+                Logger.Error(ex, $"版本 {Instance.Name} 收藏状态更改失败", LogBehavior.Alert)
+            End Try
         End Sub
         Dim BtnDel As New MyIconButton With {.LogoScale = 1.1, .Logo = Logo.IconButtonDelete}
         BtnDel.ToolTip = "删除"
@@ -185,11 +216,14 @@ Public Class PageSelectRight
                 Logger.Warn(ex, "显示归档信息失败")
             End Try
             ApplyArchivedLook(sender)
-            Dim BtnExtract As New MyIconButton With {.LogoScale = 1.1, .Logo = Logo.IconButtonOpen}
+            Dim BtnOpen As New MyIconButton With {.LogoScale = 1.15, .Logo = Logo.IconButtonOpen}
+            BtnOpen.ToolTip = "打开版本文件夹"
+            AddHandler BtnOpen.Click, Sub() PageInstanceOverall.OpenInstanceFolder(Instance)
+            Dim BtnExtract As New MyIconButton With {.LogoScale = 1.1, .Logo = Logo.IconButtonReset}
             BtnExtract.ToolTip = "解压还原该版本"
             AddHandler BtnExtract.Click, Sub() ExtractInstance(Instance)
             AddHandler sender.MouseRightButtonUp, Sub() ExtractInstance(Instance)
-            sender.Buttons = {BtnStar, BtnDel, BtnExtract}
+            sender.Buttons = {BtnStar, BtnDel, BtnOpen, BtnExtract}
             Return
         End If
         '描述里补上该版本的占用大小（后台计算 + 缓存，避免列表滚动卡顿）
@@ -211,13 +245,16 @@ Public Class PageSelectRight
                 PageInstanceLeft.Instance = Instance
                 FrmMain.PageChange(FormMain.PageType.InstanceSetup, 0)
             End Sub
-            sender.Buttons = {BtnStar, BtnDel, BtnCont, BtnArchive}
+            Dim BtnOpen As New MyIconButton With {.LogoScale = 1.15, .Logo = Logo.IconButtonOpen}
+            BtnOpen.ToolTip = "打开版本文件夹"
+            AddHandler BtnOpen.Click, Sub() PageInstanceOverall.OpenInstanceFolder(Instance)
+            sender.Buttons = {BtnStar, BtnDel, BtnOpen, BtnCont, BtnArchive}
         Else
-            Dim BtnCont As New MyIconButton With {.LogoScale = 1.15, .Logo = Logo.IconButtonOpen}
-            BtnCont.ToolTip = "打开文件夹"
-            AddHandler BtnCont.Click, Sub() PageInstanceOverall.OpenInstanceFolder(Instance)
+            Dim BtnOpen As New MyIconButton With {.LogoScale = 1.15, .Logo = Logo.IconButtonOpen}
+            BtnOpen.ToolTip = "打开版本文件夹"
+            AddHandler BtnOpen.Click, Sub() PageInstanceOverall.OpenInstanceFolder(Instance)
             AddHandler sender.MouseRightButtonUp, Sub() PageInstanceOverall.OpenInstanceFolder(Instance)
-            sender.Buttons = {BtnStar, BtnDel, BtnCont}
+            sender.Buttons = {BtnStar, BtnDel, BtnOpen}
         End If
     End Sub
 
@@ -310,7 +347,7 @@ Public Class PageSelectRight
     End Sub
 
     ''' <summary>
-    ''' 批量归档多个版本（供空间体检的归档候选使用），在任务栏显示整体进度。
+    ''' 批量归档多个版本（版本管理页「批量归档」挑出来的候选），在任务栏显示整体进度。
     ''' 单个版本出错不再中断整批：能归档的继续归档，最后一起报结果；
     ''' 不管成功失败，已经归档好的版本都要刷掉占用缓存、刷新版本列表，否则列表里还是"未归档"的样子。
     ''' </summary>

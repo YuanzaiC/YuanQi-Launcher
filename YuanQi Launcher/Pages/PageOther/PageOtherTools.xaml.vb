@@ -33,10 +33,6 @@ Public Class PageOtherTools
         RunInThread(Sub() PageOtherTest.MemoryOptimize(True))
     End Sub
 
-    Private Sub BtnClear_Click() Handles BtnClear.Click
-        RunInThread(Sub() PageOtherTest.RubbishClear())
-    End Sub
-
     Private Sub BtnLog_Click() Handles BtnLog.Click
         OpenExplorer(Paths.Base & "YQL\Log1.txt")
     End Sub

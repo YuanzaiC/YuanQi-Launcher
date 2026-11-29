@@ -57,9 +57,8 @@ Public Module Installer
             If Lower = "/s" OrElse Lower = "-s" OrElse Lower = "/silent" Then
                 Silent = True
             ElseIf Lower = "/update" OrElse Lower = "-update" Then
-                '启动器发起的原地更新：等同静默，但失败要让人看见原因
+                '启动器发起的原地更新：照常显示安装进度界面，装完自动拉起启动器
                 UpdateMode = True
-                Silent = True
             ElseIf Lower = "/uninstall" OrElse Lower = "-uninstall" Then
                 UninstallMode = True
             ElseIf Lower = "/removedata" Then
@@ -426,13 +425,21 @@ Public Module Installer
             Dim ExePath As String = Path.Combine(Target, AppExeName)
             Dim Shell As Object = CreateObject("WScript.Shell")
             Dim Targets As New List(Of String)()
+            '快捷方式统一叫 YuanQi Launcher，并且先清掉历史命名的旧文件，避免桌面上多出一个图标
+            Dim ShortcutName As String = "YuanQi Launcher"
             Dim DesktopDir As String = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
-            If Not String.IsNullOrEmpty(DesktopDir) Then Targets.Add(Path.Combine(DesktopDir, "缘启.lnk"))
+            If Not String.IsNullOrEmpty(DesktopDir) Then
+                DeleteShortcut(Path.Combine(DesktopDir, "缘启.lnk"))
+                DeleteShortcut(Path.Combine(DesktopDir, ShortcutName & ".lnk"))
+                Targets.Add(Path.Combine(DesktopDir, ShortcutName & ".lnk"))
+            End If
             Dim ProgramsDir As String = Environment.GetFolderPath(Environment.SpecialFolder.Programs)
             If Not String.IsNullOrEmpty(ProgramsDir) Then
                 Dim MenuDir As String = Path.Combine(ProgramsDir, "缘启")
                 If Not Directory.Exists(MenuDir) Then Directory.CreateDirectory(MenuDir)
-                Targets.Add(Path.Combine(MenuDir, "缘启 YuanQi Launcher.lnk"))
+                DeleteShortcut(Path.Combine(MenuDir, "缘启 YuanQi Launcher.lnk"))
+                DeleteShortcut(Path.Combine(MenuDir, ShortcutName & ".lnk"))
+                Targets.Add(Path.Combine(MenuDir, ShortcutName & ".lnk"))
             End If
             For Each LinkPath In Targets
                 Try
@@ -445,6 +452,14 @@ Public Module Installer
                 Catch
                 End Try
             Next
+        Catch
+        End Try
+    End Sub
+
+    ''' <summary>删掉历史命名的快捷方式（旧版本会生成「缘启.lnk」之类，留着就成了两个图标）。</summary>
+    Private Sub DeleteShortcut(LinkPath As String)
+        Try
+            If File.Exists(LinkPath) Then File.Delete(LinkPath)
         Catch
         End Try
     End Sub
@@ -468,7 +483,8 @@ Public Module Installer
                 System.Environment.Exit(2)
                 Return
             End If
-            Install(Target, Not NoShortcut, Nothing)
+            '更新模式不在这里创建快捷方式（更新不该动用户的桌面）
+            Install(Target, Not (NoShortcut OrElse UpdateMode), Nothing)
             Trace("静默安装完成")
             If Not NoLaunch Then StartApp(Target)
         Catch ex As Exception

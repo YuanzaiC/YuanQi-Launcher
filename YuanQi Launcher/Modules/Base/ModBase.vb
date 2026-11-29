@@ -6,12 +6,12 @@ Public Module ModBase
 #Region "声明"
 
     '下列版本信息由更新器自动修改
-    Public Const VersionBaseName As String = "2.15.3.0" '显示用版本名
+    Public Const VersionBaseName As String = "2.15.4.2" '显示用版本名
     Public Const CommitHash As String = "" 'Commit Hash，由 GitHub Workflow 自动替换
 #If RELEASE Then
-    Public Const VersionCode As Integer = 414 '正式版（2.15.2.0 发布时误打成快照版 413，这里跳过 413 保证能识别为升级）
+    Public Const VersionCode As Integer = 423 '正式版
 #Else
-    Public Const VersionCode As Integer = 415 '快照版
+    Public Const VersionCode As Integer = 424 '快照版
 #End If
 
     '品牌信息
@@ -69,7 +69,7 @@ Public Module ModBase
     ''' <summary>
     ''' 程序的缓存文件夹路径，以 \ 结尾。
     ''' 放在程序目录下（YQL\Temp），不写系统临时目录，保证便携版所有可写数据都在程序目录内。
-    ''' 这个目录每次启动都会被清理，不要往里放需要长期保留的东西（那用 PathCache）。
+    ''' 这个目录只放可随时丢弃的临时文件；需要长期保留的内容请用 PathCache。
     ''' </summary>
     Public PathTemp As String = PathUtils.AddSlashSuffix(Paths.Base & "YQL\Temp\")
     ''' <summary>
@@ -575,7 +575,11 @@ Public Module ModBase
             Value = Value?.ReplaceLineEndings("")
             '获取目前文件
             Dim Content = IniGetContent(FileName)
-            If Content Is Nothing Then Content = New ConcurrentDictionary(Of String, String)
+            If Content Is Nothing Then
+                Content = New ConcurrentDictionary(Of String, String)
+                '把新建的字典放进缓存，否则挂起期间攒下的改动在恢复落盘时取不到内容
+                IniCache(If(FileName.Contains(":\"), FileName, $"{Paths.Base}YQL\{FileName}.ini")) = Content
+            End If
             '更新值
             If Value Is Nothing Then
                 If Not Content.Remove(Key) Then Return '无需处理
@@ -585,6 +589,56 @@ Public Module ModBase
                 Content(Key) = Value
             End If
             '写入文件
+            If Not FileName.Contains(":\") Then FileName = $"{Paths.Base}YQL\{FileName}.ini"
+            '处理相对路径
+            FileName = If(FileName.Contains(":\"), FileName, Paths.Base & FileName)
+            '挂起期间只标记脏文件，恢复时统一落盘（首启一次写四个设置能省掉三次整文件重写）
+            SyncLock IniDirtyLock
+                If IniWriteSuspendCount > 0 Then
+                    If Not IniDirtyFiles.Contains(FileName) Then IniDirtyFiles.Add(FileName)
+                    Return
+                End If
+            End SyncLock
+            IniFlushFile(FileName)
+        Catch ex As Exception
+            Logger.Error(ex, $"写入文件失败（{FileName} → {Key}:{Value}）", LogBehavior.Toast)
+        End Try
+    End Sub
+
+    '---- ini 批量写入：挂起期间只更新内存缓存，恢复时把改动过的文件各写一次 ----
+
+    Private IniWriteSuspendCount As Integer = 0
+    Private ReadOnly IniDirtyFiles As New List(Of String)
+    Private ReadOnly IniDirtyLock As New Object
+
+    ''' <summary>挂起 ini 写盘（期间仍然会更新内存缓存）。必须与 <see cref="IniResumeWrites"/> 成对使用。</summary>
+    Public Sub IniSuspendWrites()
+        SyncLock IniDirtyLock
+            IniWriteSuspendCount += 1
+        End SyncLock
+    End Sub
+
+    ''' <summary>恢复 ini 写盘，并把挂起期间改动过的文件各写一次。</summary>
+    Public Sub IniResumeWrites()
+        Dim Files As String()
+        SyncLock IniDirtyLock
+            If IniWriteSuspendCount > 0 Then IniWriteSuspendCount -= 1
+            If IniWriteSuspendCount > 0 Then Return
+            Files = IniDirtyFiles.ToArray()
+            IniDirtyFiles.Clear()
+        End SyncLock
+        For Each File In Files
+            IniFlushFile(File)
+        Next
+    End Sub
+
+    ''' <summary>把某个 ini 文件的当前缓存内容整份写回磁盘。</summary>
+    Private Sub IniFlushFile(FileName As String)
+        Try
+            If Not FileName.Contains(":\") Then FileName = $"{Paths.Base}YQL\{FileName}.ini"
+            FileName = If(FileName.Contains(":\"), FileName, Paths.Base & FileName)
+            Dim Content = IniGetContent(FileName)
+            If Content Is Nothing Then Return
             Dim FileContent As New StringBuilder
             For Each Pair In Content
                 FileContent.Append(Pair.Key)
@@ -592,12 +646,9 @@ Public Module ModBase
                 FileContent.Append(Pair.Value)
                 FileContent.Append(vbCrLf)
             Next
-            If Not FileName.Contains(":\") Then FileName = $"{Paths.Base}YQL\{FileName}.ini"
-            '处理相对路径
-            FileName = If(FileName.Contains(":\"), FileName, Paths.Base & FileName)
             FileUtils.Write(FileName, FileContent.ToString)
         Catch ex As Exception
-            Logger.Error(ex, $"写入文件失败（{FileName} → {Key}:{Value}）", LogBehavior.Toast)
+            Logger.Error(ex, $"写入文件失败（{FileName}）", LogBehavior.Toast)
         End Try
     End Sub
 
@@ -834,6 +885,17 @@ Public Module ModBase
             Return OsDrive & "ProgramData\YQL\"
         End If
     End Function)
+    ''' <summary>
+    ''' JavaWrapper 释放本地库时使用的临时目录，以“\”结尾。
+    ''' 这里仍保持在 PathPure 内，确保路径为纯 ASCII；不把 libjlw DLL 长期留在 YQL 根目录。
+    ''' </summary>
+    Public ReadOnly Property PathJavaWrapperTemp As String
+        Get
+            Dim Result As String = PathUtils.AddSlashSuffix(PathPure.Value & "Temp\JavaWrapper\")
+            DirectoryUtils.Create(Result)
+            Return Result
+        End Get
+    End Property
 
     ''' <summary>
     ''' 指示接取到这个异常的函数进行重试。
@@ -964,6 +1026,17 @@ Public Module ModBase
             Action()
         Else
             Application.Current.Dispatcher.Invoke(Action)
+        End If
+    End Sub
+    ''' <summary>
+    ''' 确保在 UI 线程中执行代码，并指定派发优先级（当前非 UI 线程时会阻断等待）。
+    ''' 主时钟用 Input：优先级低于渲染、高于空闲，动画期间不会抢在画面之前。
+    ''' </summary>
+    Public Sub RunInUiWait(Priority As System.Windows.Threading.DispatcherPriority, DoAction As Action)
+        If RunInUi() Then
+            DoAction()
+        Else
+            Application.Current.Dispatcher.Invoke(DoAction, Priority)
         End If
     End Sub
     ''' <summary>

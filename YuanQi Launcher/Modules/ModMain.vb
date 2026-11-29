@@ -1,4 +1,4 @@
-Imports System.Collections.ObjectModel
+﻿Imports System.Collections.ObjectModel
 Imports System.Windows.Interop
 Imports System.Windows.Threading
 
@@ -155,7 +155,7 @@ Public Module ModMain
                     ScheduleHintHide(NewHintControl, CurrentHint.Text)
                 End If
 EndHint:
-                If CurrentHint.Log Then Logger.Info($"弹出提示：{CurrentHint.Text}")
+                If CurrentHint.Log Then Logger.Trace($"弹出提示：{CurrentHint.Text}")
             Loop
         Catch ex As Exception
             Logger.Info(ex, "显示弹出提示失败")
@@ -199,6 +199,8 @@ EndHint:
         Public Type As MyMsgBoxType
         Public Title As String
         Public Text As String
+        ''' <summary>使用引导：打开时直接显示的步骤（从 0 开始）。</summary>
+        Public GuideStartStep As Integer = 0
         ''' <summary>添加账户弹窗：要添加的账户类型。</summary>
         Public AccountType As McLoginType
         ''' <summary>添加账户弹窗：预填的认证服务器地址（如 LittleSkin）。</summary>
@@ -217,6 +219,8 @@ EndHint:
         ''' 输入模式：提示文本。
         ''' </summary>
         Public HintText As String = ""
+        ''' <summary>输入模式：是否遮罩输入内容，并避免把内容写入日志。</summary>
+        Public IsPassword As Boolean = False
         ''' <summary>
         ''' 有多个按钮时，是否给第一个按钮加高亮。
         ''' </summary>
@@ -243,6 +247,13 @@ EndHint:
         ''' 弹窗是否已经关闭。
         ''' </summary>
         Public IsExited As Boolean = False
+        ''' <summary>
+        ''' 选择模式：点「确认」时是否先别关窗（返回 True 表示「按住这个弹窗」）。
+        ''' 用于「点了下一步先显示加载中，等页面出来了再关」这类场合。
+        ''' </summary>
+        Public ConfirmHold As Func(Of Integer, Boolean)
+        ''' <summary>选择模式：按住弹窗时触发，参数是选中的下标（在 UI 线程调用）。</summary>
+        Public OnConfirmHold As Action(Of Integer)
         ''' <summary>
         ''' 输入模式：输入的文本。若点击了 非 第一个按钮，则为 Nothing。
         ''' 选择模式：点击的按钮编号，从 1 开始。
@@ -309,7 +320,7 @@ EndHint:
                     ComponentDispatcher.PopModal()
                 End Try
             End If
-            Logger.Info($"普通弹框返回：{If(Converter.Result, "null")}")
+            Logger.Trace($"普通弹框返回：{If(Converter.Result, "null")}")
             Return Converter.Result
         Else
             '不进行等待，直接返回
@@ -328,9 +339,9 @@ EndHint:
     ''' <param name="Button1">显示的第一个按钮，默认为“确定”。</param>
     ''' <param name="Button2">显示的第二个按钮，默认为“取消”。</param>
     ''' <param name="IsWarn">是否为警告弹窗，若为 True，弹窗配色和背景会变为红色。</param>
-    Public Function MyMsgBoxInput(Title As String, Optional Text As String = Nothing, Optional DefaultInput As String = Nothing, Optional ValidateRules As Collection(Of Validate) = Nothing, Optional HintText As String = "", Optional Button1 As String = "确定", Optional Button2 As String = "取消", Optional IsWarn As Boolean = False) As String
+    Public Function MyMsgBoxInput(Title As String, Optional Text As String = Nothing, Optional DefaultInput As String = Nothing, Optional ValidateRules As Collection(Of Validate) = Nothing, Optional HintText As String = "", Optional Button1 As String = "确定", Optional Button2 As String = "取消", Optional IsWarn As Boolean = False, Optional IsPassword As Boolean = False) As String
         '将弹窗列入队列
-        Dim Converter As New MyMsgBoxConverter With {.Text = If(Text, ""), .HintText = If(HintText, ""), .Type = MyMsgBoxType.Input, .ValidateRules = If(ValidateRules, New Collection(Of Validate)), .Button1 = Button1, .Button2 = Button2, .Content = DefaultInput, .IsWarn = IsWarn, .Title = Title}
+        Dim Converter As New MyMsgBoxConverter With {.Text = If(Text, ""), .HintText = If(HintText, ""), .Type = MyMsgBoxType.Input, .ValidateRules = If(ValidateRules, New Collection(Of Validate)), .Button1 = Button1, .Button2 = Button2, .Content = DefaultInput, .IsWarn = IsWarn, .Title = Title, .IsPassword = IsPassword}
         WaitingMyMsgBox.Enqueue(Converter)
         '虽然我也不知道这是啥但是能用就成了 :)
         Try
@@ -341,7 +352,7 @@ EndHint:
         Finally
             ComponentDispatcher.PopModal()
         End Try
-        Logger.Info($"输入弹框返回：{If(Converter.Result, "null")}")
+        Logger.Trace($"输入弹框返回：{If(IsPassword, If(Converter.Result Is Nothing, "null", "已隐藏"), If(Converter.Result, "null"))}")
         Return Converter.Result
     End Function
     ''' <summary>
@@ -364,9 +375,55 @@ EndHint:
         Finally
             ComponentDispatcher.PopModal()
         End Try
-        Logger.Info($"选择弹框返回：{If(Converter.Result, "null")}")
+        Logger.Trace($"选择弹框返回：{If(Converter.Result, "null")}")
         Return Converter.Result
     End Function
+
+    ''' <summary>
+    ''' 显示选择弹窗，并允许「点确认后先不关窗」。
+    ''' <para/>用于点了下一步还要等一会儿（比如等内置网页加载出来）的场合：确认按钮会变成
+    ''' 「加载中…」，弹窗保持显示，调用方在合适的时候用 <see cref="MyMsgBoxSelectFinish"/> 关掉它。
+    ''' </summary>
+    ''' <param name="ConfirmHold">返回 True 表示这一项要按住弹窗（例如只有「微软正版」需要等网页）。</param>
+    ''' <param name="OnConfirmHold">按住弹窗时触发，参数是选中的下标。</param>
+    Public Function MyMsgBoxSelect(Selections As IEnumerable(Of IMyRadio), Title As String, Button1 As String, Button2 As String,
+                                   ConfirmHold As Func(Of Integer, Boolean), OnConfirmHold As Action(Of Integer)) As Integer?
+        Dim Converter As New MyMsgBoxConverter With {
+            .Type = MyMsgBoxType.Select, .Button1 = Button1, .Button2 = Button2, .Content = Selections,
+            .Title = Title, .ConfirmHold = ConfirmHold, .OnConfirmHold = OnConfirmHold}
+        WaitingMyMsgBox.Enqueue(Converter)
+        Try
+            If FrmMain IsNot Nothing Then FrmMain.DragStop()
+            If RunInUi() Then MyMsgBoxTick()
+            ComponentDispatcher.PushModal()
+            Dispatcher.PushFrame(Converter.WaitFrame)
+        Finally
+            ComponentDispatcher.PopModal()
+        End Try
+        Logger.Trace($"选择弹框返回：{If(Converter.Result, "null")}")
+        Return Converter.Result
+    End Function
+
+    ''' <summary>
+    ''' 关掉当前被「按住」的选择弹窗（配合 ConfirmHold 使用），并把结果交回等待方。
+    ''' </summary>
+    Public Sub MyMsgBoxSelectFinish(Optional Result As Object = Nothing)
+        RunInUi(
+        Sub()
+            Try
+                If FrmMain?.PanMsg Is Nothing Then Return
+                For Each Child As Object In FrmMain.PanMsg.Children
+                    Dim Dialog As MyMsgSelect = TryCast(Child, MyMsgSelect)
+                    If Dialog IsNot Nothing Then
+                        Dialog.FinishWithResult(Result)
+                        Return
+                    End If
+                Next
+            Catch ex As Exception
+                Logger.Warn(ex, "关闭选择弹窗失败")
+            End Try
+        End Sub)
+    End Sub
 
     ''' <summary>
     ''' 显示多选框并返回所有被勾选的项的下标（从 0 开始）。若点击第二步按钮，则返回 Nothing。
@@ -386,15 +443,15 @@ EndHint:
         Finally
             ComponentDispatcher.PopModal()
         End Try
-        Logger.Info($"多选弹框返回：{If(Converter.Result, "null")}")
+        Logger.Trace($"多选弹框返回：{If(Converter.Result, "null")}")
         Return Converter.Result
     End Function
 
     ''' <summary>
     ''' 显示首次使用引导。返回 True 表示完整看完，False 表示跳过。
     ''' </summary>
-    Public Function MyMsgBoxGuide() As Boolean
-        Dim Converter As New MyMsgBoxConverter With {.Type = MyMsgBoxType.Guide, .Title = "使用引导", .Button1 = "下一步", .ForceWait = True}
+    Public Function MyMsgBoxGuide(Optional StartStep As Integer = 0) As Boolean
+        Dim Converter As New MyMsgBoxConverter With {.Type = MyMsgBoxType.Guide, .Title = "使用引导", .Button1 = "下一步", .ForceWait = True, .GuideStartStep = Math.Max(0, StartStep)}
         WaitingMyMsgBox.Enqueue(Converter)
         Try
             If FrmMain IsNot Nothing Then FrmMain.DragStop()
@@ -404,7 +461,7 @@ EndHint:
         Finally
             ComponentDispatcher.PopModal()
         End Try
-        Logger.Info($"使用引导弹窗返回：{If(Converter.Result, "null")}")
+        Logger.Trace($"使用引导弹窗返回：{If(Converter.Result, "null")}")
         Return If(Converter.Result, 2) = 1
     End Function
 
@@ -884,10 +941,10 @@ Public FrmOtherDownload As PageOtherDownload
             IsTaskTempCleared = True
             IsTaskTempClearing = True
             Try
-                Logger.Info("开始清理任务缓存文件夹")
+                Logger.Trace("开始清理任务缓存文件夹")
                 DirectoryUtils.Delete($"{OsDrive}ProgramData\YQL\TaskTemp\")
                 DirectoryUtils.Delete($"{PathTemp}TaskTemp\")
-                Logger.Info("已清理任务缓存文件夹")
+                Logger.Trace("已清理任务缓存文件夹")
             Catch ex As Exception
                 Logger.Warn(ex, "清理任务缓存文件夹失败")
             Finally
@@ -999,7 +1056,9 @@ Public FrmOtherDownload As PageOtherDownload
         Sub()
             Try
                 Do While True
-                    RunInUiWait(AddressOf TimerMain)
+                    '用 Input 优先级派发：它低于渲染、高于空闲，动画期间不会每秒 20 次抢在画面之前，
+                    '又比 Background 有保证，不会在界面持续忙碌时被饿死（提示气泡、拖拽跟随都靠这个节拍）
+                    RunInUiWait(System.Windows.Threading.DispatcherPriority.Input, AddressOf TimerMain)
                     Thread.Sleep(50 * 0.98)
                 Loop
             Catch ex As Exception

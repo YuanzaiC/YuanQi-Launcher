@@ -66,6 +66,21 @@
                                Text="便携版不写系统注册表，换电脑时把整个文件夹拷走就能继续用。" />
                 </StackPanel>
                 <StackPanel x:Name="PanStep4" Visibility="Collapsed">
+                    <TextBlock Text="启动器选项" FontSize="17" FontWeight="Bold" Margin="0,0,0,12" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="21" FontSize="14" Foreground="#FF5C5C5C"
+                               Text="选择启动器的工作方式。两项设置之后都可以在设置页面中修改。" />
+                    <my:MyCheckBox x:Name="CheckStartupAutoUpdate" Text="自动检查启动器更新" Height="22" Margin="0,18,0,0" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="19" FontSize="12" Foreground="#FF5C5C5C" Opacity="0.75" Margin="28,5,0,0"
+                               Text="启动时检查是否有新版本，并在发现更新后提示。" />
+                    <my:MyCheckBox x:Name="CheckStartupHardwareAcceleration" Text="启用硬件加速" Height="22" Margin="0,16,0,0" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="19" FontSize="12" Foreground="#FF5C5C5C" Opacity="0.75" Margin="28,5,0,0"
+                               Text="由显卡绘制启动器界面，降低界面绘制负担；重启后生效。" />
+                    <Border Background="#14000000" CornerRadius="5" Padding="11,9" Margin="0,17,0,0">
+                        <TextBlock TextWrapping="Wrap" LineHeight="19" FontSize="12" Foreground="#FF5C5C5C"
+                                   Text="开启硬件加速并继续后，启动器会自动重启，并回到导入版本文件这一步。" />
+                    </Border>
+                </StackPanel>
+                <StackPanel x:Name="PanStep5" Visibility="Collapsed">
                     <TextBlock Text="导入已有的游戏" FontSize="17" FontWeight="Bold" Margin="0,0,0,12" />
                     <TextBlock TextWrapping="Wrap" LineHeight="21" FontSize="14" Foreground="#FF5C5C5C"
                                Text="如果你在 PCL、HMCL 或官方启动器里玩过，可以把游戏文件搬过来：版本、存档、Mod 与资源包都能直接用。" />
@@ -105,14 +120,14 @@
                         <TextBlock x:Name="LabImportStatus" FontSize="12" Opacity="0.65" Margin="0,7,0,0" TextWrapping="Wrap" />
                     </StackPanel>
                 </StackPanel>
-                <StackPanel x:Name="PanStep5" Visibility="Collapsed">
+                <StackPanel x:Name="PanStep6" Visibility="Collapsed">
                     <TextBlock Text="运行要求与下一步" FontSize="17" FontWeight="Bold" Margin="0,0,0,12" />
                     <TextBlock TextWrapping="Wrap" LineHeight="21" FontSize="14" Foreground="#FF5C5C5C"
                                Text="需要 Windows 10 及以上（联机模块的要求）；Java 可以自动下载，也可以在「设置 → 启动」里指定已有的。" />
                     <TextBlock TextWrapping="Wrap" LineHeight="21" FontSize="14" Foreground="#FF5C5C5C" Margin="0,10,0,0"
                                Text="关闭本说明后将进行一次环境体检，确认运行环境满足要求，随后进入交互式教程。" />
                 </StackPanel>
-                <StackPanel x:Name="PanStep6" Visibility="Collapsed">
+                <StackPanel x:Name="PanStep7" Visibility="Collapsed">
                     <TextBlock Text="环境体检" FontSize="17" FontWeight="Bold" Margin="0,0,0,12" />
                     <TextBlock TextWrapping="Wrap" LineHeight="21" FontSize="14" Foreground="#FF5C5C5C"
                                Text="确认这台电脑能不能跑游戏：Java、内存、显卡和下载源都会过一遍。有问题会直接写出来。" />
@@ -128,6 +143,7 @@
                 <Rectangle x:Name="Dot4" Width="22" Height="4" RadiusX="2" RadiusY="2" Margin="0,0,6,0" Fill="{DynamicResource ColorBrush3}" Opacity="0.22" />
                 <Rectangle x:Name="Dot5" Width="22" Height="4" RadiusX="2" RadiusY="2" Margin="0,0,6,0" Fill="{DynamicResource ColorBrush3}" Opacity="0.22" />
                 <Rectangle x:Name="Dot6" Width="22" Height="4" RadiusX="2" RadiusY="2" Margin="0,0,6,0" Fill="{DynamicResource ColorBrush3}" Opacity="0.22" />
+                <Rectangle x:Name="Dot7" Width="22" Height="4" RadiusX="2" RadiusY="2" Margin="0,0,6,0" Fill="{DynamicResource ColorBrush3}" Opacity="0.22" />
             </StackPanel>
 
             <Grid Grid.Row="5" Margin="0,20,0,0">

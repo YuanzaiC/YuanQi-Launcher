@@ -1,6 +1,6 @@
 ' =============================================================================
 '  PageSetupAdvanced —— 设置 · 高级页
-'  内容：调试相关的四个开关（调试模式、下载不复用文件、随机延迟、动画边界）。
+'  内容：调试开关与可选服务凭据；隐藏入口启用的凭据只显示状态说明。
 '  说明：该页设置会明显影响性能，只用于排查问题；滑条文案在页面加载时挂上。
 ' =============================================================================
 Public Class PageSetupAdvanced
@@ -25,7 +25,37 @@ Public Class PageSetupAdvanced
 
     End Sub
     Public Sub Reload()
-        SettingService.RefreshSettings(Me)
+        ModHiddenSetup.MigrateLegacyCredentialsIfNeeded()
+        '刷新设置时会触发 TextChanged；暂时禁止回写，避免隐藏凭据被空文本框覆盖。
+        AniControlEnabled += 1
+        Try
+            SettingService.RefreshSettings(Me)
+            ApplyHiddenCredentialState()
+        Finally
+            AniControlEnabled -= 1
+        End Try
+    End Sub
+
+    ''' <summary>隐藏入口启用的凭据不回填文本框，只显示一条不可编辑的状态说明。</summary>
+    Private Sub ApplyHiddenCredentialState()
+        Try
+            Dim UseHiddenCurseForge As Boolean = ModHiddenCredentials.HasCurseForgeApiKey
+            TextCurseForgeKey.Visibility = If(UseHiddenCurseForge, Visibility.Collapsed, Visibility.Visible)
+            LabCurseForgeHidden.Visibility = If(UseHiddenCurseForge, Visibility.Visible, Visibility.Collapsed)
+            If UseHiddenCurseForge Then TextCurseForgeKey.Text = ""
+
+            Dim UseHiddenMsId As Boolean = ModHiddenCredentials.HasOAuthClientId
+            TextOAuthClientId.Visibility = If(UseHiddenMsId, Visibility.Collapsed, Visibility.Visible)
+            LabOAuthClientIdHidden.Visibility = If(UseHiddenMsId, Visibility.Visible, Visibility.Collapsed)
+            If UseHiddenMsId Then TextOAuthClientId.Text = ""
+
+            Dim UseHiddenTranslator As Boolean = ModHiddenCredentials.HasTranslatorApiKey
+            TextTranslatorKey.Visibility = If(UseHiddenTranslator, Visibility.Collapsed, Visibility.Visible)
+            LabTranslatorKeyHidden.Visibility = If(UseHiddenTranslator, Visibility.Visible, Visibility.Collapsed)
+            If UseHiddenTranslator Then TextTranslatorKey.Text = ""
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新隐藏凭据状态失败")
+        End Try
     End Sub
     Public Sub Reset()
         Try

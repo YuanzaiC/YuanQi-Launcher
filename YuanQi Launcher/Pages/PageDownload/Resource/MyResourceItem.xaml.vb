@@ -1,17 +1,31 @@
-﻿Public Class MyResourceItem
+Public Class MyResourceItem
 
 #Region "基础属性"
     Public Uuid As Integer = GetUuid()
 
-    '标题
+    '标题。Title / Description 始终保存接口返回的原文，翻译只在控件显示层临时切换。
+    Private _OriginalTitle As String = ""
+    Private _TranslatedTitle As String = ""
+    Private _ShowTitleTranslation As Boolean = False
     Public Property Title As String
         Get
-            Return LabTitle.Text
+            Return _OriginalTitle
         End Get
         Set(value As String)
-            If LabTitle.Text = value Then Return
-            LabTitle.Text = value
+            value = If(value, "")
+            If String.Equals(_OriginalTitle, value, StringComparison.Ordinal) Then Return
+            _OriginalTitle = value
+            _TranslatedTitle = ""
+            _ShowTitleTranslation = False
+            RefreshTitleDisplay()
         End Set
+    End Property
+
+    ''' <summary>接口返回的原始标题，翻译请求与缓存键只使用这个值。</summary>
+    Public ReadOnly Property OriginalTitle As String
+        Get
+            Return _OriginalTitle
+        End Get
     End Property
 
     '副标题
@@ -27,15 +41,117 @@
     End Property
 
     '描述
+    Private _OriginalDescription As String = ""
+    Private _TranslatedDescription As String = ""
+    Private _ShowDescriptionTranslation As Boolean = False
     Public Property Description As String
         Get
-            Return LabInfo.Text
+            Return _OriginalDescription
         End Get
         Set(value As String)
-            If LabInfo.Text = value Then Return
-            LabInfo.Text = value
+            value = If(value, "")
+            If String.Equals(_OriginalDescription, value, StringComparison.Ordinal) Then Return
+            _OriginalDescription = value
+            _TranslatedDescription = ""
+            _ShowDescriptionTranslation = False
+            RefreshDescriptionDisplay()
         End Set
     End Property
+
+    ''' <summary>接口返回的原始简介，翻译请求与缓存键只使用这个值。</summary>
+    Public ReadOnly Property OriginalDescription As String
+        Get
+            Return _OriginalDescription
+        End Get
+    End Property
+
+    ''' <summary>由显式鼠标进入/离开事件维护，避免离开事件里 IsMouseOver 已经变化。</summary>
+    Public ReadOnly Property TranslationHovered As Boolean
+        Get
+            Return _TranslationHovered
+        End Get
+    End Property
+    Private _TranslationHovered As Boolean = False
+
+    Public Sub SetTranslationHovered(Hovered As Boolean)
+        _TranslationHovered = Hovered
+    End Sub
+
+    ''' <summary>保存译文但不立即显示；是否显示由当前翻译模式和悬浮状态决定。</summary>
+    Public Sub SetTitleTranslation(Translation As String)
+        _TranslatedTitle = If(Translation, "").Trim()
+        RefreshTitleDisplay()
+    End Sub
+
+    Public Sub SetTitleTranslationVisible(Visible As Boolean)
+        _ShowTitleTranslation = Visible
+        RefreshTitleDisplay()
+    End Sub
+
+    Public Sub ClearTitleTranslation()
+        _TranslatedTitle = ""
+        _ShowTitleTranslation = False
+        RefreshTitleDisplay()
+    End Sub
+
+    Public Sub SetDescriptionTranslation(Translation As String)
+        _TranslatedDescription = If(Translation, "").Trim()
+        RefreshDescriptionDisplay()
+    End Sub
+
+    Public Sub SetDescriptionTranslationVisible(Visible As Boolean)
+        _ShowDescriptionTranslation = Visible
+        RefreshDescriptionDisplay()
+    End Sub
+
+    Public Sub ClearDescriptionTranslation()
+        _TranslatedDescription = ""
+        _ShowDescriptionTranslation = False
+        RefreshDescriptionDisplay()
+    End Sub
+
+    Private Sub RefreshTitleDisplay()
+        Dim Display As String = If(_ShowTitleTranslation AndAlso _TranslatedTitle <> "", _TranslatedTitle, _OriginalTitle)
+        If LabTitle.Text <> Display Then LabTitle.Text = Display
+    End Sub
+
+    Private Sub RefreshDescriptionDisplay()
+        Dim Display As String = If(_ShowDescriptionTranslation AndAlso _TranslatedDescription <> "", _TranslatedDescription, _OriginalDescription)
+        If LabInfo.Text <> Display Then LabInfo.Text = Display
+    End Sub
+
+    ''' <summary>标题正在后台翻译时，在标题内容后显示旋转标记。</summary>
+    Public Sub SetTitleTranslating(Translating As Boolean)
+        SetLoadingIndicator(LabTitleLoading, Translating)
+    End Sub
+
+    ''' <summary>简介正在后台翻译时，在简介内容后显示旋转标记。</summary>
+    Public Sub SetDescriptionTranslating(Translating As Boolean)
+        SetLoadingIndicator(LabInfoLoading, Translating)
+    End Sub
+
+    Private Shared Sub SetLoadingIndicator(Block As FrameworkElement, Translating As Boolean)
+        If Block Is Nothing Then Return
+        Dim Rotate As RotateTransform = TryCast(Block.RenderTransform, RotateTransform)
+        If Rotate Is Nothing Then
+            Rotate = New RotateTransform(0)
+            Block.RenderTransform = Rotate
+            Block.RenderTransformOrigin = New Point(0.5, 0.5)
+        End If
+        If Translating Then
+            Block.Visibility = Visibility.Visible
+            Rotate.Angle = 0
+            Rotate.BeginAnimation(RotateTransform.AngleProperty,
+                New System.Windows.Media.Animation.DoubleAnimation(0, 360, New Duration(TimeSpan.FromMilliseconds(900))) With {
+                    .RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever
+                })
+        Else
+            Rotate.BeginAnimation(RotateTransform.AngleProperty, Nothing)
+            Rotate.Angle = 0
+            Block.Visibility = Visibility.Collapsed
+        End If
+    End Sub
+
     '指向时扩展描述
     Private Sub LabInfo_MouseEnter(sender As Object, e As MouseEventArgs) Handles LabInfo.MouseEnter
         ToolTipInfo.Content = LabInfo.Text
@@ -126,6 +242,17 @@
     End Sub
     Private Sub Button_MouseLeave(sender As Object, e As Object) Handles Me.MouseLeave, Me.PreviewMouseLeftButtonUp
         IsMouseDown = False
+    End Sub
+
+    '翻译模式需要知道鼠标是否停在这个资源项上；这里不受 CanInteraction 影响。
+    Private Sub MyResourceItem_MouseEnter(sender As Object, e As MouseEventArgs) Handles Me.MouseEnter
+        SetTranslationHovered(True)
+        ModResourceTranslation.OnItemPointerChanged(Me, True)
+    End Sub
+
+    Private Sub MyResourceItem_MouseLeave(sender As Object, e As MouseEventArgs) Handles Me.MouseLeave
+        SetTranslationHovered(False)
+        ModResourceTranslation.OnItemPointerChanged(Me, False)
     End Sub
 
 #End Region

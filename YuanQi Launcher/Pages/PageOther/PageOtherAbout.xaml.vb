@@ -57,6 +57,14 @@ Public Class PageOtherAbout
         ModTools.CheckLauncherUpdate()
     End Sub
 
+    ''' <summary>
+    ''' 作者头像：连点若干次会弹密码框（隐藏入口，见 ModHiddenSetup）。
+    ''' 用抬起事件而不是按下，避免拖拽滚动时被误计数。
+    ''' </summary>
+    Private Sub ImgAuthorAvatar_Click(sender As Object, e As MouseButtonEventArgs) Handles ImgAuthorAvatar.MouseLeftButtonUp
+        ModHiddenSetup.RegisterAuthorClick()
+    End Sub
+
     Private Sub PageOtherAbout_Unloaded(sender As Object, e As RoutedEventArgs) Handles Me.Unloaded
         RemoveHandler ModTools.UpdateCheckStarted, AddressOf OnUpdateCheckStarted
         RemoveHandler ModTools.UpdateCheckFinished, AddressOf OnUpdateCheckFinished

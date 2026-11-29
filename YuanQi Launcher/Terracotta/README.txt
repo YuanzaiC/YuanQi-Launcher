@@ -1,8 +1,9 @@
 陶瓦联机（Terracotta）联机模块
 =============================
 
-本目录内置了陶瓦联机（Terracotta）的 Windows x86_64 发行版，启动器会把它
-复制到 %APPDATA%\YuanQi\Terracotta\ 下运行，因此不需要玩家额外下载。
+本目录内置了陶瓦联机（Terracotta）的 Windows x86_64 发行版。启动器会直接
+使用本目录中的文件，不再把它复制到其他位置，因此不需要玩家额外下载。
+如果之后通过启动器下载了更新版本，更新文件会保存在 YQL\Terracotta\ 并优先使用。
 
     terracotta.exe      陶瓦联机主程序（内含 EasyTier 网络组件）
     VCRUNTIME140.DLL    它依赖的 VC++ 运行库

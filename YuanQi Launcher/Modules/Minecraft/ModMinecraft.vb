@@ -19,7 +19,7 @@
         _McFolderSelected = Value.Replace("$", Paths.Base)
         _McFolderSelected = PathUtils.AddSlashSuffix(PathUtils.ForCompare(_McFolderSelected))
         Settings.Set("LaunchFolderSelect", Value.Replace(Paths.Base, "$"))
-        Logger.Info($"当前选择的 Minecraft 文件夹：{_McFolderSelected}")
+        Logger.Trace($"当前选择的 Minecraft 文件夹：{_McFolderSelected}")
     End Sub
     Private _McFolderSelected As String
     ''' <summary>
@@ -94,7 +94,7 @@
                 End If
                 Dim FolderName As String = Folder.BeforeFirst(">"), FolderPath As String = Folder.AfterFirst(">")
                 Try
-                    CheckPermissionWithException(FolderPath)
+                    If Not DirectoryUtils.Exists(FolderPath) Then Throw New DirectoryNotFoundException("文件夹不存在！")
                     '若已有该文件夹，则直接重命名；没有则添加
                     Dim Renamed As Boolean = False
                     For Each OriginalFolder As McFolder In CacheMcFolderList
@@ -126,10 +126,6 @@
                 DirectoryUtils.Create(Paths.Base & ".minecraft\versions\")
                 CacheMcFolderList.Add(New McFolder With {.Name = "当前文件夹", .Location = Paths.Base & ".minecraft\", .Type = McFolder.Types.Vanilla})
             End If
-
-            For Each Folder As McFolder In CacheMcFolderList
-                McFolderLauncherProfilesJsonCreate(Folder.Location)
-            Next
             If Settings.Get(Of Boolean)("SystemDebugDelay") Then Thread.Sleep(RandomInteger(200, 2000))
 
             '回设
@@ -222,7 +218,7 @@
             _McInstanceSelected = value '由于有可能是 Nothing，导致无法初始化，才得这样弄一圈
             _McInstanceSelectedLast = value
             '更新 MC 文件夹所选取的 Minecraft 版本
-            Logger.Info($"当前选择的 Minecraft 版本：{If(value?.PathVersion, "无")}")
+            Logger.Trace($"当前选择的 Minecraft 版本：{If(value?.PathVersion, "无")}")
             WriteIni(McFolderSelected & "YQL.ini", "Version", If(value?.Name, ""))
             If value Is Nothing Then Return
             '重置缓存的下载文件夹
@@ -1054,7 +1050,7 @@ OnLoaded:
                             If Instance.Name = SavedSelection AndAlso Not Instance.State = McInstance.McInstanceState.Error Then
                                 '使用已储存的选择
                                 McInstanceSelected = Instance
-                                Logger.Info($"选择该文件夹储存的 Minecraft 版本：{McInstanceSelected.PathVersion}")
+                                Logger.Trace($"选择该文件夹储存的 Minecraft 版本：{McInstanceSelected.PathVersion}")
                                 Return
                             End If
                         Next
@@ -1063,7 +1059,7 @@ OnLoaded:
                 If Not McInstanceList.First.Value(0).State = McInstance.McInstanceState.Error Then
                     '自动选择第一项
                     McInstanceSelected = McInstanceList.First.Value(0)
-                    Logger.Info($"自动选择 Minecraft 版本：{McInstanceSelected.PathVersion}")
+                    Logger.Trace($"自动选择 Minecraft 版本：{McInstanceSelected.PathVersion}")
                 End If
             Else
                 McInstanceSelected = Nothing
@@ -1093,10 +1089,10 @@ OnLoaded:
                     Dim FolderVersions As String = $"{Folder}versions\{VersionName}\"
                     If FileUtils.Exists(FolderVersions & ".yqlignore") Then
                         If IsFirstMcInstanceListLoad Then
-                            Logger.Info($"清理残留的忽略项目：{FolderVersions}") '#2781
+                            Logger.Trace($"清理残留的忽略项目：{FolderVersions}") '#2781
                             FileUtils.Delete(FolderVersions & ".yqlignore")
                         Else
-                            Logger.Info($"跳过要求忽略的项目：{FolderVersions}")
+                            Logger.Trace($"跳过要求忽略的项目：{FolderVersions}")
                             Continue For
                         End If
                     End If
@@ -1192,26 +1188,26 @@ OnLoaded:
         For Each VersionFolderInfo As DirectoryInfo In DirectoryUtils.GetInfo(Folder & "versions").GetDirectories
             Try
                 If Not VersionFolderInfo.Exists OrElse Not VersionFolderInfo.EnumerateFiles.Any Then
-                    Logger.Info($"跳过空文件夹：{VersionFolderInfo.FullName}")
+                    Logger.Trace($"跳过空文件夹：{VersionFolderInfo.FullName}")
                     Continue For
                 End If
             Catch ex As Exception
                 '文件夹可能在下载取消等并发操作中已被删除，直接跳过
-                Logger.Info($"跳过已消失的版本文件夹：{VersionFolderInfo.FullName}（{ex.Message}）")
+                Logger.Trace($"跳过已消失的版本文件夹：{VersionFolderInfo.FullName}（{ex.Message}）")
                 Continue For
             End Try
             If (VersionFolderInfo.Name = "cache" OrElse VersionFolderInfo.Name = "BLClient" OrElse VersionFolderInfo.Name = "YQL") AndAlso
                 Not FileUtils.Exists(VersionFolderInfo.FullName & "\" & VersionFolderInfo.Name & ".json") Then
-                Logger.Info($"跳过可能不是版本文件夹的项目：{VersionFolderInfo.FullName}")
+                Logger.Trace($"跳过可能不是版本文件夹的项目：{VersionFolderInfo.FullName}")
                 Continue For
             End If
             Dim VersionFolder As String = VersionFolderInfo.FullName & "\"
             If FileUtils.Exists(VersionFolder & ".yqlignore") Then
                 If IsFirstMcInstanceListLoad Then
-                    Logger.Info($"清理残留的忽略项目：{VersionFolder}") '#2781
+                    Logger.Trace($"清理残留的忽略项目：{VersionFolder}") '#2781
                     FileUtils.Delete(VersionFolder & ".yqlignore")
                 Else
-                    Logger.Info($"跳过要求忽略的项目：{VersionFolder}")
+                    Logger.Trace($"跳过要求忽略的项目：{VersionFolder}")
                     Continue For
                 End If
             End If

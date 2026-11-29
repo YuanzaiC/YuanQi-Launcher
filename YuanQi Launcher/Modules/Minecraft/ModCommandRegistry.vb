@@ -1,4 +1,4 @@
-﻿''' <summary>
+''' <summary>
 ''' 指令台候选条目：一个 ID + 中文名 + 英文名 + 拼音首字母。
 ''' </summary>
 Public Class McIdEntry
@@ -19,8 +19,9 @@ Public Class McIdEntry
 End Class
 
 ''' <summary>
-''' 指令台的 ID 注册表：优先从「当前实例的 jar + 本地语言文件」读出完整表，
-''' 结果缓存到 YQL\Cache\CommandIds\，下次启动直接读缓存；读不到时用内置精简表兜底。
+''' 指令台的 ID 注册表：优先使用随启动器一起发布的固定表（Resources\CommandIds.json），
+''' 它与本机是否装过游戏无关，新用户第一次打开就能查到东西；
+''' 只有在缺少这份文件时才退回「读当前实例的 jar + 语言文件」，最后才用内置精简表兜底。
 ''' </summary>
 Public Module ModCommandRegistry
 
@@ -47,6 +48,16 @@ Public Module ModCommandRegistry
 
     ''' <summary>缓存格式版本：结构变化时加一，让旧缓存自动失效。</summary>
     Private Const CacheVersion As Integer = 2
+
+    ''' <summary>随启动器发布的固定表版本：内容重新生成时跟着加一。</summary>
+    Private Const BundledVersion As Integer = 1
+
+    ''' <summary>随启动器发布的固定表（tools\gen-commandids.ps1 生成）。</summary>
+    Private ReadOnly Property BundledFile As String
+        Get
+            Return Paths.Base & "Resources\CommandIds.json"
+        End Get
+    End Property
 
     ''' <summary>缓存目录。</summary>
     Private ReadOnly Property CacheDir As String
@@ -96,7 +107,13 @@ Public Module ModCommandRegistry
             If LoadDone Then Return
             Dim Sw As Stopwatch = Stopwatch.StartNew()
             Try
-                '① 缓存
+                '① 随启动器的固定表：不依赖本机是否装过游戏，新用户也能直接查到
+                If TryReadBundled() Then
+                    LoadDone = True
+                    Logger.Info($"指令候选表：读内置数据（{Items.Count} 物品 / {Blocks.Count} 方块 / {Entities.Count} 实体，{Sw.ElapsedMilliseconds} ms）")
+                    Return
+                End If
+                '② 缓存（只在缺少内置数据时才会走到这里）
                 Dim Inst = McInstanceSelected
                 Dim InstName As String = If(Inst?.IsLoaded, Inst.Name, "")
                 If Not String.IsNullOrEmpty(InstName) AndAlso TryReadCache(InstName) Then
@@ -104,7 +121,7 @@ Public Module ModCommandRegistry
                     Logger.Info($"指令候选表：读缓存（{Items.Count} 物品 / {Blocks.Count} 方块 / {Entities.Count} 实体，{Sw.ElapsedMilliseconds} ms）")
                     Return
                 End If
-                '② 从实例读
+                '③ 从实例读
                 If Not String.IsNullOrEmpty(InstName) Then
                     If TryReadFromInstance(Inst) Then
                         LoadDone = True
@@ -113,7 +130,7 @@ Public Module ModCommandRegistry
                         Return
                     End If
                 End If
-                '③ 兜底
+                '④ 兜底
                 BuildFallback()
                 LoadDone = True
                 Logger.Warn($"指令候选表：使用内置精简表（{Items.Count} 物品 / {Blocks.Count} 方块，{Sw.ElapsedMilliseconds} ms）")
@@ -126,6 +143,46 @@ Public Module ModCommandRegistry
             End Try
         End SyncLock
     End Sub
+
+    '===============================
+    '  随启动器的固定表
+    '===============================
+
+    ''' <summary>
+    ''' 读随启动器发布的固定 ID 表。它由 tools\gen-commandids.ps1 从原版资源生成，
+    ''' 与用户是否装过游戏、装的哪个版本都无关，所以新用户第一次打开指令查询也有完整候选。
+    ''' </summary>
+    Private Function TryReadBundled() As Boolean
+        Try
+            If Not FileUtils.Exists(BundledFile) Then Return False
+            Dim Json As JObject = FileUtils.ReadAsString(BundledFile).DeserializeJson()
+            If Json Is Nothing Then Return False
+            Dim VerNode = Json("Ver")
+            If VerNode Is Nothing Then Return False
+            Dim FileVer As String = VerNode.ToString()
+            If FileVer <> BundledVersion.ToString() Then
+                Logger.Warn($"指令候选表内置数据版本不匹配（文件 {FileVer}，期望 {BundledVersion}），改用其它来源")
+                Return False
+            End If
+            ReadList(Json, "Items", Items)
+            ReadList(Json, "Blocks", Blocks)
+            ReadList(Json, "Entities", Entities)
+            ReadList(Json, "Effects", Effects)
+            ReadList(Json, "Enchantments", Enchantments)
+            ReadList(Json, "Attributes", Attributes)
+            ReadList(Json, "Biomes", Biomes)
+            ReadList(Json, "Particles", Particles)
+            ReadList(Json, "GameRules", GameRules)
+            ReadList(Json, "Structures", Structures)
+            ReadList(Json, "Sounds", Sounds)
+            If Items.Count = 0 AndAlso Blocks.Count = 0 Then Return False
+            SourceText = "内置数据（随启动器）"
+            Return True
+        Catch ex As Exception
+            Logger.Warn(ex, "读取指令候选表内置数据失败")
+            Return False
+        End Try
+    End Function
 
     '===============================
     '  从实例读取
