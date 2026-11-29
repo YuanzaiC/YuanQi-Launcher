@@ -955,10 +955,10 @@ Public Class FormMain
             ElseIf Settings.Get(Of Integer)("SystemEulaVersion") < EulaVersion Then
                 Select Case MyMsgBox(
                     If(Settings.Get(Of Integer)("SystemEulaVersion") = 0,
-                        "在使用缘启前，请先阅读用户协议与免责声明。",
-                        $"缘启的用户协议与免责声明已更新。{vbCrLf}请阅读更新后的用户协议与免责声明。"),
-                        "协议授权", "同意", "拒绝", "查看用户协议与免责声明",
-                        Button3Action:=Sub() OpenWebsite("https://shimo.im/docs/rGrd8pY8xWkt6ryW"))
+                        "在使用缘启前，请先阅读用户协议与隐私政策。",
+                        $"缘启的用户协议与隐私政策已更新。{vbCrLf}请阅读更新后的用户协议与隐私政策。"),
+                        "协议授权", "同意", "拒绝", "查看用户协议与隐私政策",
+                        Button3Action:=Sub() OpenWebsite(ModTools.PrivacyPolicyUrl))
                     Case 1
                         Settings.Set("SystemEulaVersion", EulaVersion)
                     Case 2

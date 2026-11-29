@@ -240,5 +240,6 @@ msbuild "YuanQi Launcher.sln" /t:Build /p:Configuration=Release
 - **与 PCL 的关系**：缘启基于龙腾猫跃 (LTCat) 开发的 **Plain Craft Launcher 2.14.0.0 开源版本**，由第三方独立二次创作，**与 PCL 官方无关**。遵循《PCL 分发有限许可》与《PCL 存储库合理使用指南》，支持 Minecraft 正版。
 - **致谢**：龙腾猫跃 (LTCat) 与所有 [PCL 贡献者](https://github.com/Meloong-Git/PCL)、[陶瓦联机 (Terracotta)](https://github.com/burningtnt/Terracotta)、cubiomes。想支持上游工作，欢迎前往 [爱发电](https://meloong.com/afd/a/LTCat) 赞助 PCL 原作者。
 - **反馈**：欢迎提交 [Issue](https://github.com/YuanzaiC/YuanQi-Launcher/issues)（问题反馈 / 功能建议），请附上启动器版本号（关于页底部）、操作步骤与最新日志（工具箱 → 打开日志文件夹）。
+- **协议与隐私**：[用户协议与隐私政策](docs/用户协议与隐私政策.md)
 
 <div align="center"><sub>缘启 YuanQi Launcher · 由 缘栽 维护</sub></div>

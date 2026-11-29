@@ -2,6 +2,7 @@ Public Class MyMsgGuide
 
     Private ReadOnly MyConverter As MyMsgBoxConverter
     Private ReadOnly Uuid As Integer = GetUuid()
+    Private PrivacyPage As PageWeb
     ''' <summary>
     ''' 当前显示到了第几步，从 0 开始。
     ''' </summary>
@@ -12,6 +13,13 @@ Public Class MyMsgGuide
     Private Const ImportStep As Integer = 4
     ''' <summary>硬件加速重启后，首次引导直接从导入页继续。</summary>
     Public Const ResumeImportStep As Integer = ImportStep
+
+    ''' <summary>隐私政策网页是否正由引导弹窗打开。</summary>
+    Public ReadOnly Property IsPrivacyPageOpen As Boolean
+        Get
+            Return PrivacyPage IsNot Nothing
+        End Get
+    End Property
 
     Public Sub New(Converter As MyMsgBoxConverter)
         Try
@@ -120,7 +128,24 @@ Public Class MyMsgGuide
     Private EnvChecked As Boolean = False
 
     Private Sub BtnEula_Click() Handles BtnEula.Click
-        OpenWebsite("https://shimo.im/docs/rGrd8pY8xWkt6ryW")
+        If PrivacyPage IsNot Nothing Then Return
+        FrmMain.PanMsg.Visibility = Visibility.Collapsed
+        Dim Page As New PageWeb
+        PrivacyPage = Page
+        AddHandler Page.Unloaded, AddressOf PrivacyPage_Unloaded
+        Page.Navigate(ModTools.PrivacyPolicyUrl)
+        FrmMain.PageChange(New FormMain.PageStackData With {
+            .Page = FormMain.PageType.Web,
+            .Additional = {ModTools.PrivacyPolicyUrl, Page}
+        })
+    End Sub
+
+    Private Sub PrivacyPage_Unloaded(sender As Object, e As RoutedEventArgs)
+        If sender IsNot PrivacyPage Then Return
+        RemoveHandler PrivacyPage.Unloaded, AddressOf PrivacyPage_Unloaded
+        PrivacyPage = Nothing
+        FrmMain.PanMsg.Visibility = Visibility.Visible
+        Visibility = Visibility.Visible
     End Sub
 
     Private Sub BtnEnvRun_Click() Handles BtnEnvRun.Click

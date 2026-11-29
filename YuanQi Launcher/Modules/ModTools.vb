@@ -18,6 +18,11 @@ Public Module ModTools
     Public Const WebsiteUrl As String = "https://yuanzaic.github.io/YuanQi-Launcher/"
 
     ''' <summary>
+    ''' 用户协议与隐私政策在仓库中的在线地址。
+    ''' </summary>
+    Public Const PrivacyPolicyUrl As String = RepoUrl & "/blob/main/docs/%E7%94%A8%E6%88%B7%E5%8D%8F%E8%AE%AE%E4%B8%8E%E9%9A%90%E7%A7%81%E6%94%BF%E7%AD%96.md"
+
+    ''' <summary>
     ''' 发布包（单文件安装包）的命名规则，需与 Releases 里的资产名一致。
     ''' </summary>
     Public Function InstallerAssetName(Version As String) As String

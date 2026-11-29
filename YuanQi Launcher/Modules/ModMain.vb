@@ -495,8 +495,16 @@ EndHint:
         Try
             If FrmMain?.PanMsg Is Nothing OrElse FrmMain.WindowState = WindowState.Minimized Then Return
             If FrmMain.PanMsg.Children.Count > 0 Then
-                '弹窗中
-                FrmMain.PanMsg.Visibility = Visibility.Visible
+                '弹窗中；首次引导打开隐私网页时暂时隐藏弹窗，网页退出后恢复
+                Dim PrivacyOpen As Boolean = False
+                For Each Child As UIElement In FrmMain.PanMsg.Children
+                    Dim Guide As MyMsgGuide = TryCast(Child, MyMsgGuide)
+                    If Guide IsNot Nothing AndAlso Guide.IsPrivacyPageOpen Then
+                        PrivacyOpen = True
+                        Exit For
+                    End If
+                Next
+                FrmMain.PanMsg.Visibility = If(PrivacyOpen, Visibility.Collapsed, Visibility.Visible)
             ElseIf WaitingMyMsgBox.TryDequeue(TargetMsgBox) Then
                 '没有弹窗，显示一个等待的弹窗
                 FrmMain.PanMsg.Visibility = Visibility.Visible

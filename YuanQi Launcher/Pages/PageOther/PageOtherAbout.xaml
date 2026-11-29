@@ -96,8 +96,10 @@
             <!-- 法律信息 -->
             <local:MyCard Margin="0,0,0,15" Title="法律信息" IsSwapped="True" CanSwap="True">
                 <StackPanel Margin="25,39,23,20">
-                    <TextBlock Text="隐私声明与个人信息保护政策" TextWrapping="Wrap" Margin="0,0,0,4" FontWeight="Bold" />
-                    <TextBlock Margin="0,0,0,2" LineHeight="17" Text="缘启不收集、不上传任何个人信息，也没有内置任何数据上报通道。&#xa;你的登录凭据、设置与缓存仅保存在本机，并且可以在任何时候手动删除。&#xa;&#xa;这些数据全部放在程序目录下的 YQL 文件夹里，不写注册表；把整个文件夹拷走，就等于带走了全部设置。唯一例外：你在设置里主动勾选「使用高性能显卡」时，会往系统注册表写一条显卡首选项。" TextWrapping="Wrap" />
+                    <TextBlock Text="用户协议与隐私政策" TextWrapping="Wrap" Margin="0,0,0,4" FontWeight="Bold" />
+                    <TextBlock Margin="0,0,0,2" LineHeight="17" Text="缘启不建立自有账号系统，也不会主动上传你的游戏存档或本地文件。使用账户登录、资源下载、翻译、更新检查等功能时，会向对应第三方服务发送完成请求所必需的信息。&#xa;登录凭据、设置与缓存保存在程序目录下的 YQL 文件夹中，敏感凭据会采取本地加密或等效保护措施；你可以随时清理缓存或删除该文件夹。唯一会写入注册表的是你主动开启「使用高性能显卡」时保存的显卡首选项。" TextWrapping="Wrap" />
+                    <local:MyButton Text="查看用户协议与隐私政策" Height="34" Padding="14,0" Margin="0,12,0,0" HorizontalAlignment="Left"
+                                    local:CustomEventService.EventType="打开网页" local:CustomEventService.EventData="https://github.com/YuanzaiC/YuanQi-Launcher/blob/main/docs/%E7%94%A8%E6%88%B7%E5%8D%8F%E8%AE%AE%E4%B8%8E%E9%9A%90%E7%A7%81%E6%94%BF%E7%AD%96.md" />
                     <TextBlock Text="其他信息" TextWrapping="Wrap" Margin="0,10,0,4" FontWeight="Bold" />
                     <TextBlock Margin="0,0,0,2" LineHeight="17" Text="缘启 (YuanQi Launcher, YQL) 基于 Plain Craft Launcher 2.14.0.0 开源版本二次开发，原程序的著作权归其原作者所有。&#xa;非 MINECRAFT 官方产品。未经 MOJANG 或 MICROSOFT 批准，也不与 MOJANG 或 MICROSOFT 关联。" TextWrapping="Wrap" />
                 </StackPanel>
