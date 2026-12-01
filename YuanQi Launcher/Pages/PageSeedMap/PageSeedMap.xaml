@@ -84,13 +84,13 @@
         </Style>
     </local:MyPageRight.Resources>
 
-    <Grid x:Name="PanRoot" Background="#12161F">
+    <Grid x:Name="PanRoot" Background="#FFF1F3F5">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <!-- ==================== 地图视口（全幅铺满，无限平移） ==================== -->
-        <Border x:Name="PanMapViewport" ClipToBounds="True" Background="#0D1017" Cursor="ScrollAll">
+        <Border x:Name="PanMapViewport" ClipToBounds="True" Background="Transparent" Cursor="ScrollAll" RenderTransformOrigin="0.5,0.5">
             <Grid>
                 <Canvas x:Name="MapRoot">
                 <Canvas.RenderTransform>
@@ -120,12 +120,11 @@
                 <Canvas.Effect>
                     <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="0" Opacity="0.9" RenderingBias="Performance" />
                 </Canvas.Effect>
-            </Canvas>
-            </Grid>
+            </Canvas></Grid>
         </Border>
 
         <!-- 地图暗角，衬托白色浮动卡片 -->
-        <Border IsHitTestVisible="False">
+        <Border x:Name="PanMapVignette" IsHitTestVisible="False">
             <Border.Background>
                 <RadialGradientBrush GradientOrigin="0.5,0.5" Center="0.5,0.5" RadiusX="0.75" RadiusY="0.75">
                     <GradientStop Color="#00000000" Offset="0.55" />
@@ -135,7 +134,7 @@
         </Border>
 
         <!-- ==================== 顶部菜单栏（进入时自上向下浮现） ==================== -->
-        <Border x:Name="PanTopBar" Height="48" Margin="12,12,12,0" VerticalAlignment="Top"
+        <Border x:Name="PanTopBar" Panel.ZIndex="60" Height="48" Margin="12,12,12,0" VerticalAlignment="Top"
                 Background="{DynamicResource BrushSurface}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
                 CornerRadius="10" Padding="10,0" SnapsToDevicePixels="True">
             <Border.Effect>
@@ -206,7 +205,7 @@
         </Border>
 
         <!-- ==================== 左侧工具栏 ==================== -->
-        <Border x:Name="PanToolRail" Width="46" Margin="12,72,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+        <Border x:Name="PanToolRail" Panel.ZIndex="60" Width="46" Margin="12,72,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
                 Background="{DynamicResource BrushSurface}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
                 CornerRadius="10" Padding="4,5" SnapsToDevicePixels="True">
             <Border.Effect>

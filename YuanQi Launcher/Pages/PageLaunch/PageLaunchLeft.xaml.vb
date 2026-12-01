@@ -1931,7 +1931,7 @@ Finish:
     End Sub
     '启动按钮
     Public Sub LaunchButtonClick() Handles BtnLaunch.Click
-        If McLaunchLoader.State = LoadState.Loading OrElse Not BtnLaunch.IsEnabled OrElse
+        If McLaunchLoader.State = LoadState.Loading OrElse BtnLaunchState = 4 OrElse Not BtnLaunch.IsEnabled OrElse
             (FrmMain.PageRight IsNot Nothing AndAlso FrmMain.PageRight.PageState <> MyPageRight.PageStates.ContentStay AndAlso FrmMain.PageRight.PageState <> MyPageRight.PageStates.ContentEnter) Then Return
         '愚人节处理
         If IsAprilEnabled AndAlso Not IsAprilGiveup Then
@@ -2021,6 +2021,44 @@ Finish:
             Catch ex As Exception
             End Try
         Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 账户池为空时同步主按钮的禁用状态；账号增删后无需重扫版本列表。
+    ''' 游戏已经运行时仍优先保留“关闭游戏”。
+    ''' </summary>
+    Private Sub RefreshLaunchAccountAvailability()
+        Try
+            If BtnLaunch Is Nothing OrElse Not BtnLaunch.IsLoaded Then Return
+            If McInstanceSelected Is Nothing Then Return
+            If BtnLaunchState <> 3 AndAlso BtnLaunchState <> 4 Then Return
+            If GetRunningWatcherForCurrent() IsNot Nothing Then
+                If BtnLaunchState = 4 Then
+                    BtnLaunchState = 3
+                    FrmLaunchLeft.BtnLaunch.UseGrayDisabledBackground = False
+                    FrmLaunchLeft.BtnLaunch.IsEnabled = True
+                    RefreshLaunchButtonText()
+                End If
+                Return
+            End If
+            If Not HasAnyAccount() Then
+                If BtnLaunchState <> 4 Then
+                    BtnLaunchState = 4
+                    FrmLaunchLeft.BtnLaunch.Text = "尚未注册账号"
+                    FrmLaunchLeft.BtnLaunch.UseGrayDisabledBackground = True
+                    FrmLaunchLeft.BtnLaunch.IsEnabled = True
+                    FrmLaunchLeft.BtnLaunch.Logo = LaunchLogoPlay
+                    Logger.Info("启动按钮：已选择版本但尚未注册账号")
+                End If
+            ElseIf BtnLaunchState = 4 Then
+                BtnLaunchState = 3
+                FrmLaunchLeft.BtnLaunch.UseGrayDisabledBackground = False
+                FrmLaunchLeft.BtnLaunch.IsEnabled = True
+                RefreshLaunchButtonText()
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新启动按钮账号状态失败")
         End Try
     End Sub
 
@@ -2138,6 +2176,7 @@ Finish:
             _LaunchButtonTimer = New Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(500)}
             AddHandler _LaunchButtonTimer.Tick,
                 Sub()
+                    RefreshLaunchAccountAvailability()
                     RefreshLaunchButtonText()
                     UpdateDodgeState()
                 End Sub
@@ -2169,7 +2208,9 @@ Finish:
         If Not IsLoadFinished Then
             CurrentState = 0
         ElseIf InstanceUsable Then
-            CurrentState = 3
+            '版本已就绪但账户池为空时，不把主按钮显示成可启动状态。
+            '若当前实例已经有游戏在运行，仍优先保留“关闭游戏”。
+            CurrentState = If(GetRunningWatcherForCurrent() Is Nothing AndAlso Not HasAnyAccount(), 4, 3)
         ElseIf LoaderBusy Then
             CurrentState = 0
         ElseIf McInstanceSelected Is Nothing Then
@@ -2186,11 +2227,12 @@ Finish:
            If(McInstanceSelected Is Nothing, "", McInstanceSelected.PathVersion) = If(BtnLaunchInstance Is Nothing, "", BtnLaunchInstance.PathVersion) Then GoTo ExitRefresh
         BtnLaunchInstance = McInstanceSelected
         BtnLaunchState = CurrentState
+        FrmLaunchLeft.BtnLaunch.UseGrayDisabledBackground = CurrentState = 4
         Select Case CurrentState
             Case 0
                 Logger.Info("启动按钮：正在加载 Minecraft 版本")
                 FrmLaunchLeft.BtnLaunch.Text = "正在加载"
-                FrmLaunchLeft.BtnLaunch.IsEnabled = False
+                FrmLaunchLeft.BtnLaunch.IsEnabled = True
                 FrmLaunchLeft.LabInstanceName.Text = "正在加载中，请稍候"
                 FrmLaunchLeft.BtnVersion.IsEnabled = False
                 FrmLaunchLeft.BtnMore.Visibility = Visibility.Collapsed
@@ -2216,6 +2258,13 @@ Finish:
                 FrmLaunchLeft.LabInstanceName.Text = McInstanceSelected.Name
                 RefreshLaunchButtonText()
                 'FrmLaunchLeft.BtnMore.Visibility = Visibility.Visible '由功能隐藏设置修改
+            Case 4
+                Logger.Info($"启动按钮：已选择版本但尚未注册账号：{McInstanceSelected.PathVersion}")
+                FrmLaunchLeft.BtnLaunch.Text = "尚未注册账号"
+                FrmLaunchLeft.BtnLaunch.IsEnabled = True
+                FrmLaunchLeft.BtnLaunch.Logo = LaunchLogoPlay
+                FrmLaunchLeft.BtnVersion.IsEnabled = True
+                FrmLaunchLeft.LabInstanceName.Text = McInstanceSelected.Name
         End Select
 ExitRefresh:
         '功能隐藏
@@ -2225,8 +2274,9 @@ ExitRefresh:
         FrmLaunchLeft.BtnVersion.Visibility = If(SelectAvailable, Visibility.Visible, Visibility.Collapsed)
         FrmLaunchLeft.BtnImportFolder.Visibility = If(ShowNoInstanceImports AndAlso SelectAvailable, Visibility.Visible, Visibility.Collapsed)
         FrmLaunchLeft.BtnImportModpack.Visibility = If(ShowNoInstanceImports AndAlso DownloadAvailable, Visibility.Visible, Visibility.Collapsed)
-        FrmLaunchLeft.BtnInstanceFolder.Visibility = If(CurrentState = 3, Visibility.Visible, Visibility.Collapsed)
-        If CurrentState = 3 Then
+        Dim HasSelectedVersion As Boolean = CurrentState = 3 OrElse CurrentState = 4
+        FrmLaunchLeft.BtnInstanceFolder.Visibility = If(HasSelectedVersion, Visibility.Visible, Visibility.Collapsed)
+        If HasSelectedVersion Then
             FrmLaunchLeft.BtnMore.Visibility = FrmLaunchLeft.BtnVersion.Visibility
         End If
     End Sub
@@ -2553,8 +2603,12 @@ ExitRefresh:
                 End Select
             End If
             If SkinHeadAccount IsNot Nothing Then SkinHeadAccount.SetSkin(GetAccountSkinAddress())
+            RefreshLaunchAccountAvailability()
             FrmMain?.RefreshAccountAvatar()
-            RefreshAccountMenu()
+            '主页信息可能由后台头像补齐触发；菜单展开期间保持现有行不动。
+            If PanAccountMenu Is Nothing OrElse PanAccountMenu.Visibility <> Visibility.Visible Then
+                RefreshAccountMenu()
+            End If
 
             '问候语（每次启动随机一句；同一账号/实例下保持不变，切账号或换版本才重新抽）
             Try
@@ -2866,12 +2920,12 @@ ExitRefresh:
         End Try
     End Sub
 
-    '快捷入口：打开种子地图
-    Private Sub BtnGoSeedMap_Click() Handles BtnGoSeedMap.Click
+    '快捷入口：打开下载页
+    Private Sub BtnGoDownload_Click() Handles BtnGoDownload.Click
         Try
-            FrmMain.PageChange(FormMain.PageType.SeedMap)
+            FrmMain.PageChange(FormMain.PageType.Download)
         Catch ex As Exception
-            Logger.Error(ex, "打开种子地图失败", LogBehavior.Toast)
+            Logger.Error(ex, "打开下载页失败", LogBehavior.Toast)
         End Try
     End Sub
 
@@ -2929,6 +2983,7 @@ ExitRefresh:
             Dim Open As Boolean = PanAccountMenu.Visibility <> Visibility.Visible
             '浮层展开时关掉胶囊的悬浮提示，否则它会在列表上方弹出来挡住账户项（见 PanAccountMenu_IsVisibleChanged）
             If Open Then
+                RefreshAccountMenu()
                 PanAccountMenu.Visibility = Visibility.Visible
                 '量自然高度：临时放开 MaxHeight 同步量一次，立刻收回，这一帧还没排布所以不会闪
                 PanAccountMenu.MaxHeight = Double.PositiveInfinity
@@ -2948,8 +3003,7 @@ ExitRefresh:
                                      PanAccountMenu.MaxHeight = _AccountMenuHeight
                                  Catch
                                  End Try
-                             End Sub, Target, 240, 0, New AniEaseOutFluent(AniEasePower.Weak)),
-                    AaCode(Sub() RefreshAccountMenu(), 30)
+                             End Sub, Target, 240, 0, New AniEaseOutFluent(AniEasePower.Weak))
                 }, "Account Menu")
             Else
                 CloseAccountMenu()
@@ -3143,7 +3197,12 @@ ExitRefresh:
     ''' <summary>供外部（导航栏头像）在切换账户后刷新主页账户相关 UI。</summary>
     Public Sub RefreshAccountUi()
         Try
-            RefreshAccountMenu()
+            '下拉菜单已经显示时，后台补头像不能重建正在看的账号行：
+            '重建会销毁并重新创建每一行头像，表现为展开动画结束后头像又轻轻跳一下。
+            '下次展开前 BtnAccount_Click 会统一刷新，因此这里跳过不会漏掉新头像。
+            If PanAccountMenu Is Nothing OrElse PanAccountMenu.Visibility <> Visibility.Visible Then
+                RefreshAccountMenu()
+            End If
             RefreshHomeInfo()
             PulseAccountCapsule()
             '导航栏头像也要跟着换，本页未创建时同样生效
@@ -3665,15 +3724,19 @@ ExitRefresh:
                     End Sub)
                 ElseIf McLoginMsLoader.State = LoadState.Canceled Then
                     '取消不弹提示：网页横幅已经写明「已取消登录」
+                    If PageWeb.HasLoginPage Then PageWeb.NotifyLoginFailed("已取消登录")
                     Logger.Info("微软登录：已取消，未添加账户")
                 Else
-                    '失败要说出来：以前这里只处理了「成功」，登录失败就什么都不发生
-                    ShowLoginError(McLoginMsLoader.Error, "微软登录")
-                    PageWeb.NotifyLoginFailed(If(McLoginMsLoader.Error Is Nothing, "登录失败", McLoginMsLoader.Error.Message.TrimStart("$")))
+                    '失败结果优先显示在网页横幅里；只有没有登录网页时才回退到弹窗
+                    Dim LoginMessage As String = If(McLoginMsLoader.Error Is Nothing, "登录失败", McLoginMsLoader.Error.Message.TrimStart("$"))
+                    Dim HasLoginBanner As Boolean = PageWeb.HasLoginPage
+                    PageWeb.NotifyLoginFailed(LoginMessage)
+                    If Not HasLoginBanner Then ShowLoginError(McLoginMsLoader.Error, "微软登录")
                 End If
             Catch ex As Exception
-                ShowLoginError(ex, "微软登录")
-                PageWeb.NotifyLoginFailed(ex.Message.TrimStart("$"))
+                Dim HasLoginBanner As Boolean = PageWeb.HasLoginPage
+                PageWeb.NotifyLoginFailed(ex.Message)
+                If Not HasLoginBanner Then ShowLoginError(ex, "微软登录")
             End Try
         End Sub, "Add Ms Account")
     End Sub
@@ -5100,7 +5163,7 @@ ExitRefresh:
     ''' <summary>按下：下压归位，投影收紧（与 MyButton 自带的按压缩放叠加）。</summary>
     Private Sub BtnLaunch_PreviewDown(sender As Object, e As MouseButtonEventArgs) Handles BtnLaunch.PreviewMouseLeftButtonDown
         Try
-            If Not BtnLaunch.IsEnabled Then Return
+            If Not BtnLaunch.IsEnabled OrElse BtnLaunchState = 4 Then Return
             HeroBtnLift(0, 14, 2)
         Catch
         End Try
@@ -5109,7 +5172,7 @@ ExitRefresh:
     ''' <summary>抬起：恢复悬停态。</summary>
     Private Sub BtnLaunch_PreviewUp(sender As Object, e As MouseButtonEventArgs) Handles BtnLaunch.PreviewMouseLeftButtonUp
         Try
-            If Not BtnLaunch.IsEnabled Then Return
+            If Not BtnLaunch.IsEnabled OrElse BtnLaunchState = 4 Then Return
             HeroBtnLift(-2, 26, 6)
         Catch
         End Try

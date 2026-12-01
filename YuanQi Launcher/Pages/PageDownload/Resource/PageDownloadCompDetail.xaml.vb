@@ -2,6 +2,7 @@ Imports System.Collections.ObjectModel
 
 Public Class PageDownloadResourceDetail
     Private ResourceItem As MyResourceItem = Nothing
+    Private ExpandedCardTitles As New List(Of String)
 
     ''' <summary>
     ''' 当前页面应展示的内容类别。
@@ -12,11 +13,17 @@ Public Class PageDownloadResourceDetail
     Private TargetVersion As String
     Private TargetLoaders As ModLoaders
     Public Sub LoadPageArguments() Handles Me.Loaded
-        Project = FrmMain.PageCurrent.Additional(0)
-        TargetVersion = FrmMain.PageCurrent.Additional(2)
-        TargetLoaders = CType(FrmMain.PageCurrent.Additional(3), ModLoaders)
+        If FrmMain.PageCurrent.Page <> FormMain.PageType.ResourceDetail Then Return
+        Dim Additional = TryCast(FrmMain.PageCurrent.Additional, Object())
+        If Additional Is Nothing OrElse Additional.Length < 5 Then Return
+        Dim PageProject = TryCast(Additional(0), ResourceProject)
+        If PageProject Is Nothing Then Return
+        Project = PageProject
+        ExpandedCardTitles = If(TryCast(Additional(1), List(Of String)), New List(Of String))
+        TargetVersion = Additional(2)
+        TargetLoaders = CType(Additional(3), ModLoaders)
         If TargetLoaders <> ModLoaders.None AndAlso Not TargetLoaders.Flags.IsSingle Then TargetLoaders = TargetLoaders.Flags.First() '强制取第一个
-        TargetResourceType = FrmMain.PageCurrent.Additional(4)
+        TargetResourceType = Additional(4)
     End Sub
 
 #Region "加载器"
@@ -219,8 +226,7 @@ GroupDone:
                 PanResults.Children.Add(NewCard)
                 '确定卡片是否默认展开
                 If Pair.Key = TargetCardName OrElse
-                   (FrmMain.PageCurrent.Additional IsNot Nothing AndAlso '#2761
-                   CType(FrmMain.PageCurrent.Additional(1), List(Of String)).Contains(NewCard.Title)) Then
+                   ExpandedCardTitles.Contains(NewCard.Title) Then
                     NewCard.BuildContent()
                 Else
                     NewCard.IsSwapped = True
@@ -337,7 +343,7 @@ GroupDone:
     Private IsFirstInit As Boolean = True
     Public Sub Init() Handles Me.PageEnter
         AniControlEnabled += 1
-        Project = FrmMain.PageCurrent.Additional(0)
+        LoadPageArguments()
         PanBack.ScrollToHome()
 
         '重启加载器

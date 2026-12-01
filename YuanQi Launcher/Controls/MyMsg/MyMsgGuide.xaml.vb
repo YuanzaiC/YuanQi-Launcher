@@ -280,6 +280,7 @@ Public Class MyMsgGuide
     End Sub
 
     Private Sub BtnSkip_Click() Handles BtnSkip.Click
+        ModGuide.GuideSkipped = True
         CloseGuide(2)
     End Sub
 

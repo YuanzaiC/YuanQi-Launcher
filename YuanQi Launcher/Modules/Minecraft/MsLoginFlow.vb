@@ -35,8 +35,20 @@ Public Class MsLoginSession
     Public RefreshToken As String = ""
     Public [Error] As Exception
     Public State As MsLoginState = MsLoginState.WaitingUser
-    ''' <summary>给弹窗显示的一句话状态。</summary>
+    ''' <summary>给网页横幅或回退弹窗显示的一句话状态。</summary>
     Public StatusText As String = "等待你在网页上完成授权……"
+
+    Private UserSigningInFlag As Integer
+
+    ''' <summary>
+    ''' 用户是否已经离开设备代码输入页，进入账号登录、验证或授权页面。
+    ''' 进入这一步后轮询会加速，授权完成时能更快反映到横幅。
+    ''' </summary>
+    Public ReadOnly Property IsUserSigningIn As Boolean
+        Get
+            Return Volatile.Read(UserSigningInFlag) <> 0
+        End Get
+    End Property
 
     ''' <summary>用户点了「取消」。</summary>
     Friend CancelRequested As Boolean = False
@@ -71,16 +83,23 @@ Public Class MsLoginSession
         Notify()
     End Sub
 
+    ''' <summary>网页已从输入设备代码进入账号登录流程。</summary>
+    Public Sub MarkUserSigningIn()
+        If Interlocked.Exchange(UserSigningInFlag, 1) <> 0 Then Return
+        StatusText = "正在等待你在网页上完成登录和授权……"
+        Notify()
+    End Sub
+
     Public Sub MarkAuthorized()
         State = MsLoginState.Authorized
-        StatusText = "授权成功，正在完成登录……"
+        StatusText = "授权完成，正在登录启动器……"
         Notify()
     End Sub
 
     Public Sub MarkFailed(Ex As Exception)
         [Error] = Ex
         State = MsLoginState.Failed
-        StatusText = "登录失败：" & If(Ex Is Nothing, "未知错误", Ex.Message)
+        StatusText = "登录失败：" & If(Ex Is Nothing, "未知错误", Ex.Message.TrimStart("$"))
         Notify()
     End Sub
 
@@ -212,20 +231,19 @@ Retry:
     ''' <summary>把会话状态映射成网页横幅状态推过去。</summary>
     Private Sub PushBanner(Page As PageWeb, Session As MsLoginSession)
         Try
-            Dim BannerState As Integer = 0
+            '用户离开设备代码页后不再显示代码，但保留一条「继续完成授权」的状态横幅。
+            Dim BannerState As Integer = If(Session.IsUserSigningIn, PageWeb.LoginBannerAwaitingAuthorization, PageWeb.LoginBannerWaitingCode)
             Dim Text As String = ""
             Select Case Session.State
                 Case MsLoginState.Authorized
-                    BannerState = 1
-                    Text = "账户正在加入缘启……"
+                    BannerState = PageWeb.LoginBannerWorking
+                    Text = "正在完成 Xbox / Minecraft 登录，请稍候。"
                 Case MsLoginState.Failed
-                    BannerState = 2
+                    BannerState = PageWeb.LoginBannerFailed
                     Text = Session.StatusText
                 Case MsLoginState.Canceled
-                    BannerState = 2
+                    BannerState = PageWeb.LoginBannerFailed
                     Text = "已取消登录"
-                Case Else
-                    BannerState = 0
             End Select
             RunInUi(Sub() Page.UpdateMsLoginBanner(BannerState, Text))
         Catch ex As Exception
@@ -280,8 +298,9 @@ Retry:
         Session.SetStatus("等待你在网页上完成授权……")
         Dim Interval As Integer = Session.IntervalSec
         Dim UnknownFailures As Integer = 0
-        '先等一轮，别一上来就撞 authorization_pending
-        SleepChecked(Session, IsCanceled, Interval * 1000)
+        Dim FastPollingDisabled As Boolean = False
+        '先等一轮，但用户一离开设备代码页就立即结束等待，进入更积极的检查节奏
+        SleepChecked(Session, IsCanceled, GetPollDelayMs(Session, Interval, FastPollingDisabled), WakeOnSigningIn:=True)
         Do While True
             If IsCanceled() Then
                 Session.MarkCanceled("登录加载已被中断")
@@ -322,6 +341,7 @@ Retry:
                             Handled = True
                         Case Response.Contains("slow_down")
                             Interval = Math.Min(60, Interval + 5)
+                            FastPollingDisabled = True '微软明确要求降速后，本次登录不再加速
                             Session.SetStatus($"微软要求放慢查询，间隔 {Interval} 秒")
                             Handled = True
                         Case Response.Contains("authorization_declined")
@@ -351,15 +371,27 @@ Retry:
                     End If
                 End If
             End Try
-            SleepChecked(Session, IsCanceled, Interval * 1000)
+            SleepChecked(Session, IsCanceled, GetPollDelayMs(Session, Interval, FastPollingDisabled))
         Loop
     End Sub
 
-    ''' <summary>可被打断的等待：每 200ms 检查一次是否已取消。</summary>
-    Private Sub SleepChecked(Session As MsLoginSession, IsCanceled As Func(Of Boolean), Milliseconds As Integer)
+    ''' <summary>
+    ''' 用户还停在设备代码页时遵守微软给出的间隔；进入账号登录后缩短到最多 2 秒检查一次。
+    ''' 一旦微软返回 slow_down，就恢复服务端要求的间隔，避免被限流。
+    ''' </summary>
+    Private Function GetPollDelayMs(Session As MsLoginSession, IntervalSec As Integer, FastPollingDisabled As Boolean) As Integer
+        Dim ServerDelay As Integer = Math.Max(1000, IntervalSec * 1000)
+        If Session.IsUserSigningIn AndAlso Not FastPollingDisabled Then Return Math.Min(ServerDelay, 2000)
+        Return ServerDelay
+    End Function
+
+    ''' <summary>可被打断的等待：每 200ms 检查一次是否已取消；可提前响应用户进入登录页。</summary>
+    Private Sub SleepChecked(Session As MsLoginSession, IsCanceled As Func(Of Boolean), Milliseconds As Integer, Optional WakeOnSigningIn As Boolean = False)
+        Dim AlreadySigningIn As Boolean = Session.IsUserSigningIn
         Dim EndTick As Long = GetTimeMs() + Milliseconds
         Do While GetTimeMs() < EndTick
             If IsCanceled() OrElse Session.CancelRequested Then Return
+            If WakeOnSigningIn AndAlso Not AlreadySigningIn AndAlso Session.IsUserSigningIn Then Return
             Thread.Sleep(Math.Min(200, Math.Max(1, CInt(EndTick - GetTimeMs()))))
         Loop
     End Sub

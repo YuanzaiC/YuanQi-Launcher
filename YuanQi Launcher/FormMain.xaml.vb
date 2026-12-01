@@ -810,7 +810,6 @@ Public Class FormMain
         End Try
     End Sub
 
-
     Private Sub FormMain_Loaded(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
         ApplicationStartTick = GetTimeMs()
         Handle = New WindowInteropHelper(Me).Handle
@@ -935,7 +934,7 @@ Public Class FormMain
         '设置是在 Loaded 之后才从磁盘加载的，这里排到空闲时机再应用一次，
         '否则构造函数与 Loaded 开头读到的都是默认值（False），开关等于没生效
         Dispatcher.BeginInvoke(New Action(AddressOf ApplyWindowAccelerationMode),
-                               System.Windows.Threading.DispatcherPriority.ApplicationIdle)
+                               System.Windows.Threading.DispatcherPriority.Background)
     End Sub
     ''' <summary>
     ''' 启动后执行的初始化：协议授权、Java 初始化与各加载池。
@@ -2129,7 +2128,7 @@ Public Class FormMain
         RunInUiWait(
         Sub()
             Try
-                '教程还没走完就关启动器：当作用户主动结束，下次启动不再自动续上
+                '只清理界面，不把未完成的教程记成已完成；下次启动继续显示
                 If ModGuide.IsRunning Then ModGuide.[Stop]()
             Catch ex As Exception
                 Logger.Warn(ex, "关闭引导失败")
@@ -2517,8 +2516,14 @@ Public Class FormMain
     Public IsRailCollapsed As Boolean = False
     ''' <summary>进入全幅页面（网页 / 种子地图）前的导航栏折叠状态，离开时恢复。</summary>
     Private _RailCollapsedBeforeFullBleed As Boolean = False
-    ''' <summary>导航栏折叠/展开动画进行中：内容区宽度由动画逐帧驱动，左侧背景宽度应即时跟随而非叠加二次动画（否则产生回弹）。</summary>
+    ''' <summary>导航栏折叠/展开动画进行中：普通页面的背景宽度需要即时跟随导航栏。</summary>
     Private _RailAnimating As Boolean = False
+    ''' <summary>
+    ''' 种子地图切页期间用于接管真实白底的宽度动画；地图展开由页面挂载后独立开始。
+    ''' </summary>
+    Private _SeedMapEntryTarget As PageSeedMap = Nothing
+    ''' <summary>导航栏收起完成后再解除种子地图首屏的最终尺寸锁定。</summary>
+    Private _SeedMapLayoutTarget As PageSeedMap = Nothing
     ''' <summary>
     ''' 左侧主图标栏的当前宽度（展开 72，收起 48）。
     ''' </summary>
@@ -2527,10 +2532,9 @@ Public Class FormMain
             Return If(IsRailCollapsed, 48, 72)
         End Get
     End Property
-    Private Sub RefreshRailLayout(animate As Boolean)
-        Dim NewWidth As Double = RailWidth
+    Private Sub RefreshRailVisuals(Optional animate As Boolean = True)
         For Each Item In PanTitleSelect.Children
-            If TypeOf Item Is MyNavItem Then CType(Item, MyNavItem).Collapsed = IsRailCollapsed
+            If TypeOf Item Is MyNavItem Then CType(Item, MyNavItem).SetCollapsed(IsRailCollapsed, animate)
         Next
         '折叠按钮的箭头指示"点一下会往哪边去"：展开时指左（收起），收起时指右（展开）
         If PathRailToggle IsNot Nothing Then
@@ -2541,21 +2545,31 @@ Public Class FormMain
             BtnRailToggle.ToolTip = If(IsRailCollapsed, "展开导航", "收起导航")
         End If
         PanHint.Margin = New Thickness(0)
+        PopHint.HorizontalOffset = RailWidth + 16
+    End Sub
+    Private Sub RefreshRailLayout(animate As Boolean)
+        Dim NewWidth As Double = RailWidth
+        RefreshRailVisuals(animate)
         If animate Then
             '导航栏宽度作为主动画：内容区边距与宽度在其 SizeChanged 中逐帧跟随，
             '使两侧边缘全程贴合、平滑过渡（无瞬间跳位）
             _RailAnimating = True
-            AniStart(AaWidth(PanNavRail, NewWidth - PanNavRail.ActualWidth, 320, , New AniEaseOutBack(AniEasePower.Weak)), "FrmMain Rail", True)
-            AniStart({AaCode(Sub() _RailAnimating = False, 340, True)}, "FrmMain Rail Done", True)
+            AniStart({
+                AaWidth(PanNavRail, NewWidth - PanNavRail.ActualWidth, 320, , New AniEaseOutBack(AniEasePower.Weak)),
+                AaCode(
+                    Sub()
+                        _RailAnimating = False
+                        FinishSeedMapLayoutTransition()
+                    End Sub, 340, True)
+            }, "FrmMain Rail", True)
             ApplyRailWidth(PanNavRail.ActualWidth)
         Else
             AniStop("FrmMain Rail")
-            AniStop("FrmMain Rail Done")
             _RailAnimating = False
             PanNavRail.Width = NewWidth
             ApplyRailWidth(NewWidth)
+            FinishSeedMapLayoutTransition()
         End If
-        PopHint.HorizontalOffset = NewWidth + 16
     End Sub
 
     ''' <summary>按导航栏当前宽度同步内容区边距与宽度（导航栏动画期间逐帧调用）。</summary>
@@ -4297,6 +4311,7 @@ Public Class FormMain
                 End Sub), System.Windows.Threading.DispatcherPriority.Input)
             Return
         End If
+        If Stack.Page <> PageType.SeedMap Then CancelSeedMapEntryTransition()
         AniControlEnabled += 1
         Try
 
@@ -4345,6 +4360,7 @@ Public Class FormMain
                     PageChangeAnim(New MyPageLeft, FrmLinkMain)
                 Case PageType.SeedMap '种子地图
                     If FrmSeedMapMain Is Nothing Then FrmSeedMapMain = New PageSeedMap
+                    BeginSeedMapEntryTransition(FrmSeedMapMain)
                     PageChangeAnim(New MyPageLeft, FrmSeedMapMain)
                 Case PageType.Setup '设置
                     If FrmSetupLeft Is Nothing Then FrmSetupLeft = New PageSetupLeft
@@ -4402,6 +4418,9 @@ Public Class FormMain
             ElseIf IsFullBleedPage(PageLast.Page) AndAlso Not IsFullBleedPage(Stack.Page) Then
                 IsRailCollapsed = _RailCollapsedBeforeFullBleed
                 RefreshRailLayout(True)
+            ElseIf _SeedMapLayoutTarget IsNot Nothing AndAlso Not _RailAnimating Then
+                '从另一个全幅页进入时导航栏已经是最终宽度，不需要等待并不存在的收起动画。
+                FinishSeedMapLayoutTransition()
             End If
         Catch ex As Exception
             Logger.Warn(ex, "切换全幅页面时调整导航栏失败")
@@ -4412,6 +4431,70 @@ Public Class FormMain
     Private Function IsFullBleedPage(Page As PageType) As Boolean
         Return Page = PageType.Web OrElse Page = PageType.SeedMap
     End Function
+
+    ''' <summary>
+    ''' 切页前只预置种子地图的初始画面；此时不生成、不展示，也不参与任何页面框架计时。
+    ''' </summary>
+    Private Sub BeginSeedMapEntryTransition(Target As PageSeedMap)
+        AniStop("FrmMain LeftChange")
+        RestoreSeedMapBackgroundLayer()
+        _SeedMapEntryTarget = Target
+        _SeedMapLayoutTarget = Target
+
+        '切页开始前锁住当前二级菜单白底的真实宽度。若等到旧页面列收缩后才读，
+        '白底可能已经是 0，退场就会只剩种子地图底色。
+        Dim StartWidth As Double = Math.Max(RectLeftBackground.Width, PanMainLeft.ActualWidth)
+        RectLeftBackground.Width = StartWidth
+        RectLeftShadow.Opacity = If(StartWidth > 0.1, 1.0, 0.0)
+
+        '全幅页面最终会收起导航栏。先把最终内容尺寸交给种子地图，
+        '让首屏层级从第一块瓦片开始就按最终视口计算，避免布局展开过程中先画粗层再换细层。
+        Dim FinalContentWidth As Double = Math.Max(1.0, PanForm.Width - 48.0)
+        Dim FinalContentHeight As Double = Math.Max(1.0, PanMain.ActualHeight)
+        Target.ArmSeedMapHostTransition(FinalContentWidth, FinalContentHeight)
+        '从切页第一帧就把真实白底抬到内容层上方；宽度仍由 PanMainLeft_Resize 驱动。
+        RaiseSeedMapBackgroundLayer()
+    End Sub
+
+    Private Sub CancelSeedMapEntryTransition()
+        Dim Target = _SeedMapEntryTarget
+        FinishSeedMapLayoutTransition()
+        RestoreSeedMapBackgroundLayer()
+        If Target IsNot Nothing Then Target.RevealSeedMapHostSurface()
+        _SeedMapEntryTarget = Nothing
+    End Sub
+
+    ''' <summary>导航栏完全落到最终宽度后，解除种子地图首屏的临时尺寸与精度锁。</summary>
+    Private Sub FinishSeedMapLayoutTransition()
+        Dim Target = _SeedMapLayoutTarget
+        _SeedMapLayoutTarget = Nothing
+        If Target IsNot Nothing Then Target.CompleteSeedMapHostTransition()
+    End Sub
+
+    ''' <summary>白底完成自身宽度动画后释放切页状态，并恢复它原本的排列层级。</summary>
+    Private Sub FinishSeedMapBackgroundTransition()
+        Dim Target = _SeedMapEntryTarget
+        If Target Is Nothing Then Return
+        If PageCurrent.Page <> PageType.SeedMap Then Return
+        If Not Object.ReferenceEquals(PageRight, Target) Then Return
+        Target.RevealSeedMapHostSurface()
+        RestoreSeedMapBackgroundLayer()
+        _SeedMapEntryTarget = Nothing
+    End Sub
+
+    ''' <summary>
+    ''' 切页期间把真实二级菜单白底临时抬到内容区上方，让用户能看见它随页面移动；
+    ''' 这里不创建仿制遮罩，宽度仍由 RectLeftBackground 的原有动画驱动。
+    ''' </summary>
+    Private Sub RaiseSeedMapBackgroundLayer()
+        Panel.SetZIndex(PanLeft, 10000)
+        PanLeft.IsHitTestVisible = False
+    End Sub
+
+    Private Sub RestoreSeedMapBackgroundLayer()
+        Panel.SetZIndex(PanLeft, 0)
+        PanLeft.IsHitTestVisible = True
+    End Sub
     ''' <summary>
     ''' 下载、设置、工具箱之间切换时，左侧菜单先整体淡出，再让新菜单入场。
     ''' </summary>
@@ -4432,7 +4515,7 @@ Public Class FormMain
         AniStart(AaOpacity(PanMainLeft, 1, 180,, New AniEaseOutFluent(AniEasePower.Weak)), "FrmMain TopPageMenu")
     End Sub
 
-    Private Sub PageChangeAnim(TargetLeft As FrameworkElement, TargetRight As FrameworkElement)
+    Private Sub PageChangeAnim(TargetLeft As FrameworkElement, TargetRight As FrameworkElement, Optional RightDelay As Integer = 110)
         Dim SequenceTopMenu As Boolean = ShouldSequenceTopPageMenu()
         AniStop("FrmMain LeftChange")
         AniStop("FrmMain TopPageMenu")
@@ -4500,7 +4583,7 @@ Public Class FormMain
                 PanMainRight.Background = Nothing
                 AniControlEnabled -= 1
                 RunInUi(Sub() BtnExtraBack.ShowRefresh(), True)
-            End Sub, 110),
+            End Sub, RightDelay),
             AaCode(
             Sub()
                 '延迟触发页面通用动画，以使得在 Loaded 事件中加载的控件得以处理
@@ -4511,6 +4594,7 @@ Public Class FormMain
         '新页面里的阴影是降档之后才建出来的，补一次降档遍历
         ModRenderPerf.RefreshLowPower()
     End Sub
+
     ''' <summary>
     ''' 退出子界面。
     ''' </summary>
@@ -4530,8 +4614,34 @@ Public Class FormMain
         PanMainLeft_Resize(e.NewSize.Width)
     End Sub
     Private Sub PanMainLeft_Resize(NewWidth As Double)
-        '导航栏折叠动画期间：背景宽度逐帧即时跟随，避免叠加二次动画产生回弹
+        '种子地图入场期间，真实白底和地图展开并行；这里只负责白底宽度动画。
+        If _SeedMapEntryTarget IsNot Nothing Then
+            RaiseSeedMapBackgroundLayer()
+            AniStop("FrmMain LeftChange")
+            Dim SeedMapBackgroundDelta As Double = NewWidth - RectLeftBackground.Width
+            If Math.Abs(SeedMapBackgroundDelta) > 0.1 Then
+                Dim ShadowTarget As Double = If(NewWidth > 0.1, 1.0, 0.0)
+                AniStart({
+                    AaWidth(RectLeftBackground, SeedMapBackgroundDelta, 180,, New AniEaseOutFluent(AniEasePower.ExtraStrong)),
+                    AaOpacity(RectLeftShadow, ShadowTarget - RectLeftShadow.Opacity, 180),
+                    AaCode(
+                        Sub()
+                            PanMainLeft.IsHitTestVisible = True
+                            If NewWidth <= 0.1 Then FinishSeedMapBackgroundTransition()
+                        End Sub, 190, True)
+                }, "FrmMain LeftChange", True)
+            Else
+                RectLeftBackground.Width = NewWidth
+                RectLeftShadow.Opacity = If(NewWidth > 0.1, 1.0, 0.0)
+                PanMainLeft.IsHitTestVisible = True
+                '实际宽度尚未落到零时不能提前恢复页面底色；否则白底动画会被不透明的地图页盖住。
+                If NewWidth <= 0.1 Then FinishSeedMapBackgroundTransition()
+            End If
+            Return
+        End If
+
         If _RailAnimating Then
+            '导航栏折叠动画期间：背景宽度逐帧即时跟随，避免叠加二次动画产生回弹
             RectLeftBackground.Width = NewWidth
             PanMainLeft.IsHitTestVisible = True
             Return

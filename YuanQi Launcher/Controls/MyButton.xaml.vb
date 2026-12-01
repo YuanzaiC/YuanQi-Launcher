@@ -1,4 +1,4 @@
-Imports System.Windows.Media.Effects
+﻿Imports System.Windows.Media.Effects
 Imports System.Windows.Markup
 
 <ContentProperty("Inlines")>
@@ -63,6 +63,23 @@ Public Class MyButton
     ''' 用于「启动游戏」这类要求固定白字的按钮。
     ''' </summary>
     Public Property ForceWhiteText As Boolean = False
+
+    Private _UseGrayDisabledBackground As Boolean = False
+    ''' <summary>
+    ''' 禁用时使用灰色背景和白色文字，而不是浅色背景和灰色文字。
+    ''' 仅用于需要保持主操作辨识度的按钮。
+    ''' </summary>
+    Public Property UseGrayDisabledBackground As Boolean
+        Get
+            Return _UseGrayDisabledBackground
+        End Get
+        Set(value As Boolean)
+            If _UseGrayDisabledBackground = value Then Return
+            _UseGrayDisabledBackground = value
+            If IsLoaded Then RefreshColor()
+        End Set
+    End Property
+
     ''' <summary>
     ''' 强调色填充时实际使用的文字颜色。
     ''' </summary>
@@ -177,6 +194,10 @@ Public Class MyButton
     Private Sub RefreshColor(Optional obj = Nothing, Optional e = Nothing) Handles Me.MouseEnter, Me.MouseLeave, Me.Loaded, Me.IsEnabledChanged
         Try
             UpdateAccentShadow(IsMouseOver)
+            If UseGrayDisabledBackground Then
+                RefreshGrayDisabledColor(IsLoaded AndAlso AniControlEnabled = 0)
+                Return
+            End If
             If IsLoaded AndAlso AniControlEnabled = 0 Then '防止默认属性变更触发动画
 
                 If IsEnabled Then
@@ -220,9 +241,15 @@ Public Class MyButton
                     End Select
                 Else
                     '不可用
-                    AniStart({AaColor(PanFore, Border.BorderBrushProperty, "BrushBorderStrong", AnimationColorOut),
-                              AaColor(LabText, TextBlock.ForegroundProperty, "ColorBrushGray4", AnimationColorOut),
-                              AaColor(PanFore, BackgroundProperty, "BrushSurface", AnimationColorOut)}, "MyButton Color " & Uuid)
+                    If UseGrayDisabledBackground Then
+                        AniStart({AaColor(PanFore, Border.BorderBrushProperty, "ColorBrushGray2", AnimationColorOut),
+                                  AaColor(LabText, TextBlock.ForegroundProperty, New MyColor(255, 255, 255), AnimationColorOut),
+                                  AaColor(PanFore, BackgroundProperty, "ColorBrushGray3", AnimationColorOut)}, "MyButton Color " & Uuid)
+                    Else
+                        AniStart({AaColor(PanFore, Border.BorderBrushProperty, "BrushBorderStrong", AnimationColorOut),
+                                  AaColor(LabText, TextBlock.ForegroundProperty, "ColorBrushGray4", AnimationColorOut),
+                                  AaColor(PanFore, BackgroundProperty, "BrushSurface", AnimationColorOut)}, "MyButton Color " & Uuid)
+                    End If
                 End If
             Else
 
@@ -253,9 +280,15 @@ Public Class MyButton
                             If ForceWhiteText Then LabText.Foreground = New MyColor(255, 255, 255) Else LabText.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrushOnAccent")
                     End Select
                 Else
-                    PanFore.SetResourceReference(Border.BorderBrushProperty, "BrushBorderStrong")
-                    LabText.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrushGray4")
-                    PanFore.SetResourceReference(BackgroundProperty, "BrushSurface")
+                    If UseGrayDisabledBackground Then
+                        PanFore.SetResourceReference(Border.BorderBrushProperty, "ColorBrushGray2")
+                        LabText.Foreground = New MyColor(255, 255, 255)
+                        PanFore.SetResourceReference(BackgroundProperty, "ColorBrushGray3")
+                    Else
+                        PanFore.SetResourceReference(Border.BorderBrushProperty, "BrushBorderStrong")
+                        LabText.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrushGray4")
+                        PanFore.SetResourceReference(BackgroundProperty, "BrushSurface")
+                    End If
                 End If
 
             End If
@@ -264,15 +297,33 @@ Public Class MyButton
         End Try
     End Sub
 
+    ''' <summary>灰色锁定态仍保留悬浮反馈，但不会进入按下和点击流程。</summary>
+    Private Sub RefreshGrayDisabledColor(Animate As Boolean)
+        Dim BackgroundKey As String = If(IsMouseOver, "ColorBrushGray2", "ColorBrushGray3")
+        Dim BorderKey As String = If(IsMouseOver, "ColorBrushGray1", "ColorBrushGray2")
+        If Animate Then
+            AniStart({AaColor(PanFore, Border.BorderBrushProperty, BorderKey, If(IsMouseOver, AnimationColorIn, AnimationColorOut)),
+                      AaColor(LabText, TextBlock.ForegroundProperty, New MyColor(255, 255, 255), If(IsMouseOver, AnimationColorIn, AnimationColorOut)),
+                      AaColor(PanFore, BackgroundProperty, BackgroundKey, If(IsMouseOver, AnimationColorIn, AnimationColorOut))},
+                     "MyButton Color " & Uuid)
+        Else
+            AniStop("MyButton Color " & Uuid)
+            PanFore.SetResourceReference(Border.BorderBrushProperty, BorderKey)
+            LabText.Foreground = New MyColor(255, 255, 255)
+            PanFore.SetResourceReference(BackgroundProperty, BackgroundKey)
+        End If
+    End Sub
+
     '鼠标点击判定（务必放在点击事件之后，以使得 Button_MouseUp 先于 Button_MouseLeave 执行）
     Private IsMouseDown As Boolean = False
     Private Sub Button_MouseUp(sender As Object, e As MouseButtonEventArgs) Handles Me.MouseLeftButtonUp
-        If Not IsMouseDown Then Return
+        If Not IsMouseDown OrElse UseGrayDisabledBackground Then Return
         RaiseEvent Click(sender, e)
         RaiseCustomEvent() '自定义事件
         UpdateAccentShadow(IsMouseOver)
     End Sub
     Private Sub Button_MouseDown(sender As Object, e As MouseButtonEventArgs) Handles Me.MouseLeftButtonDown
+        If UseGrayDisabledBackground Then Return
         IsMouseDown = True
         Focus()
         UpdateAccentShadow(True, IsPressed:=True)

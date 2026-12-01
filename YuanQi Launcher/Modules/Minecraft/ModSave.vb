@@ -483,7 +483,7 @@ Public Module ModSave
 
     ' ===== 世界设置修改 =====
 
-    ''' <summary>把世界设置写回 level.dat（自动先备份）。</summary>
+    ''' <summary>把世界设置写回 level.dat。</summary>
     Public Function ApplySettings(SavePath As String, Apply As Action(Of NbtCompound, NbtCompound)) As Boolean
         Dim Path2 = SavePath.TrimEnd("\"c)
         Dim LevelDat = Path2 & "\level.dat"
@@ -495,8 +495,6 @@ Public Module ModSave
             If DataTag Is Nothing OrElse Not TypeOf DataTag.Value Is NbtCompound Then Return False
             Dim Data = CType(DataTag.Value, NbtCompound)
             Apply(Data, Root)
-            '修改前自动备份
-            MakeBackup(SavePath, "修改前")
             Return WriteLevelDat(LevelDat, Root)
         Catch ex As Exception
             Logger.Error(ex, "应用世界设置失败：" & LevelDat)

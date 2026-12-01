@@ -16,12 +16,19 @@ Public Class PageWeb
     Private LoginSession As MsLoginSession
     ''' <summary>还没挂上会话（页面还没建好内核）时先存着。</summary>
     Private PendingLoginSession As MsLoginSession
-    ''' <summary>横幅状态：0 等待授权，1 已完成，2 出问题。</summary>
-    Private LoginBannerState As Integer = 0
+    ''' <summary>横幅状态：-1 不显示，0 等待输入代码，4 已提交代码等待授权，1 授权后正在完成启动器登录，2 成功，3 失败。</summary>
+    Public Const LoginBannerHidden As Integer = -1
+    Public Const LoginBannerWaitingCode As Integer = 0
+    Public Const LoginBannerAwaitingAuthorization As Integer = 4
+    Public Const LoginBannerWorking As Integer = 1
+    Public Const LoginBannerSucceeded As Integer = 2
+    Public Const LoginBannerFailed As Integer = 3
+    Private LoginBannerState As Integer = LoginBannerWaitingCode
     Private LoginBannerMessage As String = ""
-    ''' <summary>横幅第二行的阶段提示（代码提交后变成「请继续完成登录」）。</summary>
     Private LoginBannerNote As String = ""
     Private LoginBootstrapRegistered As Boolean = False
+    Private LoginCodePageSeen As Boolean = False
+    Private LoginUserSubmitted As Boolean = False
     ''' <summary>最近一次承载微软登录的网页实例：登录流程结束后用它把横幅改成「已完成」。</summary>
     Private Shared CurrentLoginPage As PageWeb = Nothing
 
@@ -423,37 +430,39 @@ Public Class PageWeb
     ''' <summary>把登录会话挂到这个网页上：注入横幅。</summary>
     Public Sub AttachMsLogin(Session As MsLoginSession)
         LoginSession = Session
-        LoginBannerState = 0
+        LoginBannerState = LoginBannerWaitingCode
         LoginBannerMessage = ""
         LoginBannerNote = ""
+        LoginCodePageSeen = False
+        LoginUserSubmitted = False
         PushLoginBanner()
     End Sub
 
-    ''' <summary>更新横幅状态（0 等待授权 / 1 已完成 / 2 出问题）。</summary>
+    ''' <summary>更新横幅状态；具体状态值见 LoginBannerWaitingCode 等常量。</summary>
     Public Sub UpdateMsLoginBanner(State As Integer, Message As String)
         LoginBannerState = State
         LoginBannerMessage = If(Message, "")
-        If State <> 0 Then LoginBannerNote = "" '阶段提示只属于「等待授权」这一段
+        If State <> LoginBannerWaitingCode Then LoginBannerNote = ""
         PushLoginBanner()
     End Sub
 
-    ''' <summary>登录流程结束且账户已入池：横幅转成「已完成」。</summary>
+    ''' <summary>启动器登录流程结束且账户已入池：横幅显示最终成功结果。</summary>
     Public Shared Sub NotifyLoginFinished(AccountName As String)
         Dim Page As PageWeb = CurrentLoginPage
         If Page Is Nothing Then Return
         Try
-            RunInUi(Sub() Page.UpdateMsLoginBanner(1, If(AccountName = "", "", $"账户已加入缘启：{AccountName}")))
+            RunInUi(Sub() Page.UpdateMsLoginBanner(LoginBannerSucceeded, If(AccountName = "", "账户已加入缘启", $"账户已加入缘启：{AccountName}")))
         Catch ex As Exception
             Logger.Warn(ex, "更新登录横幅失败")
         End Try
     End Sub
 
-    ''' <summary>登录过程中出错：横幅转成错误态。</summary>
+    ''' <summary>启动器登录流程结束但失败：横幅显示最终失败原因。</summary>
     Public Shared Sub NotifyLoginFailed(Message As String)
         Dim Page As PageWeb = CurrentLoginPage
         If Page Is Nothing Then Return
         Try
-            RunInUi(Sub() Page.UpdateMsLoginBanner(2, If(Message, "登录失败")))
+            RunInUi(Sub() Page.UpdateMsLoginBanner(LoginBannerFailed, If(String.IsNullOrWhiteSpace(Message), "登录失败", Message.TrimStart("$"))))
         Catch ex As Exception
             Logger.Warn(ex, "更新登录横幅失败")
         End Try
@@ -474,21 +483,47 @@ Public Class PageWeb
     End Sub
 
     ''' <summary>
-    ''' 网页报告自己处在哪一步：0 还在输设备代码，1 已经跳到输账号密码的登录页。
-    ''' 带「代码已提交」的提示只在这一步显示，且不弹气泡，免得打扰。
+    ''' 网页报告自己处在哪一步：0 还在输设备代码，1 已经进入账号登录流程。
+    ''' 代码输入页显示设备代码；离开后横幅改为提示用户继续完成微软授权。
     ''' </summary>
     Private Sub ApplyMsLoginStage(Stage As Integer)
         Try
-            If LoginSession Is Nothing OrElse LoginBannerState <> 0 Then Return
-            Dim Note As String = ""
-            If Stage = 1 Then Note = "代码已提交，请在网页里继续完成登录：输入账号密码、完成验证并同意授权"
-            If Note = LoginBannerNote Then Return
-            LoginBannerNote = Note
-            PushLoginBanner()
-            If Note <> "" Then Logger.Info("微软登录：网页已进入登录步骤")
+            If LoginSession Is Nothing Then Return
+            If Stage = 0 Then
+                '只有用户确实提交过代码后才禁止退回代码页；普通页面跳转不能把代码横幅锁掉。
+                If LoginUserSubmitted Then Return
+                LoginCodePageSeen = True
+                LoginBannerState = LoginBannerWaitingCode
+                LoginBannerMessage = ""
+                LoginBannerNote = ""
+                PushLoginBanner()
+                Return
+            End If
+            If Stage = 2 Then
+                '网页点击“允许访问”、回车或提交表单时发送的明确提交信号。
+                LoginUserSubmitted = True
+                ShowMsLoginAwaitingAuthorization()
+                Return
+            End If
+            If Stage <> 1 Then Return
+            '没真正显示过代码页时的授权页文字只是跳转过程，不能据此提前撤掉代码横幅。
+            If Not LoginCodePageSeen Then Return
+            LoginUserSubmitted = True
+            ShowMsLoginAwaitingAuthorization()
         Catch ex As Exception
             Logger.Warn(ex, "更新微软登录阶段提示失败")
         End Try
+    End Sub
+
+    ''' <summary>用户已提交设备代码：横幅切换为等待微软授权。</summary>
+    Private Sub ShowMsLoginAwaitingAuthorization()
+        LoginSession.MarkUserSigningIn()
+        If LoginBannerState <> LoginBannerWaitingCode Then Return
+        LoginBannerState = LoginBannerAwaitingAuthorization
+        LoginBannerMessage = "已提交代码，请登录 Microsoft 账户完成授权。"
+        LoginBannerNote = ""
+        PushLoginBanner()
+        Logger.Info("微软登录：代码已提交，横幅切换为等待授权提示")
     End Sub
 
     ''' <summary>转义成能塞进 JS 字符串里的文本。</summary>
@@ -545,22 +580,39 @@ Public Class PageWeb
         "function send(a){try{window.chrome.webview.postMessage({yql:'mslogin',action:a});}catch(e){}}" &
         "function sendStage(s){try{window.chrome.webview.postMessage({yql:'msstage',stage:s});}catch(e){}}" &
         "function mk(tag,style,text){var e=document.createElement(tag);if(style)e.setAttribute('style',style);if(text!=null)e.textContent=text;return e;}" &
-        "function btn(id,text,primary,onclick){var b=mk('button','cursor:pointer;border:0;border-radius:7px;padding:7px 14px;font:13px/1 sans-serif;'+(primary?'background:#fff;color:#123c69;font-weight:700;':'background:rgba(255,255,255,.18);color:#fff;')+'transition:transform .12s ease,background .12s ease;',text);" &
+        "function btn(id,text,primary,onclick){var b=mk('button','cursor:pointer;border:0;border-radius:7px;padding:7px 14px;font:13px/1 sans-serif;transition:transform .12s ease,background .12s ease;'+(primary?'background:#fff;color:#123c69;font-weight:700;':'background:rgba(255,255,255,.18);color:#fff;'),text);" &
         "b.id=id;b.type='button';b.onclick=onclick;b.onmousedown=function(){this.style.transform='scale(.94)';};b.onmouseup=function(){this.style.transform='scale(1)';};b.onmouseleave=function(){this.style.transform='scale(1)';};return b;}" &
         "function q(sel){try{return document.querySelector(sel);}catch(e){return null;}}" &
+        "function vis(sel){var e=q(sel);try{return !!e&&(e.offsetWidth>0||e.offsetHeight>0||e.getClientRects().length>0);}catch(x){return false;}}" &
+        "function bodyText(){try{return ((document.body&&(document.body.innerText||document.body.textContent))||'').toLowerCase();}catch(e){return '';}}" &
+        "function hasAny(a){var t=bodyText();for(var i=0;i<a.length;i++){if(t.indexOf(a[i])>=0)return true;}return false;}" &
+        "function shown(e){try{return !!e&&(e.offsetWidth>0||e.offsetHeight>0||e.getClientRects().length>0)&&getComputedStyle(e).visibility!=='hidden';}catch(x){return false;}}" &
+        "function visibleTextHasAny(sel,a){try{var es=document.querySelectorAll(sel);for(var i=0;i<es.length;i++){if(!shown(es[i]))continue;var t=((es[i].innerText||es[i].textContent)||'').toLowerCase();for(var j=0;j<a.length;j++){if(t.indexOf(a[j])>=0)return true;}}}catch(x){}return false;}" &
+        "function isDeviceCodePage(){" &
+        "if(vis('#deviceCode')||vis('input[name=deviceCode]'))return true;" &
+        "try{var ins=document.querySelectorAll('input');for(var i=0;i<ins.length;i++){if(!shown(ins[i]))continue;var t=((ins[i].getAttribute('placeholder')||'')+' '+(ins[i].getAttribute('aria-label')||'')+' '+(ins[i].name||'')+' '+(ins[i].id||'')).toLowerCase();if(t.indexOf('代码')>=0||t.indexOf('code')>=0)return true;}}catch(x){}" &
+        "return hasAny(['输入代码以允许访问','输入应用或设备上显示的代码','enter code to allow access','enter the code displayed on your app or device']);}" &
+        "function isAuthPage(){" &
+        "if(vis('#idBtn_Accept')||vis('#idBtn_Back')||vis('#consentPage')||vis('#aadconsent')||vis('[data-testid=consent]'))return true;" &
+        "return hasAny(['是否允许此应用访问你的信息','需要得到你的许可','permissions requested','stay signed in','保持登录状态','verify your email','验证你的电子邮件','正在检查你的代码','正在登录你的账户','checking your code','signing you in']);}" &
         "function detectStage(){" &
-        "if(q('input[type=email]')||q('#i0116')||q('#i0118')||q('input[type=password]'))return 1;" &
-        "if(q('#otc')||q('input[name=otc]')||q('#deviceCode')||q('input[type=tel]'))return 0;" &
+        "if(isDeviceCodePage())return 0;" &
+        "if(vis('input[type=email]')||vis('input[type=password]')||vis('#i0116')||vis('#i0118')||vis('input[name=loginfmt]')||vis('input[name=passwd]')||vis('#otc')||vis('input[name=otc]')||vis('input[type=tel]'))return 1;" &
+        "if(isAuthPage())return 1;" &
         "return -1;}" &
-        "var lastStage=-1;" &
+        "var lastStage=-1;var sawCodePage=false;" &
         "window.__yqlMsRender=function(cfg){" &
-        "var key=cfg?(cfg.state+'|'+cfg.code+'|'+cfg.msg+'|'+cfg.note):'';" &
         "window.__yqlMsCfg=cfg;" &
-        "if(window.__yqlMsKey===key&&document.getElementById('yql-mslogin-bar'))return;" &
-        "window.__yqlMsKey=key;" &
         "if(!document.body)return;" &
-        "var old=document.getElementById('yql-mslogin-bar');if(old)old.remove();if(!cfg)return;" &
-        "var bg=cfg.state===1?'#106c3a':(cfg.state===2?'#8c1d18':'#123c69');" &
+        "var stage=detectStage();" &
+        "if(cfg&&cfg.state===0&&window.__yqlMsSubmitted){cfg=Object.assign({},cfg,{state:4,note:''});}" &
+        "var key=cfg?(cfg.state+'|'+cfg.code+'|'+cfg.msg+'|'+cfg.note):'';" &
+        "var exists=!!document.getElementById('yql-mslogin-bar');" &
+        "if(window.__yqlMsKey===key&&((!cfg||cfg.state===-1)?!exists:exists))return;" &
+        "window.__yqlMsKey=key;" &
+        "var old=document.getElementById('yql-mslogin-bar');if(old)old.remove();" &
+        "if(!cfg||cfg.state===-1)return;" &
+        "var bg=cfg.state===1?'#165a9c':(cfg.state===2?'#106c3a':(cfg.state===3?'#8c1d18':'#123c69'));" &
         "var bar=mk('div','position:fixed;left:0;right:0;top:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;gap:6px;padding:11px 16px;background:'+bg+';color:#fff;font:14px/1.5 sans-serif;box-shadow:0 2px 14px rgba(0,0,0,.35);text-align:center;');" &
         "bar.id='yql-mslogin-bar';" &
         "var row=mk('div','display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;');" &
@@ -571,23 +623,46 @@ Public Class PageWeb
         "row.appendChild(btn('yql-ms-copy',cfg.note?'重新复制':'复制代码',true,function(){send('copy');this.textContent='已复制';}));" &
         "row.appendChild(btn('yql-ms-cancel','取消',false,function(){send('cancel');}));" &
         "bar.appendChild(row);" &
+        "}else if(cfg.state===4){" &
+        "row.appendChild(mk('span','font-weight:700;font-size:15px;','已提交代码，请登录 Microsoft 账户完成授权……'));" &
+        "row.appendChild(mk('span','opacity:.88;','授权完成后会自动继续登录，请稍候。'));" &
+        "bar.appendChild(row);" &
         "}else if(cfg.state===1){" &
-        "row.appendChild(mk('span','font-weight:700;font-size:15px;','已完成登录'));" &
+        "row.appendChild(mk('span','font-weight:700;font-size:15px;','授权完成，正在登录启动器……'));" &
+        "row.appendChild(mk('span','opacity:.88;',cfg.msg||'正在完成 Xbox / Minecraft 登录，请稍候。'));" &
+        "bar.appendChild(row);" &
+        "}else if(cfg.state===2){" &
+        "row.appendChild(mk('span','font-weight:700;font-size:15px;','登录成功'));" &
         "row.appendChild(mk('span','opacity:.88;',cfg.msg||'账户已加入缘启'));" &
         "row.appendChild(btn('yql-ms-back','返回启动器',true,function(){send('back');}));" &
         "bar.appendChild(row);" &
         "}else{" &
-        "row.appendChild(mk('span','',cfg.msg||'登录失败'));" &
-        "row.appendChild(btn('yql-ms-close','关闭',false,function(){send('back');}));" &
+        "row.appendChild(mk('span','font-weight:700;font-size:15px;','登录失败'));" &
+        "row.appendChild(mk('span','opacity:.88;',cfg.msg||'请返回启动器后重试'));" &
+        "row.appendChild(btn('yql-ms-back','返回启动器',true,function(){send('back');}));" &
         "bar.appendChild(row);" &
         "}" &
         "document.body.appendChild(bar);};" &
-        "setInterval(function(){" &
-        "if(!window.__yqlMsCfg)return;" &
+        "function markSubmitted(force){" &
+        "if(window.__yqlMsSubmitted)return;if(!force&&!isDeviceCodePage()&&!sawCodePage)return;" &
+        "window.__yqlMsSubmitted=true;window.__yqlMsLeftCode=true;" &
+        "if(lastStage!==2){lastStage=2;sendStage(2);}" &
+        "if(window.__yqlMsCfg&&window.__yqlMsRender)window.__yqlMsRender(window.__yqlMsCfg);}" &
+        "document.addEventListener('click',function(e){" &
+        "var t=e.target;var b=t&&t.closest?t.closest('button,input[type=submit],[role=button]'):null;if(!b)return;" &
+        "var x=(((b.innerText||b.value||'')+'')+' '+(b.getAttribute('aria-label')||'')).toLowerCase();" &
+        "if(/允许访问|allow access/.test(x))markSubmitted(true);" &
+        "else if(/继续|continue|下一步|next/.test(x)&&(isDeviceCodePage()||sawCodePage))markSubmitted(false);},true);" &
+        "document.addEventListener('submit',function(){markSubmitted(true);},true);" &
+        "document.addEventListener('keydown',function(e){if(e.key==='Enter'&&isDeviceCodePage())markSubmitted(true);},true);" &
+        "function tick(){" &
         "var s=detectStage();" &
-        "if(s>=0&&s!==lastStage){lastStage=s;sendStage(s);}" &
-        "if(document.body&&!document.getElementById('yql-mslogin-bar'))window.__yqlMsRender(window.__yqlMsCfg);" &
-        "},1000);" &
+        "if(s===0&&!window.__yqlMsSubmitted){sawCodePage=true;if(lastStage!==0){lastStage=0;sendStage(0);}}" &
+        "var cfg=window.__yqlMsCfg;" &
+        "var bar=document.getElementById('yql-mslogin-bar');" &
+        "if(document.body&&cfg&&!bar)window.__yqlMsRender(cfg);" &
+        "}" &
+        "setTimeout(tick,200);setInterval(tick,750);" &
         "})();"
 #End Region
 

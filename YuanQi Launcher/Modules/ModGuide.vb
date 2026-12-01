@@ -65,6 +65,8 @@ Public Module ModGuide
     Public EulaPending As Boolean = False
     '' <summary>用户在通知弹窗里选择了不同意。</summary>
     Public EulaDeclined As Boolean = False
+    '' <summary>用户明确点击了通知弹窗里的「跳过引导」。关闭启动器导致的中断不算跳过。</summary>
+    Public GuideSkipped As Boolean = False
     Private KeyHandler As KeyEventHandler = Nothing
     Private ModalTimer As DispatcherTimer = Nothing
     Private OverlayHiddenByModal As Boolean = False
@@ -141,6 +143,7 @@ Public Module ModGuide
                 Try
                     '通知弹窗：介绍启动器本身，最后一页做环境体检
                     EulaDeclined = False
+                    GuideSkipped = False
                     Dim ResumeImport As Boolean = False
                     Try : ResumeImport = Settings.Get(Of Boolean)("SystemGuideResumeImport") : Catch : End Try
                     Dim Seen As Boolean = MyMsgBoxGuide(If(ResumeImport, MyMsgGuide.ResumeImportStep, 0))
@@ -162,7 +165,7 @@ Public Module ModGuide
                         End If
                         MarkFinished()
                         StartGuide()
-                    Else
+                    ElseIf GuideSkipped Then
                         '用户点了「跳过引导」：同样记为完成，不再弹首次引导
                         If EulaPending Then
                             Try : Settings.Set("SystemEulaVersion", 2) : Catch : End Try
@@ -170,6 +173,9 @@ Public Module ModGuide
                         End If
                         MarkFinished()
                         MarkTourFinished() '也别在下次启动续上教程
+                    Else
+                        '弹窗被关闭或等待被中断：不写完成标记，下次启动继续显示引导
+                        Return
                     End If
                     '说明：只有「走完」和「跳过」会留下标记。引导还开着就直接关掉启动器、或进程被强杀，
                     '都走不到这里，下次启动仍会正常弹出（协议没确认时也会重新确认）。
@@ -616,7 +622,7 @@ Public Module ModGuide
             Unhook()
             CurrentIndex += 1
             If CurrentIndex >= Steps.Count Then
-                [Stop]()
+                [Stop](True)
                 Return
             End If
             CloseAccountMenu()
@@ -774,7 +780,7 @@ Public Module ModGuide
             Tip.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush1")
             Row.Children.Add(Tip)
         End If
-        If CurrentIndex <> Steps.Count - 1 Then Row.Children.Add(MakeButton("退出引导", MyButton.ColorState.Red, 90, Sub() [Stop](), 8))
+        If CurrentIndex <> Steps.Count - 1 Then Row.Children.Add(MakeButton("退出引导", MyButton.ColorState.Red, 90, Sub() [Stop](True), 8))
         Foot.Children.Add(Row)
         Stack.Children.Add(Foot)
         Callout.Child = Stack
@@ -961,7 +967,7 @@ Public Module ModGuide
     End Sub
 
     ''' <summary>结束引导并清理界面。</summary>
-    Public Sub [Stop]()
+    Public Sub [Stop](Optional Completed As Boolean = False)
         Try
             Running = False
             Unhook()
@@ -998,7 +1004,7 @@ Public Module ModGuide
             BarTrack = Nothing
             DrawnRect = Rect.Empty
             OverlayHiddenByModal = False
-            MarkTourFinished()
+            If Completed Then MarkTourFinished()
         Catch ex As Exception
             Logger.Warn(ex, "结束引导失败")
         End Try

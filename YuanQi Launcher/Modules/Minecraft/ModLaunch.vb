@@ -579,7 +579,9 @@ Relogin:
         Data.Output = New McLoginResult With {.AccessToken = LoginResult.AccessToken, .Name = Result.UserName, .Uuid = Result.UUID, .Type = "Microsoft", .ClientToken = Result.UUID, .ProfileJson = Result.ProfileJson}
         '账户登记只在这一处做：启动游戏、登录页、账户卡片「创建账号」三条入口最后都汇到这里，
         '所以不存在「某个入口登录成功却没入池」的情况
-        RegisterMsAccount(Result.UserName, OAuthRefreshToken)
+        If Not RegisterMsAccount(Result.UserName, OAuthRefreshToken) Then
+            Throw New Exception("$账户已经通过微软验证，但没能保存到启动器，请重试。")
+        End If
         '结束
 SkipLogin:
         McLaunchLog($"微软登录结束，AccessToken 将在 {DateTimeOffset.FromUnixTimeSeconds(ExpiresAt).LocalDateTime} 过期")
@@ -589,25 +591,32 @@ SkipLogin:
     ''' 把刚登录好的微软账户登记进账户池并设为当前账户，然后刷新界面。
     ''' 只有「新出现的账户」才弹提示，日常启动游戏不会每回都冒一句「已添加账户」。
     ''' </summary>
-    Private Sub RegisterMsAccount(UserName As String, RefreshToken As String)
+    Private Function RegisterMsAccount(UserName As String, RefreshToken As String) As Boolean
         Try
             UserName = If(UserName, "").Trim()
-            If UserName = "" Then Return
+            If UserName = "" Then
+                PageWeb.NotifyLoginFailed("微软没有返回可用的账户名，请重试。")
+                Return False
+            End If
             Dim Ref As New AccountRef With {.Type = McLoginType.Ms, .Name = UserName}
             Dim WasKnown As Boolean = AccountPool.AccountExists(Ref)
             If Not AccountPool.EnsureLoginAccount(McLoginType.Ms, UserName, RefreshToken) Then
                 Logger.Warn($"微软登录：账户 {UserName} 没能写进账户池")
-                Return
+                PageWeb.NotifyLoginFailed("账户已经通过微软验证，但没能保存到启动器，请重试。")
+                Return False
             End If
             '有网页横幅时结果由横幅展示，不再额外弹提示；走弹窗回退路径时才给一句提示
             AccountPool.NotifyAccountsChanged(
                 If(WasKnown OrElse PageWeb.HasLoginPage, "", $"微软登录成功，已添加账户 {UserName}"))
-            '内置网页上的横幅跟着变成「已完成登录」
+            '账户真正写进账户池后，网页横幅才显示最终成功结果
             PageWeb.NotifyLoginFinished(UserName)
+            Return True
         Catch ex As Exception
             Logger.Warn(ex, "微软登录：登记账户失败")
+            PageWeb.NotifyLoginFailed("账户已经通过微软验证，但保存登录信息失败，请重试。")
+            Return False
         End Try
-    End Sub
+    End Function
 
     ''' <summary>
     ''' 把微软账户写进账户池（LoginMsJson：角色名 → OAuth RefreshToken）。
@@ -934,9 +943,11 @@ LoginFinish:
                Response.ContainsIgnoreCase("expired") Then '#8611
                 Return ("Relogin", "")
             ElseIf Response.Contains("Account security interrupt") Then
+                If PageWeb.HasLoginPage Then Throw New Exception("$该账号由于安全问题无法登陆，请前往微软账户页获取更多信息。")
                 MyMsgBox("该账号由于安全问题无法登陆，请前往微软账户页获取更多信息。", "登录失败", "我知道了", IsWarn:=True)
                 Throw New OperationCanceledException
             ElseIf Response.Contains("service abuse") Then
+                If PageWeb.HasLoginPage Then Throw New Exception("$非常抱歉，该账号已被微软封禁，无法登录。")
                 MyMsgBox("非常抱歉，该账号已被微软封禁，无法登录。", "登录失败", "我知道了", IsWarn:=True)
                 Throw New OperationCanceledException
             Else
@@ -984,17 +995,21 @@ LoginFinish:
         Catch ex As HttpRequestCodeException
             '参考 https://github.com/PrismarineJS/prismarine-auth/blob/master/src/common/Constants.js
             If ex.Response.Contains("2148916227") Then
+                If PageWeb.HasLoginPage Then Throw New Exception("$该账号似乎已被微软封禁，无法登录。")
                 MyMsgBox("该账号似乎已被微软封禁，无法登录。", "登录失败", "我知道了", IsWarn:=True)
                 Throw New OperationCanceledException
             ElseIf ex.Response.Contains("2148916233") Then
+                If PageWeb.HasLoginPage Then Throw New Exception("$你尚未注册 Xbox 账户，请先注册后再登录。")
                 If MyMsgBox("你尚未注册 Xbox 账户，请在注册后再登录。", "登录提示", "注册", "取消") = 1 Then
                     OpenWebsite("https://signup.live.com/signup")
                 End If
                 Throw New OperationCanceledException
             ElseIf ex.Response.Contains("2148916235") Then
+                If PageWeb.HasLoginPage Then Throw New Exception("$你的网络所在的国家或地区无法登录微软账号，请使用加速器或 VPN 后再试。")
                 MyMsgBox($"你的网络所在的国家或地区无法登录微软账号。{vbCrLf}请使用加速器或 VPN，然后再试。", "登录失败", "我知道了")
                 Throw New OperationCanceledException
             ElseIf ex.Response.Contains("2148916238") Then
+                If PageWeb.HasLoginPage Then Throw New Exception("$该账号年龄不足，需要先修改微软账户的出生日期，至少改为 18 岁以上后再试。")
                 If MyMsgBox("该账号年龄不足，你需要先修改出生日期，然后才能登录。" & vbCrLf &
                             "该账号目前填写的年龄是否在 13 岁以上？", "登录提示", "13 岁以上", "12 岁以下", "我不知道") = 1 Then
                     OpenWebsite("https://account.live.com/editprof.aspx")
@@ -1043,6 +1058,7 @@ LoginFinish:
                                         "· API 权限里加上 Xbox Live 的 XboxLive.signin，并授予管理员同意" & vbCrLf & vbCrLf &
                                         "改好后重新登录；也可以直接换一个确认可用的客户端 ID。")
                 ElseIf Resp.Contains("ACCOUNT_SUSPENDED") Then '#8655
+                    If PageWeb.HasLoginPage Then Throw New Exception("$该账号似乎已被微软封禁，无法登录。")
                     MyMsgBox("该账号似乎已被微软封禁，无法登录。", "登录失败", "我知道了", IsWarn:=True)
                     Throw New OperationCanceledException
                 Else
@@ -1070,6 +1086,8 @@ LoginFinish:
         Try
             Dim ResultJson As JObject = Result.DeserializeJson()
             If Not (ResultJson.ContainsKey("items") AndAlso ResultJson("items").Any) Then
+                Dim Message As String = "你尚未购买正版 Minecraft，或者 Xbox Game Pass 已到期。"
+                If PageWeb.HasLoginPage Then Throw New Exception("$" & Message)
                 Select Case MyMsgBox("你尚未购买正版 Minecraft，或者 Xbox Game Pass 已到期。", "登录失败", "购买 Minecraft", "取消")
                     Case 1
                         OpenWebsite("https://www.xbox.com/zh-cn/games/store/minecraft-java-bedrock-edition-for-pc/9nxp44l49shj")
@@ -1096,6 +1114,7 @@ LoginFinish:
                     Throw New Exception("$登录尝试太过频繁，请等待几分钟后再试！")
                 Case HttpStatusCode.NotFound
                     Logger.Warn(ex, "微软登录第 6 步汇报 404")
+                    If PageWeb.HasLoginPage Then Throw New Exception("$请先创建 Minecraft 玩家档案，然后再重新登录。")
                     RunInNewThread(
                     Sub()
                         Select Case MyMsgBox("请先创建 Minecraft 玩家档案，然后再重新登录。", "登录失败", "创建档案", "取消")

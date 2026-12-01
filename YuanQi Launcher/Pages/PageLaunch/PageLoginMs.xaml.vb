@@ -96,16 +96,20 @@ Public Class PageLoginMs
                     Throw New Exception(McLoginMsLoader.Error.Message, McLoginMsLoader.Error)
                 End If
             Catch ex As Exception
+                Dim HasLoginBanner As Boolean = PageWeb.HasLoginPage
+                Dim LoginMessage As String = If(ex.Message.StartsWithF("$"), ex.Message.TrimStart("$"), ex.Message)
                 If ex.IsCanceled Then
+                    If HasLoginBanner Then PageWeb.NotifyLoginFailed("已取消登录")
+                ElseIf HasLoginBanner Then
+                    '登录结果统一留在网页横幅里，不再额外弹气泡或错误框
+                    PageWeb.NotifyLoginFailed(LoginMessage)
+                    Logger.Error(ex, "正版登录尝试失败", LogBehavior.None)
                 ElseIf ex.Message.StartsWithF("$") Then
-                    Hint(ex.Message.TrimStart("$"), HintType.Red)
-                    PageWeb.NotifyLoginFailed(ex.Message.TrimStart("$"))
+                    Hint(LoginMessage, HintType.Red)
                 ElseIf TypeOf ex Is Security.Authentication.AuthenticationException AndAlso ex.Message.Contains("SSL/TLS") Then
                     Logger.Error(ex, $"正版登录验证失败，请考虑在 [设置 → 其他] 中关闭 [在正版登录时验证 SSL 证书]，然后再试。{vbCrLf}{vbCrLf}原始错误信息：", LogBehavior.Alert)
-                    PageWeb.NotifyLoginFailed(ex.Message)
                 Else
                     Logger.Error(ex, "正版登录尝试失败", LogBehavior.Alert)
-                    PageWeb.NotifyLoginFailed(ex.Message)
                 End If
             Finally
                 RunInUi(

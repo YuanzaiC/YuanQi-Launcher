@@ -125,7 +125,7 @@
                     <TextBlock TextWrapping="Wrap" LineHeight="21" FontSize="14" Foreground="#FF5C5C5C"
                                Text="需要 Windows 10 及以上（联机模块的要求）；Java 可以自动下载，也可以在「设置 → 启动」里指定已有的。" />
                     <TextBlock TextWrapping="Wrap" LineHeight="21" FontSize="14" Foreground="#FF5C5C5C" Margin="0,10,0,0"
-                               Text="关闭本说明后将进行一次环境体检，确认运行环境满足要求，随后进入交互式教程。" />
+                               Text="点击「下一步」后将进行一次环境体检，确认运行环境满足要求，随后进入交互式教程。" />
                 </StackPanel>
                 <StackPanel x:Name="PanStep7" Visibility="Collapsed">
                     <TextBlock Text="环境体检" FontSize="17" FontWeight="Bold" Margin="0,0,0,12" />

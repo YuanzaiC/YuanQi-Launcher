@@ -186,7 +186,7 @@
                 </Grid>
 
                 <!-- ==================== 左侧主图标栏（72px） ==================== -->
-                <Border x:Name="PanNavRail" Grid.Row="1" Width="72" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                <Border x:Name="PanNavRail" Grid.Row="1" Width="72" HorizontalAlignment="Left" VerticalAlignment="Stretch" ClipToBounds="True"
                         Background="{DynamicResource BrushSurface}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,0,1,0" SnapsToDevicePixels="True">
                     <Grid>
                         <StackPanel x:Name="PanTitleSelect" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,10,0,0">

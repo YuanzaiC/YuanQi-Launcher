@@ -91,42 +91,89 @@ Public Class MyNavItem
             Return _Collapsed
         End Get
         Set(value As Boolean)
-            If _Collapsed = value Then Return
-            _Collapsed = value
-            '收起/展开：尺寸弹性过渡；文字高度与透明度平滑动画，
-            '并在动画末尾强制落位（Height=0 / Height=auto）——即使掉帧导致动画停在中间值，文字也必定恢复
-            AniStop("NavItem Collapse " & Uuid)
-            If value Then
-                AniStart({
-                    AaWidth(Me, RailItemSizeCollapsed - Width, 280, , New AniEaseOutBack(AniEasePower.Weak)),
-                    AaHeight(Me, RailItemHeightCollapsed - Height, 180, , New AniEaseOutFluent(AniEasePower.Weak)),
-                    AaWidth(PanPill, RailItemSizeCollapsed - PanPill.Width, 280, , New AniEaseOutBack(AniEasePower.Weak)),
-                    AaHeight(PanPill, RailItemSizeCollapsed - PanPill.Height, 180, , New AniEaseOutFluent(AniEasePower.Weak)),
-                    AaOpacity(LabText, -LabText.Opacity, 90),
-                    AaHeight(LabText, -LabText.ActualHeight, 140),
-                    AaCode(Sub()
-                               LabText.Height = 0
-                               LabText.Opacity = 0
-                           End Sub, 160, True)
-                }, "NavItem Collapse " & Uuid)
-            Else
-                '文字与图标运动同步开始（无延迟），在展开过程中淡入归位
-                '高度增量基于 Height 属性值（收起收尾已置 0）；ActualHeight 在此处为过期值，会导致文字高度动画失效
-                AniStart({
-                    AaWidth(Me, RailItemSize - Width, 280, , New AniEaseOutBack(AniEasePower.Weak)),
-                    AaHeight(Me, RailItemSize - Height, 180, , New AniEaseOutFluent(AniEasePower.Weak)),
-                    AaWidth(PanPill, RailItemSize - PanPill.Width, 280, , New AniEaseOutBack(AniEasePower.Weak)),
-                    AaHeight(PanPill, RailItemSize - PanPill.Height, 180, , New AniEaseOutFluent(AniEasePower.Weak)),
-                    AaOpacity(LabText, 1 - LabText.Opacity, 200),
-                    AaHeight(LabText, 11.5 - LabText.Height, 200),
-                    AaCode(Sub()
-                               LabText.Height = Double.NaN
-                               LabText.Opacity = 1
-                           End Sub, 210, True)
-                }, "NavItem Collapse " & Uuid)
-            End If
+            SetCollapsed(value, True)
         End Set
     End Property
+
+    ''' <summary>
+    ''' 设置收起状态。切页布局必须用 animate=False 一次性落位，避免与宿主宽度动画叠加。
+    ''' </summary>
+    Public Sub SetCollapsed(value As Boolean, animate As Boolean)
+        If _Collapsed = value AndAlso animate Then Return
+        _Collapsed = value
+        AniStop("NavItem Collapse " & Uuid)
+
+        If Not animate Then
+            ApplyCollapsedState(value)
+            Return
+        End If
+
+        '收起/展开：尺寸弹性过渡；文字高度与透明度平滑动画，
+        '并在动画末尾强制落位（Height=0 / Height=auto）——即使掉帧导致动画停在中间值，文字也必定恢复
+        If value Then
+            AniStart({
+                AaWidth(Me, RailItemSizeCollapsed - Width, 280, , New AniEaseOutBack(AniEasePower.Weak)),
+                AaHeight(Me, RailItemHeightCollapsed - Height, 180, , New AniEaseOutFluent(AniEasePower.Weak)),
+                AaWidth(PanPill, RailItemSizeCollapsed - PanPill.Width, 280, , New AniEaseOutBack(AniEasePower.Weak)),
+                AaHeight(PanPill, RailItemHeightCollapsed - PanPill.Height, 180, , New AniEaseOutFluent(AniEasePower.Weak)),
+                AaOpacity(LabText, -LabText.Opacity, 90),
+                AaHeight(LabText, -LabText.ActualHeight, 140),
+                AaCode(Sub()
+                           LabText.Height = 0
+                           LabText.Opacity = 0
+                       End Sub, 160, True)
+            }, "NavItem Collapse " & Uuid)
+        Else
+            '文字与图标运动同步开始（无延迟），在展开过程中淡入归位
+            '高度增量基于 Height 属性值（收起收尾已置 0）；ActualHeight 在此处为过期值，会导致文字高度动画失效
+            AniStart({
+                AaWidth(Me, RailItemSize - Width, 280, , New AniEaseOutBack(AniEasePower.Weak)),
+                AaHeight(Me, RailItemSize - Height, 180, , New AniEaseOutFluent(AniEasePower.Weak)),
+                AaWidth(PanPill, RailItemSize - PanPill.Width, 280, , New AniEaseOutBack(AniEasePower.Weak)),
+                AaHeight(PanPill, RailItemSize - PanPill.Height, 180, , New AniEaseOutFluent(AniEasePower.Weak)),
+                AaOpacity(LabText, 1 - LabText.Opacity, 200),
+                AaHeight(LabText, 11.5 - LabText.Height, 200),
+                AaCode(Sub()
+                           LabText.Height = Double.NaN
+                           LabText.Opacity = 1
+                       End Sub, 210, True)
+            }, "NavItem Collapse " & Uuid)
+        End If
+    End Sub
+
+    Private Sub ApplyCollapsedState(value As Boolean)
+        If value Then
+            Width = RailItemSizeCollapsed
+            Height = RailItemHeightCollapsed
+            PanPill.Width = RailItemSizeCollapsed
+            PanPill.Height = RailItemHeightCollapsed
+            LabText.Height = 0
+            LabText.Opacity = 0
+        Else
+            Width = RailItemSize
+            Height = RailItemSize
+            PanPill.Width = RailItemSize
+            PanPill.Height = RailItemSize
+            LabText.Height = Double.NaN
+            LabText.Opacity = 1
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' 按 0→1 连续应用收拢进度。种子地图切页与真实导航栏共用同一进度，
+    ''' 避免再叠加一套导航项动画，或让两套不同几何的图标交叉淡化。
+    ''' </summary>
+    Public Sub ApplyCollapseProgress(progress As Double)
+        Dim p As Double = Math.Max(0, Math.Min(1, progress))
+        _Collapsed = p >= 0.999
+
+        Width = RailItemSize + (RailItemSizeCollapsed - RailItemSize) * p
+        Height = RailItemSize + (RailItemHeightCollapsed - RailItemSize) * p
+        PanPill.Width = Width
+        PanPill.Height = Height
+        LabText.Height = 11.5 * (1 - p)
+        LabText.Opacity = 1 - p
+    End Sub
 
     Private _Checked2 As Boolean = False
     Public Property Checked As Boolean

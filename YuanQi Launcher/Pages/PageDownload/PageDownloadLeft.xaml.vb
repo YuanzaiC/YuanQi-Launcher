@@ -89,6 +89,7 @@
     Private _DownloadRefreshSpin As Boolean = False
     Private _DownloadRefreshButton As MyIconButton = Nothing
     Private _DownloadRefreshStartedAt As Long = 0
+    Private _DownloadRefreshTimer As Windows.Threading.DispatcherTimer = Nothing
 
     Public Sub Refresh_Click(sender As Object, e As EventArgs)
         If _DownloadRefreshRunning Then Return
@@ -139,20 +140,20 @@
     End Sub
 
     Private Sub WaitForDownloadRefresh(SubType As FormMain.PageSubType)
+        StopDownloadRefreshTimer()
         Dim Timer As New Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(70)}
+        _DownloadRefreshTimer = Timer
         AddHandler Timer.Tick,
             Sub()
                 Try
                     If Not _DownloadRefreshRunning Then
-                        Timer.Stop()
+                        StopDownloadRefreshTimer()
                         Return
                     End If
                     If GetTimeMs() - _DownloadRefreshStartedAt < 480 Then Return
                     If DownloadRefreshStillLoading(SubType) Then Return
-                    Timer.Stop()
                     FinishDownloadRefreshFeedback()
                 Catch ex As Exception
-                    Timer.Stop()
                     Logger.Warn(ex, "等待下载页刷新完成失败")
                     FinishDownloadRefreshFeedback()
                 End Try
@@ -160,14 +161,17 @@
         Timer.Start()
     End Sub
 
+    Private Sub StopDownloadRefreshTimer()
+        If _DownloadRefreshTimer Is Nothing Then Return
+        _DownloadRefreshTimer.Stop()
+        _DownloadRefreshTimer = Nothing
+    End Sub
+
     Private Function DownloadRefreshStillLoading(SubType As FormMain.PageSubType) As Boolean
         Select Case SubType
             Case FormMain.PageSubType.DownloadInstall
-                Dim Loaders As LoaderBase() = {
-                    DlClientListLoader, DlOptiFineListLoader, DlForgeListLoader,
-                    DlNeoForgeListLoader, DlLiteLoaderListLoader, DlFabricListLoader,
-                    DlFabricApiLoader, DlOptiFabricLoader}
-                Return Loaders.Any(Function(Loader) Loader.State = LoadState.Loading)
+                '刷新反馈跟随当前页面的主版本列表；加载器列表有各自的加载状态，不能因为它们尚未结束就让刷新图标一直旋转
+                Return DlClientListLoader.State = LoadState.Loading
             Case FormMain.PageSubType.DownloadMod
                 Return FrmDownloadMod IsNot Nothing AndAlso FrmDownloadMod.Content.Loader.State = LoadState.Loading
             Case FormMain.PageSubType.DownloadPack
@@ -186,6 +190,7 @@
 
     Private Sub FinishDownloadRefreshFeedback()
         Dim Button = _DownloadRefreshButton
+        StopDownloadRefreshTimer()
         _DownloadRefreshRunning = False
         _DownloadRefreshSpin = False
         AniStop("Download Refresh Spin")

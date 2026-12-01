@@ -1,4 +1,4 @@
-﻿Imports System.Reflection
+Imports System.Reflection
 Imports System.Runtime.InteropServices
 
 <Assembly: AssemblyTitle("缘启 YuanQi Launcher 安装程序")>
@@ -7,5 +7,5 @@ Imports System.Runtime.InteropServices
 <Assembly: AssemblyProduct("缘启 YuanQi Launcher")>
 <Assembly: AssemblyCopyright("Copyright © 缘栽")>
 <Assembly: ComVisible(False)>
-<Assembly: AssemblyVersion("2.15.1.1")>
-<Assembly: AssemblyFileVersion("2.15.1.1")>
+<Assembly: AssemblyVersion("2.15.4.3")>
+<Assembly: AssemblyFileVersion("2.15.4.3")>
