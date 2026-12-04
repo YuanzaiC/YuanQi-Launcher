@@ -6,12 +6,12 @@ Public Module ModBase
 #Region "声明"
 
     '下列版本信息由更新器自动修改
-    Public Const VersionBaseName As String = "2.15.4.3" '显示用版本名
+    Public Const VersionBaseName As String = "2.16.0.0" '显示用版本名
     Public Const CommitHash As String = "" 'Commit Hash，由 GitHub Workflow 自动替换
 #If RELEASE Then
-    Public Const VersionCode As Integer = 423 '正式版
+    Public Const VersionCode As Integer = 427 '正式版
 #Else
-    Public Const VersionCode As Integer = 424 '快照版
+    Public Const VersionCode As Integer = 428 '快照版
 #End If
 
     '品牌信息

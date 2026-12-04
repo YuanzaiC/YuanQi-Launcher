@@ -1,4 +1,4 @@
-﻿Public Module ModMinecraft
+Public Module ModMinecraft
 
 #Region "文件夹"
 
@@ -1455,6 +1455,49 @@ OnLoaded:
         End If
 
         Return New McSkinInfo With {.IsVaild = True, .IsSlim = IsSlim = 2, .LocalFile = FileName}
+    End Function
+
+    ''' <summary>
+    ''' 从 Minecraft 玩家档案 JSON（登录第 6 步拿到的 /minecraft/profile）里直接取皮肤地址。
+    ''' <para/>档案里本来就带着 skins 列表，以前却还要为同一个 UUID 再请求一次
+    ''' sessionserver 才拿到皮肤地址：启动器每次启动都要多等一个跨境请求。
+    ''' <para/><paramref name="ExpectedUuid"/> 传了就必须和档案里的 id 对得上才采用：
+    ''' 档案存在全局缓存里，切换账户的瞬间它可能还是上一个账户的，盲信会把头像串号。
+    ''' <para/><paramref name="ConfirmedNoSkin"/> 为 True 表示档案有效且明确没有自定义皮肤，
+    ''' 调用方应当直接用内置头像，不必再发请求——否则「没设皮肤」的账号每次启动都要白等一次。
+    ''' </summary>
+    Public Function McSkinGetAddressFromProfile(ProfileJson As String, Optional ByRef ConfirmedNoSkin As Boolean = False,
+                                                Optional ExpectedUuid As String = "") As String
+        ConfirmedNoSkin = False
+        Try
+            If String.IsNullOrWhiteSpace(ProfileJson) Then Return ""
+            Dim Root As JObject = ProfileJson.DeserializeJson()
+            If Root Is Nothing Then Return ""
+            '档案是不是这个账户的：对不上就当作没有档案，交给调用方走网络
+            If Not String.IsNullOrWhiteSpace(ExpectedUuid) Then
+                Dim ProfileId As String = If(Root("id")?.ToString, "").Replace("-", "").Trim
+                If ProfileId = "" OrElse
+                   Not String.Equals(ProfileId, ExpectedUuid.Replace("-", "").Trim, StringComparison.OrdinalIgnoreCase) Then Return ""
+            End If
+            Dim Skins As JToken = Root("skins")
+            If Skins Is Nothing OrElse Skins.Type <> JTokenType.Array Then Return ""
+            Dim Fallback As String = ""
+            For Each Skin As JToken In Skins
+                If Skin("url") Is Nothing Then Continue For
+                Dim Url As String = If(Skin("url").ToString, "").Trim
+                If Url = "" Then Continue For
+                Url = If(Url.Contains("minecraft.net/"), Url.Replace("http://", "https://"), Url)
+                '优先取正在使用的那张；没有 state 字段时先用第一张顶着
+                If String.Equals(If(Skin("state")?.ToString, ""), "ACTIVE", StringComparison.OrdinalIgnoreCase) Then Return Url
+                If Fallback = "" Then Fallback = Url
+            Next
+            '档案读得出来、skins 是数组、但里面没有可用的 url：这个账号就是没设自定义皮肤
+            If Fallback = "" Then ConfirmedNoSkin = True
+            Return Fallback
+        Catch ex As Exception
+            Logger.Warn(ex, "从玩家档案解析皮肤地址失败")
+            Return ""
+        End Try
     End Function
 
     ''' <summary>

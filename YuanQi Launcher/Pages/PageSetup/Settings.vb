@@ -1,4 +1,4 @@
-﻿Imports System.Security.Cryptography
+Imports System.Security.Cryptography
 
 Public Class Settings
 
@@ -79,6 +79,8 @@ Public Class Settings
         New Setting("LoginRemember", True, Source:=Sources.Registry, Encrypted:=True),
         New Setting("LoginLegacyName", "", Source:=Sources.Registry, Encrypted:=True),
         New Setting("LoginMsJson", "{}", Source:=Sources.Registry, Encrypted:=True), '{UserName: OAuthToken, ...}
+        New Setting("MsTokenCache", "", Source:=Sources.Registry, Encrypted:=True), '按账户缓存的 Minecraft AccessToken：切换正版账户时直接复用，不必重走整套登录
+        New Setting("CommandTargetVersion", ""), '指令查询页选定的目标版本（如 "1.20.5"）；空串表示跟随当前实例
         New Setting("LoginNideEmail", "", Source:=Sources.Registry, Encrypted:=True),
         New Setting("LoginNidePass", "", Source:=Sources.Registry, Encrypted:=True),
         New Setting("LoginAuthEmail", "", Source:=Sources.Registry, Encrypted:=True),
@@ -120,6 +122,7 @@ Public Class Settings
         New Setting("LinkCustomPeer", ""),
         New Setting("ToolHelpChinese", True, Source:=Sources.Registry),
         New Setting("ToolDownloadThread", 63, Source:=Sources.Registry),
+        New Setting("ToolDownloadCustomMode", 0, Source:=Sources.Registry), '工具箱·下载 的下载方式：0 单线程 / 1 四段 / 2 八段
         New Setting("ToolDownloadSpeed", 42, Source:=Sources.Registry, OnChanged:=AddressOf ModNet.UpdateNetTaskSpeedLimitHigh),
         New Setting("ToolDownloadSource", 1, Source:=Sources.Registry),
         New Setting("ToolDownloadVersion", 1, Source:=Sources.Registry),

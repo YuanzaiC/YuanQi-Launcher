@@ -4,65 +4,153 @@
     xmlns:local="clr-namespace:YuanQi" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
     mc:Ignorable="d" x:Class="PageWeb">
+    <local:MyPageRight.Resources>
+        <!-- 工具条图标键：平时完全透明，鼠标移上去才浮出一层淡淡的墨色（120ms 渐显）。
+             BtnGhost 的悬停底色是 #F2F2F2，压在白底上几乎看不见，所以这里自己画一层。 -->
+        <Style x:Key="BtnWebIcon" TargetType="Button">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid SnapsToDevicePixels="True">
+                            <Border x:Name="Hl" CornerRadius="9" Background="#000000" Opacity="0" IsHitTestVisible="False" />
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity">
+                                            <DoubleAnimation To="0.07" Duration="0:0:0.12" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard Storyboard.TargetName="Hl" Storyboard.TargetProperty="Opacity">
+                                            <DoubleAnimation To="0" Duration="0:0:0.18" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Hl" Property="Background" Value="#000000" />
+                                <Setter TargetName="Hl" Property="Opacity" Value="0.12" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.32" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </local:MyPageRight.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 工具栏 -->
-        <Grid Grid.Row="0" Margin="24,18,24,10">
+        <!-- ==================== 工具条 ====================
+             不再是「一排白底方块键 + 两个文字按钮」：图标平时直接裸在页面上，
+             鼠标移上去才浮出一层淡淡的墨色（BtnWebIcon），整条工具条因此轻很多，
+             也让下面的网页能吃到更多宽度。 -->
+        <Grid Grid.Row="0" Margin="14,10,14,8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="BtnBack" Grid.Column="0" Style="{StaticResource BtnBase}" Width="32" Height="30" Padding="0"
-                    Content="‹" FontSize="16" ToolTip="后退" IsEnabled="False" />
-            <Button x:Name="BtnForward" Grid.Column="1" Style="{StaticResource BtnBase}" Width="32" Height="30" Padding="0" Margin="6,0,0,0"
-                    Content="›" FontSize="16" ToolTip="前进" IsEnabled="False" />
-            <Button x:Name="BtnRefresh" Grid.Column="2" Style="{StaticResource BtnBase}" Height="30" MinWidth="46" Padding="10,0" Margin="6,0,0,0"
-                    Content="刷新" FontSize="12" ToolTip="重新加载当前网页" />
-            <local:MyTextBox x:Name="TxtAddress" Grid.Column="3" Height="30" Margin="10,0,10,0"
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="BtnBack" Style="{StaticResource BtnWebIcon}"
+                        ToolTip="后退" IsEnabled="False">
+                    <Path Data="M10,3.5 L6,8 L10,12.5" Width="16" Height="16" Stretch="None"
+                          Stroke="{DynamicResource BrushText2}" StrokeThickness="1.5"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                </Button>
+                <Button x:Name="BtnForward" Style="{StaticResource BtnWebIcon}" Margin="3,0,0,0"
+                        ToolTip="前进" IsEnabled="False">
+                    <Path Data="M6,3.5 L10,8 L6,12.5" Width="16" Height="16" Stretch="None"
+                          Stroke="{DynamicResource BrushText2}" StrokeThickness="1.5"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                </Button>
+                <!-- 刷新 / 停止：同一颗键，加载中换成方块就是「停止加载」 -->
+                <Button x:Name="BtnRefresh" Style="{StaticResource BtnWebIcon}" Margin="3,0,0,0"
+                        ToolTip="重新加载当前网页">
+                    <Grid Width="16" Height="16">
+                        <Path x:Name="IcoRefresh" Width="16" Height="16" Stretch="None"
+                              Data="M13,8 A5,5 0 1 1 11.83,4.79 M11.64,2.60 L11.83,4.79 L9.70,4.22"
+                              Stroke="{DynamicResource BrushText2}" StrokeThickness="1.5"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        <Rectangle x:Name="IcoStop" Width="9.5" Height="9.5" RadiusX="2" RadiusY="2"
+                                   Fill="{DynamicResource BrushText2}" Visibility="Collapsed"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                </Button>
+            </StackPanel>
+
+            <local:MyTextBox x:Name="TxtAddress" Grid.Column="1" Height="34" Margin="10,0,10,0" CornerRadius="9"
                              HintText="输入网址或搜索词，回车访问" />
-            <Button x:Name="BtnExternal" Grid.Column="4" Style="{StaticResource BtnBase}" Height="30" Padding="10,0"
-                    Content="在浏览器打开" FontSize="12" ToolTip="用系统默认浏览器打开当前网页" />
+
+            <Button x:Name="BtnExternal" Grid.Column="2" Style="{StaticResource BtnWebIcon}"
+                    VerticalAlignment="Center" ToolTip="用系统默认浏览器打开当前网页">
+                <Path Width="16" Height="16" Stretch="None"
+                      Data="M10.6,9.2 L10.6,13 L3.8,13 L3.8,5.2 L6.6,5.2 M8.6,8.6 L12.8,4.4 M10.4,4.4 L12.8,4.4 L12.8,6.8"
+                      Stroke="{DynamicResource BrushText2}" StrokeThickness="1.5"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+            </Button>
         </Grid>
 
-        <!-- 网页容器 -->
-        <Border Grid.Row="1" x:Name="PanWebCard" Style="{StaticResource Card}" Margin="24,0,24,20" Padding="1">
+        <!-- ==================== 网页本体 ====================
+             只留一张卡片：进度条单独占 2px 一行（平时折叠，不占位），其余面积全部给网页。 -->
+        <Border Grid.Row="1" x:Name="PanWebCard" Style="{StaticResource Card}" Margin="14,0,14,14" Padding="1">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
                 <!-- 顶部加载进度条：导航期间显示，不遮挡网页内容 -->
-                <Border Grid.Row="0" x:Name="PanProgress" Height="3" ClipToBounds="True" Visibility="Collapsed">
-                    <ProgressBar x:Name="BarProgress" IsIndeterminate="True" Height="3" BorderThickness="0"
+                <Border Grid.Row="0" x:Name="PanProgress" Height="2" ClipToBounds="True" Visibility="Collapsed">
+                    <ProgressBar x:Name="BarProgress" IsIndeterminate="True" Height="2" BorderThickness="0"
                                  Background="Transparent" Foreground="{DynamicResource ColorBrush3}" />
                 </Border>
                 <Grid Grid.Row="1">
-                    <!-- WebView2 是原生句柄控件，不参与 WPF 动画：首次加载完成前保持隐藏，
-                         避免“未加载白块”在页面入场动画中凭空出现（显示时机由 NavigationCompleted 驱动） -->
-                    <wv2:WebView2 x:Name="Browser" Visibility="Collapsed" />
+                    <!-- 必须用 WebView2CompositionControl：普通 WebView2 是 HwndHost（原生子窗口），
+                         WPF 的位移/缩放/裁切都作用不到它，于是窗口一旦被缩放（界面缩放）或被上层元素平移，
+                         网页画面和真正能点的位置就会错开——输入框看着在左边、点了却没反应。
+                         合成控件走 WPF 自己的合成，画面、裁切、命中测试始终一致。
+                         首次加载完成前保持隐藏，避免“未加载白块”在入场动画中凭空出现。 -->
+                    <!-- 用一层宿主 Grid 当"开关"：合成控件的 Opacity 是只读的，改不了；
+                         而 Visibility=Collapsed 会让它不参与合成、内核永远初始化不出来。
+                         所以让控件始终可见，外层用透明度遮住它。 -->
+                    <Grid x:Name="PanBrowserHost" Opacity="0" IsHitTestVisible="False">
+                        <wv2:WebView2CompositionControl x:Name="Browser" DefaultBackgroundColor="White" />
+                    </Grid>
                     <!-- 仅在初始化 / 加载失败等致命状态显示整页提示 -->
                     <Border x:Name="PanState" Background="{DynamicResource BrushSurface}">
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="420">
-                            <Border Width="44" Height="44" CornerRadius="12" HorizontalAlignment="Center"
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440">
+                            <Border Width="46" Height="46" CornerRadius="13" HorizontalAlignment="Center"
                                     Background="{DynamicResource BrushAccentSoft2}">
                                 <Path Data="M8,1.5 a6.5,6.5 0 1 0 0,13 a6.5,6.5 0 0 0 0,-13 Z M1.5,8 h13 M8,1.5 c2.3,1.8 3.4,4 3.4,6.5 c0,2.5 -1.1,4.7 -3.4,6.5 c-2.3,-1.8 -3.4,-4 -3.4,-6.5 c0,-2.5 1.1,-4.7 3.4,-6.5 Z"
                                       Stroke="{DynamicResource ColorBrush3}" StrokeThickness="1.4" Fill="Transparent"
-                                      Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                      Width="23" Height="23" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                             <TextBlock x:Name="LabState" Text="正在加载…" FontSize="13" Foreground="{DynamicResource BrushText2}"
-                                       HorizontalAlignment="Center" Margin="0,12,0,0" TextWrapping="Wrap" TextAlignment="Center" />
+                                       HorizontalAlignment="Center" Margin="0,13,0,0" TextWrapping="Wrap" TextAlignment="Center"
+                                       LineHeight="21" />
                             <!-- 加载失败 / 卡在人机验证时给出的补救按钮 -->
-                            <StackPanel x:Name="PanStateActions" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0"
+                            <StackPanel x:Name="PanStateActions" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0"
                                         Visibility="Collapsed">
                                 <local:MyButton x:Name="BtnStateRetry" Text="重试" MinWidth="96" Height="32" Padding="14,0" ColorType="Highlight" />
-                                <local:MyButton x:Name="BtnStateExternal" Text="在浏览器打开" MinWidth="126" Height="32" Padding="14,0" Margin="10,0,0,0" />
+                                <local:MyButton x:Name="BtnStateExternal" Text="用浏览器打开" MinWidth="126" Height="32" Padding="14,0" Margin="10,0,0,0" />
                             </StackPanel>
                         </StackPanel>
                     </Border>

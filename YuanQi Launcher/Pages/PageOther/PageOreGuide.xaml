@@ -18,11 +18,11 @@
                             <ContentPresenter x:Name="Cp" VerticalAlignment="Center" RecognizesAccessKey="False" />
                         </Border>
                         <ControlTemplate.Triggers>
+                            <!-- 选中底色由 PanDimSlider 负责（切换时滑块左右滑过去），这里只改文字。
+                                 未选中项 hover 不再改底色：改底色会在滑块旁多出一块灰，
+                                 和滑动的选中底混在一起，看着像两块滑块。只把文字提亮。 -->
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BrushSurface}" />
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BrushBorder}" />
-                                <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
-                                <Setter Property="Foreground" Value="{DynamicResource ColorBrush2}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ColorBrush3}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
                             <MultiTrigger>
@@ -30,7 +30,7 @@
                                     <Condition Property="IsChecked" Value="False" />
                                     <Condition Property="IsMouseOver" Value="True" />
                                 </MultiTrigger.Conditions>
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BrushHover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource BrushText1}" />
                             </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -52,109 +52,174 @@
                 </Border>
             </Grid>
 
-            <!-- 维度切换 -->
+            <!-- 维度切换：选中底由滑块负责，切换时滑块左右滑过去 -->
             <Border x:Name="PanDimTabs" Background="{DynamicResource BrushSurface2}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
                     CornerRadius="8" Padding="3" HorizontalAlignment="Left" Margin="2,0,2,12">
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton x:Name="RadioOverworld" Content="主世界 · Y -64~319" GroupName="OreDim" IsChecked="True" Style="{StaticResource DimTab}" />
-                    <RadioButton x:Name="RadioNether" Content="下界 · Y 0~127" GroupName="OreDim" Style="{StaticResource DimTab}" Margin="2,0,0,0" />
-                </StackPanel>
+                <Grid x:Name="PanDimRail">
+                    <!-- 滑块与种子地图 / 炼药查询保持同一写法：直接放在 Grid 里，
+                         HorizontalAlignment=Left 定位、VerticalAlignment 默认 Stretch 撑满高度。
+                         <para/>底色不能用 BrushSurface：外层 PanDimTabs 是 BrushSurface2(#FAFAFA)，
+                         BrushSurface 是 #FFFFFF，两者只差 5 个色阶，加上 1px #E5E5E5 边框，
+                         滑块在浅色主题下几乎看不出来——"动了但像没动"。
+                         这里改用强调色浅底 + 强调色描边，选中块一眼可见。 -->
+                    <Border x:Name="PanDimSlider" HorizontalAlignment="Left" CornerRadius="6" SnapsToDevicePixels="True"
+                            Background="{DynamicResource BrushAccentSoft}" BorderBrush="{DynamicResource ColorBrush3}" BorderThickness="1"
+                            IsHitTestVisible="False" Width="120">
+                        <Border.RenderTransform>
+                            <TranslateTransform X="0" />
+                        </Border.RenderTransform>
+                    </Border>
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="RadioOverworld" Content="主世界 · Y -64~319" GroupName="OreDim" IsChecked="True" Style="{StaticResource DimTab}" />
+                        <RadioButton x:Name="RadioNether" Content="下界 · Y 0~127" GroupName="OreDim" Style="{StaticResource DimTab}" Margin="2,0,0,0" />
+                    </StackPanel>
+                </Grid>
             </Border>
 
-            <!-- 矿石选择 -->
-            <WrapPanel x:Name="PanOreChips" Margin="2,0,2,12" />
+            <!-- 滑动窗口：切换维度时整块（矿石选择 + 两张卡 + 分布图）一起左右翻页 -->
+            <Grid x:Name="PanSlideClip" ClipToBounds="True">
+                <StackPanel x:Name="PanSlideBody">
 
-            <!-- 当前目标 + Y 层检查器 -->
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="11*" />
-                    <ColumnDefinition Width="12" />
-                    <ColumnDefinition Width="9*" />
-                </Grid.ColumnDefinitions>
+                    <!-- 矿石选择 -->
+                    <WrapPanel x:Name="PanOreChips" Margin="2,0,2,12" />
+
+                    <!-- 当前目标 + Y 层检查器（切换矿石时只有这一排左右翻页，外面再套一层裁剪） -->
+                    <Grid x:Name="PanCardRows" ClipToBounds="True">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="11*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="9*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- 翻页快照层：Canvas 不参与布局测量，放进去不会把两列挤窄。
+                             ZIndex 必须高于两张卡：它排在卡片之前声明，不抬高就会被卡片整个盖住，
+                             快照滑出去时根本看不见，只剩新内容在滑入。 -->
+                        <Canvas x:Name="PanCardSnapLayer" Grid.ColumnSpan="3" IsHitTestVisible="False" Panel.ZIndex="10" />
 
                 <!-- 当前目标 -->
-                <Border Grid.Column="0" x:Name="PanTargetCard" Style="{StaticResource Card}" Padding="18,14,18,14" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5">
+                <Border Grid.Column="0" x:Name="PanTargetCard" Style="{StaticResource Card}" Padding="18,14,18,14" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5" Height="432" ClipToBounds="True">
                     <Border.RenderTransform>
                         <TranslateTransform />
                     </Border.RenderTransform>
-                    <StackPanel>
-                        <Grid Margin="0,0,0,10">
+                    <!--
+                        用 Grid + 行分配而不是 StackPanel：描述长度、统计值长度都会随矿石变化，
+                        StackPanel 会让整张卡片跟着长高，切矿石时页面高度就跳。
+                        这里把可变内容都限制在固定空间里，卡片高度恒定。
+                    -->
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
                             <StackPanel Orientation="Horizontal">
                                 <Border x:Name="PanTargetIcon" Width="38" Height="38" VerticalAlignment="Center" />
                                 <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
                                     <TextBlock x:Name="LabTargetKicker" Text="当前目标" FontSize="11" Foreground="{DynamicResource BrushText3}" />
-                                    <TextBlock x:Name="LabTargetOre" Text="—" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,2,0,0" />
+                                    <TextBlock x:Name="LabTargetOre" Text="—" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,2,0,0"
+                                               TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </StackPanel>
                         </Grid>
-                        <TextBlock Text="实用开采层" FontSize="11.5" Foreground="{DynamicResource BrushText3}" />
-                        <TextBlock x:Name="LabTargetBestY" Text="Y —" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource ColorBrush3}" Margin="0,2,0,8" />
-                        <TextBlock x:Name="LabTargetDesc" Text="" FontSize="12.5" Foreground="{DynamicResource BrushText2}" TextWrapping="Wrap" LineHeight="20" />
-                        <UniformGrid Columns="4" Margin="0,12,0,0">
-                            <Border Background="{DynamicResource BrushSurface2}" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
-                                <StackPanel>
-                                    <TextBlock Text="生成范围" FontSize="10.5" Foreground="{DynamicResource BrushText3}" />
-                                    <TextBlock x:Name="LabStatRange" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,3,0,0" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Border>
-                            <Border Background="{DynamicResource BrushSurface2}" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
-                                <StackPanel>
-                                    <TextBlock Text="规则峰值" FontSize="10.5" Foreground="{DynamicResource BrushText3}" />
-                                    <TextBlock x:Name="LabStatPeak" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,3,0,0" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Border>
-                            <Border Background="{DynamicResource BrushSurface2}" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
-                                <StackPanel>
-                                    <TextBlock Text="最大矿脉" FontSize="10.5" Foreground="{DynamicResource BrushText3}" />
-                                    <TextBlock x:Name="LabStatVein" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,3,0,0" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Border>
-                            <Border Background="{DynamicResource BrushSurface2}" CornerRadius="6" Padding="10,8">
-                                <StackPanel>
-                                    <TextBlock Text="空气丢弃率" FontSize="10.5" Foreground="{DynamicResource BrushText3}" />
-                                    <TextBlock x:Name="LabStatAir" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,3,0,0" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Border>
-                        </UniformGrid>
-                        <Grid Margin="0,14,0,0">
-                            <Button x:Name="BtnCopy" Style="{StaticResource BtnPrimary}" Content="复制当前结论" HorizontalAlignment="Left" Padding="14,0" />
-                            <TextBlock x:Name="LabTargetNote" Text="" Style="{StaticResource MutedText}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        </Grid>
-                    </StackPanel>
+
+                        <TextBlock Grid.Row="1" Text="实用开采层" FontSize="11.5" Foreground="{DynamicResource BrushText3}" />
+                        <TextBlock Grid.Row="2" x:Name="LabTargetBestY" Text="Y —" FontSize="30" FontWeight="Bold" Foreground="{DynamicResource ColorBrush3}" Margin="0,2,0,8" />
+
+                        <!-- 描述：最多 3 行，写不下就省略。固定在 Y 值下面，不占弹性空间 -->
+                        <TextBlock Grid.Row="3" x:Name="LabTargetDesc" Text="" FontSize="12.5" Foreground="{DynamicResource BrushText2}"
+                                   TextWrapping="Wrap" LineHeight="20" MaxHeight="60" TextTrimming="CharacterEllipsis" VerticalAlignment="Top" />
+
+                        <!-- 统计与按钮贴底：中间多出来的空间留在这里，卡片高度不随内容变 -->
+                        <StackPanel Grid.Row="4" VerticalAlignment="Bottom">
+                            <!-- 不再给 UniformGrid 固定 Height：原来写死 54，而 Border 上下 Padding 各 8，
+                                 只剩 38px；标题 14 + 间距 3 + 值（MaxHeight 30）= 47，超出部分被裁掉，
+                                 「12 方块（大型稀有矿脉）」「50% / 70% / 100%」折行后的第二行就是这样被切掉的。
+                                 改成按内容自适应高度：卡片本身固定 432，行 4 是弹性行，统计块变高只会向上占用留白。 -->
+                            <UniformGrid Columns="4" Margin="0,12,0,0">
+                                <Border Background="{DynamicResource BrushSurface2}" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="生成范围" FontSize="10.5" Foreground="{DynamicResource BrushText3}" />
+                                        <TextBlock x:Name="LabStatRange" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,3,0,0" TextWrapping="Wrap" LineHeight="16" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Background="{DynamicResource BrushSurface2}" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="规则峰值" FontSize="10.5" Foreground="{DynamicResource BrushText3}" />
+                                        <TextBlock x:Name="LabStatPeak" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,3,0,0" TextWrapping="Wrap" LineHeight="16" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Background="{DynamicResource BrushSurface2}" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="最大矿脉" FontSize="10.5" Foreground="{DynamicResource BrushText3}" />
+                                        <TextBlock x:Name="LabStatVein" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,3,0,0" TextWrapping="Wrap" LineHeight="16" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Background="{DynamicResource BrushSurface2}" CornerRadius="6" Padding="10,8">
+                                    <StackPanel>
+                                        <TextBlock Text="空气丢弃率" FontSize="10.5" Foreground="{DynamicResource BrushText3}" />
+                                        <TextBlock x:Name="LabStatAir" Text="—" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="0,3,0,0" TextWrapping="Wrap" LineHeight="16" />
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+
+                            <Grid Margin="0,14,0,0">
+                                <Button x:Name="BtnCopy" Style="{StaticResource BtnPrimary}" Content="复制当前结论" HorizontalAlignment="Left" Padding="14,0" />
+                                <TextBlock x:Name="LabTargetNote" Text="" Style="{StaticResource MutedText}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="180" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- Y 层检查器 -->
-                <Border Grid.Column="2" x:Name="PanInspectorCard" Style="{StaticResource Card}" Padding="18,14,18,14" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5">
+                <Border Grid.Column="2" x:Name="PanInspectorCard" Style="{StaticResource Card}" Padding="18,14,18,14" CacheMode="BitmapCache" RenderTransformOrigin="0.5,0.5" Height="432" ClipToBounds="True">
                     <Border.RenderTransform>
                         <TranslateTransform />
                     </Border.RenderTransform>
-                    <StackPanel>
-                        <Grid Margin="0,0,0,10">
+                    <!-- 同上：规则条数随矿石变化（1~4 条），用固定行分配把高度钉住 -->
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
                             <TextBlock Style="{StaticResource CardTitle}" VerticalAlignment="Center">
                                 <Run Text="Y " Foreground="{DynamicResource ColorBrush3}" /><Run Text="层检查器" />
                             </TextBlock>
                             <Button x:Name="BtnBackToBest" Style="{StaticResource BtnSmall}" Content="回到建议层" HorizontalAlignment="Right" />
                         </Grid>
-                        <TextBlock Text="当前 Y" FontSize="11.5" Foreground="{DynamicResource BrushText3}" />
-                        <TextBlock x:Name="LabInspectorY" Text="—" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource ColorBrush3}" Margin="0,2,0,8" />
-                        <Border Background="{DynamicResource BrushAccentSoft2}" CornerRadius="6" Padding="11,9" Margin="0,0,0,12">
+                        <TextBlock Grid.Row="1" Text="当前 Y" FontSize="11.5" Foreground="{DynamicResource BrushText3}" />
+                        <TextBlock Grid.Row="2" x:Name="LabInspectorY" Text="—" FontSize="26" FontWeight="Bold" Foreground="{DynamicResource ColorBrush3}" Margin="0,2,0,8" />
+                        <Border Grid.Row="3" Background="{DynamicResource BrushAccentSoft2}" CornerRadius="6" Padding="11,9" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock x:Name="LabInspectorPercent" Text="相对自身峰值 —" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" />
-                                <TextBlock Text="相对权重仅在同一种矿石内比较，不代表挖到概率" FontSize="10.5" Foreground="{DynamicResource BrushText3}" Margin="0,3,0,0" />
+                                <TextBlock Text="相对权重仅在同一种矿石内比较，不代表挖到概率" FontSize="10.5" Foreground="{DynamicResource BrushText3}" Margin="0,3,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
-                        <local:MySlider x:Name="SliderY" MaxValue="383" Value="6" />
-                        <Grid Margin="2,5,2,0">
+                        <local:MySlider Grid.Row="4" x:Name="SliderY" MaxValue="383" Value="6" />
+                        <Grid Grid.Row="5" Margin="2,5,2,0">
                             <TextBlock x:Name="LabSliderMin" Text="-64" FontSize="10.5" Foreground="{DynamicResource BrushText3}" HorizontalAlignment="Left" />
                             <TextBlock x:Name="LabSliderMax" Text="319" FontSize="10.5" Foreground="{DynamicResource BrushText3}" HorizontalAlignment="Right" />
                         </Grid>
-                        <Grid Margin="0,10,0,0">
+                        <Grid Grid.Row="6" Margin="0,10,0,0">
                             <TextBlock Text="输入精确 Y 层" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" />
                             <local:MyTextBox x:Name="TextYInput" Width="96" Height="28" FontSize="12.5" HorizontalAlignment="Right" HintText="-58" />
                         </Grid>
-                        <TextBlock Text="此层命中的生成规则" FontSize="11.5" Foreground="{DynamicResource BrushText3}" Margin="0,14,0,6" />
-                        <StackPanel x:Name="PanInspectorRules" />
-                    </StackPanel>
+                        <TextBlock Grid.Row="7" Text="此层命中的生成规则" FontSize="11.5" Foreground="{DynamicResource BrushText3}" Margin="0,14,0,6" />
+                        <!-- 规则区占满剩余空间：条数少时留白，条数多时在框内裁掉，卡片本身不跟着长 -->
+                        <StackPanel Grid.Row="8" x:Name="PanInspectorRules" VerticalAlignment="Top" />
+                    </Grid>
                 </Border>
             </Grid>
 
@@ -188,6 +253,11 @@
                     </Grid>
                 </StackPanel>
             </Border>
+
+                </StackPanel>
+                <!-- 翻页快照层：同上，Canvas 不参与布局；ZIndex 显式抬高，保证快照压在内容之上 -->
+                <Canvas x:Name="PanSnapLayer" IsHitTestVisible="False" Panel.ZIndex="10" />
+            </Grid>
 
         </StackPanel>
     </local:MyScrollViewer>

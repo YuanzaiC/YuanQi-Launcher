@@ -1,4 +1,4 @@
-﻿Imports System.Collections.ObjectModel
+Imports System.Collections.ObjectModel
 Imports System.Windows.Interop
 Imports System.Windows.Threading
 
@@ -596,6 +596,7 @@ Public FrmDownloadMap As PageDownloadMap
     Public FrmOreGuide As PageOreGuide
     Public FrmGameStats As PageGameStats
     Public FrmCommandQuery As PageCommandQuery
+    Public FrmBrewingGuide As PageBrewingGuide
 Public FrmOtherDownload As PageOtherDownload
     Public FrmToolsLeft As PageToolsLeft
 
@@ -768,15 +769,17 @@ Public FrmOtherDownload As PageOtherDownload
     ''' <summary>
     ''' 系统级还原并显示窗口。
     ''' 只做 SHOW/RESTORE，不发自定义消息——否则会与窗口内处理 "置顶请求" 的逻辑形成递归。
+    ''' <paramref name="Activate"/> 为 False 时用 SW_SHOWNOACTIVATE，只显示不激活：
+    ''' 游戏正在前台时把启动器"显示出来"和"抢到前台"是两件事，抢前台会直接盖住游戏。
     ''' </summary>
-    Public Sub RestoreWindowNative(Handle As IntPtr)
+    Public Sub RestoreWindowNative(Handle As IntPtr, Optional Activate As Boolean = True)
         Try
             If Handle = IntPtr.Zero Then Return
             If IsIconic(Handle) Then
                 Logger.Info("目标窗口处于最小化，先执行系统级还原")
-                ShowWindow(Handle, SwRestore)
+                ShowWindow(Handle, If(Activate, SwRestore, SwShowNoActivate))
             End If
-            ShowWindow(Handle, SwShow)
+            ShowWindow(Handle, If(Activate, SwShow, SwShowNoActivate))
         Catch ex As Exception
             Logger.Warn(ex, "系统级还原窗口失败")
         End Try
@@ -788,6 +791,8 @@ Public FrmOtherDownload As PageOtherDownload
     Private Declare Function IsIconic Lib "user32" (hWnd As IntPtr) As Boolean
     Private Const SwRestore As Integer = 9
     Private Const SwShow As Integer = 5
+    ''' <summary>SW_SHOWNOACTIVATE：显示窗口但不激活它。</summary>
+    Private Const SwShowNoActivate As Integer = 4
 
     ''' <summary>允许指定进程抢前台（传 -1 表示不限进程）。启动游戏前调用，游戏窗口才能自己跑到最前面。</summary>
     Public Declare Function AllowSetForegroundWindow Lib "user32" (dwProcessId As Integer) As Boolean

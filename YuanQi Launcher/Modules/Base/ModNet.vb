@@ -156,7 +156,13 @@ Retry:
             End Sub)
             th.Start()
             Threads.Add(th)
-            Thread.Sleep(i * 250)
+            '等一小段再发下一条（多条并行是为了抢一条能通的线路），但这段等待必须能被打断：
+            '第一条往往几十毫秒就回来了，以前固定死等 i*250ms，正版登录每一步都要白等半秒到一秒。
+            Dim WaitUntil As Long = GetTimeMs() + i * 250
+            Do While GetTimeMs() < WaitUntil
+                If RequestResult IsNot Nothing Then Exit Do
+                Thread.Sleep(20)
+            Loop
             If RequestResult IsNot Nothing Then GoTo RequestFinished
         Next
         Do While True
@@ -367,10 +373,20 @@ Retry:
 
     ''' <summary>
     ''' 最大线程数。
+    ''' <para/>读的是用户设过的值；没设过时用默认值。
+    ''' 设置项本身会落盘，这里再兜一层：万一某次保存没生效（滑动条拖动中途崩溃、
+    ''' 或设置文件被外部改坏），也不会把用户调过的线程数悄悄退回默认。
     ''' </summary>
     Public ReadOnly Property NetTaskThreadLimit As Integer
         Get
-            Return Settings.Get(Of Integer)("ToolDownloadThread") + 1
+            Dim Raw As Integer = 63
+            Try
+                Raw = Settings.Get(Of Integer)("ToolDownloadThread")
+            Catch ex As Exception
+                Raw = 63
+            End Try
+            '滑动条存的是 0~255 的下标，实际线程数 = 下标 + 1
+            Return Math.Max(1, Math.Min(256, Raw + 1))
         End Get
     End Property
     ''' <summary>

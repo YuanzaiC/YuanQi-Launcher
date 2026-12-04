@@ -1,4 +1,4 @@
-﻿Public Class MyTextBox
+Public Class MyTextBox
     Inherits TextBox
     Implements ISettingControl
 
@@ -39,6 +39,31 @@
         MyBase.OnApplyTemplate()
         If HintText = "" OrElse labHint.Text <> "" Then Return
         labHint.Text = If(Text = "", HintText, "")
+    End Sub
+
+    ''' <summary>
+    ''' 单击（非双击）时先把已有选区清掉，再交给 TextBox 正常定位光标。
+    ''' <para/>不清的话，WPF 会把「在选区上按下」当成拖拽选区的起点：
+    ''' 双击全选之后，单击不落光标、选区还留着，下一次单击才清掉——
+    ''' 手感就是「每点一下在全选和取消全选之间来回跳」。
+    ''' 双击（ClickCount ≥ 2，选词）不受影响；清掉之后再按住拖动照样能重新框选。
+    ''' </summary>
+    Protected Overrides Sub OnPreviewMouseLeftButtonDown(e As MouseButtonEventArgs)
+        Try
+            If e.ClickCount <= 1 AndAlso SelectionLength > 0 Then
+                Dim Index As Integer = -1
+                Try
+                    Index = GetCharacterIndexFromPoint(e.GetPosition(Me), True)
+                Catch ex As Exception
+                End Try
+                If Index < 0 Then Index = CaretIndex
+                Index = Math.Max(0, Math.Min(Index, Text.Length))
+                CaretIndex = Index
+                Me.Select(Index, 0)
+            End If
+        Catch ex As Exception
+        End Try
+        MyBase.OnPreviewMouseLeftButtonDown(e)
     End Sub
 
     '事件

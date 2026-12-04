@@ -1,4 +1,5 @@
 Imports System.Collections.Concurrent
+Imports System.Diagnostics
 Imports System.Windows.Threading
 Imports System.Windows.Media.Animation
 Imports System.Windows.Controls.Primitives
@@ -135,24 +136,43 @@ Public Class PageSeedMap
         Structs = Overworld
         LoadStructsAll()
         EnsureDefaultStruct()
-        BuildStructList()
         LoadBiomeSel(Dimension)
-        BuildBiomeList()
-        BuildVersionList()
         LoadSwitches()
+        '三个面板（结构 / 地形 / 版本下拉）默认都是收起的，控件加起来几百个。
+        '进页面就把它们全建出来纯属白干，改成第一次展开时才建。
+        RefreshStructStates()
+        RefreshBiomeStates()
         '默认版本按名字定位：版本列表可能会联网补充，索引不再固定
         Dim DefaultIndex As Integer = ModuleSeedMap.IndexOfVersionName("26.3")
-        If DefaultIndex >= 0 Then
-            VersionIndex = DefaultIndex
-            HighlightVersion()
+        If DefaultIndex >= 0 Then VersionIndex = DefaultIndex
+        If VersionIndex >= 0 AndAlso VersionIndex < ModuleSeedMap.VersionNames.Count Then
             LabVersion.Text = "Java 版 " & ModuleSeedMap.VersionNames(VersionIndex)
         End If
-        '联网拉取官方版本列表，把新版本并入下拉
+        '联网拉取官方版本列表，把新版本并入下拉（有磁盘缓存，且走后台线程）
         RefreshVersionListFromNet()
         '每次进入页面都尝试刷新默认种子（同一实例只填一次；用户手动改过就不覆盖）
         AddHandler TileRetryTimer.Tick, AddressOf TileRetryTick
+        '兜底：换种子 / 换维度时新瓦片迟迟铺不满，也要把"旧图"层收掉。
+        '但收早了地图会整个变空白（旧图没了、新瓦片还没到），看起来就是"卡到看不见"，
+        '所以只要还有瓦片在路上就再宽限一轮。
+        AddHandler GhostTimeoutTimer.Tick,
+            Sub()
+                GhostTimeoutTimer.Stop()
+                If _GhostTimeoutExtends < 4 AndAlso _SeedMapTileRevealActive AndAlso
+                   Not CurrentLevelFrameComplete(CurrentLevel()) AndAlso
+                   (TilePending.Count > 0 OrElse TileSkeletons.Count > 0) Then
+                    _GhostTimeoutExtends += 1
+                    GhostTimeoutTimer.Start()
+                    Return
+                End If
+                _GhostTimeoutExtends = 0
+                FadeOutSeedMapTileGhost()
+            End Sub
         AddHandler PageEnter,
             Sub()
+                '结构 / 地形面板与「跳转」弹窗都是临时看一眼的东西，不留全局记忆：
+                '每次进页面一律收起，免得一进来就被面板挡住半张地图
+                ResetSeedMapTransientPanels()
                 '存档详情页点了「地图」按钮：优先用带过来的种子 + 版本
                 PageActive = True
                 If _HostEntryLayoutFrozen Then Return
@@ -175,6 +195,21 @@ Public Class PageSeedMap
                                  End Sub
             AddHandler PanView3D.SizeChanged, AddressOf PanView3D_SizeChanged
         End If
+        '维度分段滑块：布局完成后就位，之后按钮尺寸变化也跟着重摆
+        If Not _DimSliderHooked Then
+            _DimSliderHooked = True
+            If PanDimTabs IsNot Nothing Then AddHandler PanDimTabs.SizeChanged, Sub() MoveDimSlider(False)
+        End If
+        MoveDimSlider(False)
+        If _LastDimBtn Is Nothing Then
+            If RadioDimEnd IsNot Nothing AndAlso RadioDimEnd.IsChecked = True Then
+                _LastDimBtn = RadioDimEnd
+            ElseIf RadioDimNether IsNot Nothing AndAlso RadioDimNether.IsChecked = True Then
+                _LastDimBtn = RadioDimNether
+            Else
+                _LastDimBtn = RadioDimOver
+            End If
+        End If
         If _HostEntryLayoutFrozen Then Return
         If Not GeneratedOnce Then
             GeneratedOnce = True
@@ -191,6 +226,8 @@ Public Class PageSeedMap
     End Sub
 
     Private _View3DHooked As Boolean = False
+    ''' <summary>维度分段滑块的尺寸事件是否已经挂上。</summary>
+    Private _DimSliderHooked As Boolean = False
 
     ''' <summary>离开种子地图（页面被摘下）时收起 3D 预览。</summary>
     Private Sub PageSeedMap_Unloaded(sender As Object, e As RoutedEventArgs) Handles Me.Unloaded
@@ -308,29 +345,39 @@ Public Class PageSeedMap
         Zoom = DefaultZoomForDim(Dimension)
         ApplyTransform()
         Dim Center As New Point(0, 0)
-        If Dimension = 0 AndAlso ModuleSeedMap.IsNativeAvailable Then
-            Try
-                Center = ModuleSeedMap.GetSpawn(SeedValue, ModuleSeedMap.VersionIds(VersionIndex))
-            Catch ex As Exception
-                Logger.Warn(ex, "估计出生点失败，改用世界原点")
-            End Try
-        End If
+        If Dimension = 0 AndAlso ModuleSeedMap.IsNativeAvailable Then Center = GetSpawnCached()
         CenterOn(Center.X, Center.Y)
     End Sub
 
-    ''' <summary>各维度的默认缩放系数（相对初始缩放）。末地为 50%。</summary>
-    Private Function DefaultZoomFactor(DimIndex As Integer) As Double
-        Return If(DimIndex = 2, 0.5, 1.0)
+    '出生点缓存：GetSpawn 是原生调用，还要抢 NativeLock——worker 正忙时会一直等，
+    '而进页面时它会被算两遍（EnsureInitialView 一次、RegenerateAll 一次）。
+    Private _SpawnSeed As Long = Long.MinValue
+    Private _SpawnVersion As Integer = -1
+    Private _SpawnPoint As Point
+    Private _SpawnValid As Boolean = False
+
+    ''' <summary>取当前种子/版本对应的出生点；同一次查看只算一遍。</summary>
+    Private Function GetSpawnCached() As Point
+        If _SpawnValid AndAlso _SpawnSeed = SeedValue AndAlso _SpawnVersion = VersionIndex Then Return _SpawnPoint
+        Try
+            _SpawnPoint = ModuleSeedMap.GetSpawn(SeedValue, ModuleSeedMap.VersionIds(VersionIndex))
+        Catch ex As Exception
+            Logger.Warn(ex, "估计出生点失败，改用世界原点")
+            _SpawnPoint = New Point(0, 0)
+        End Try
+        _SpawnSeed = SeedValue
+        _SpawnVersion = VersionIndex
+        _SpawnValid = True
+        Return _SpawnPoint
     End Function
 
-    ''' <summary>默认视野：竖直方向大致能看到多少方块（主世界 / 下界）。</summary>
+    ''' <summary>默认视野：竖直方向大致能看到多少方块（三个维度统一）。</summary>
     Private Const DefaultVisibleBlocks As Double = 600
 
-    ''' <summary>该维度的默认缩放：主世界/下界竖直可见约 400 方块，末地再缩到一半（视野翻倍）。</summary>
+    ''' <summary>默认缩放：竖直方向大致能看到 600 方块。三个维度统一使用同一个缩放。</summary>
     Private Function DefaultZoomForDim(DimIndex As Integer) As Double
         Dim Vh As Double = MapViewportHeight()
         Dim Z As Double = Vh * BlocksPerUnit / DefaultVisibleBlocks
-        If DimIndex = 2 Then Z *= 0.5
         Return Math.Max(ZoomMinimum(), Z)
     End Function
     '===============================
@@ -504,7 +551,8 @@ Public Class PageSeedMap
                 If Py >= 16 AndAlso Py <= Vh - 18 Then
                     Dim T = CLng(Zv).ToString()
                     AddRulerLabel(4, Py - 8, T)
-                    AddRulerLabel(Vw - 74, Py - 8, T)
+                    '右侧用定宽右对齐，数字右端固定在离边缘 4 的位置，和左侧的 4 对称
+                    AddRulerLabel(Vw - RulerRightBoxWidth - 4, Py - 8, T, True)
                 End If
                 Zv += LabelStep
             Loop
@@ -514,7 +562,15 @@ Public Class PageSeedMap
         End Try
     End Sub
 
-    Private Sub AddRulerLabel(X As Double, Y As Double, Text As String)
+    ''' <summary>右侧标尺数字的定宽盒宽度：数字右对齐，右边距与左侧的 4 保持对称。</summary>
+    Private Const RulerRightBoxWidth As Double = 64
+
+    ''' <summary>
+    ''' 放一个标尺数字。<paramref name="RightAligned"/> 为 True 时用「定宽 + 右对齐」，
+    ''' 让数字真正贴住右边缘（以前是固定从左往右排，位数一变右侧就空出一大截，
+    ''' 看起来和窗口边缘不贴合）。
+    ''' </summary>
+    Private Sub AddRulerLabel(X As Double, Y As Double, Text As String, Optional RightAligned As Boolean = False)
         Dim T As TextBlock
         If RulerUsed < RulerPool.Count Then
             T = RulerPool(RulerUsed)
@@ -533,6 +589,13 @@ Public Class PageSeedMap
             T.Opacity = 1
             T.ClearValue(TextBlock.BackgroundProperty)
             T.ClearValue(TextBlock.PaddingProperty)
+        End If
+        If RightAligned Then
+            If T.Width <> RulerRightBoxWidth Then T.Width = RulerRightBoxWidth
+            If T.TextAlignment <> TextAlignment.Right Then T.TextAlignment = TextAlignment.Right
+        Else
+            If Not Double.IsNaN(T.Width) Then T.ClearValue(TextBlock.WidthProperty)
+            If T.TextAlignment <> TextAlignment.Left Then T.TextAlignment = TextAlignment.Left
         End If
         If T.Text <> Text Then T.Text = Text
         If T.Visibility <> Visibility.Visible Then T.Visibility = Visibility.Visible
@@ -732,27 +795,27 @@ Public Class PageSeedMap
     End Sub
 
     ''' <summary>
-    ''' 切到目标维度并套用它的视野：
-    ''' · 末地是独立维度——有自己的位置与缩放，首次进入回到主岛中心、使用 50% 默认缩放；
-    ''' · 主世界 ↔ 下界按 Minecraft 的 8:1 坐标换算（主世界 → 下界 ÷8，下界 → 主世界 ×8），缩放保持；
-    ''' · 之后再进同一维度，恢复它自己上次的位置与缩放。
+    ''' 切到目标维度并套用它的视野中心。
+    ''' · 缩放三个维度统一用同一个值——切维度不改缩放；
+    ''' · 主世界 ↔ 下界按 Minecraft 的 8:1 坐标换算（主世界 → 下界 ÷8，下界 → 主世界 ×8）；
+    ''' · 末地是独立维度，首次进入回到主岛中心；
+    ''' · 之后再进同一维度，恢复它自己上次的位置。
     ''' </summary>
     Private Sub ApplyDimView(Previous As Integer, Target As Integer)
         Try
             Dim V = DimViews(Target)
             If Not V.Valid Then
                 Dim Src = DimViews(Previous)
-                Dim Cx As Double, Cz As Double, Z As Double
+                Dim Cx As Double, Cz As Double
                 If Src.Valid Then
-                    Cx = Src.CenterX : Cz = Src.CenterZ : Z = Src.Zoom
+                    Cx = Src.CenterX : Cz = Src.CenterZ
                 Else
                     Dim C = ViewCenter()
-                    Cx = C.X : Cz = C.Y : Z = Zoom
+                    Cx = C.X : Cz = C.Y
                 End If
                 If Target = 2 Then
-                    '末地：独立位置，首次进入回到 (0,0) 主岛，50% 缩放
+                    '末地：独立位置，首次进入回到 (0,0) 主岛
                     Cx = 0 : Cz = 0
-                    Z = If(InitialZoom > 0, InitialZoom, Math.Max(2.5, PanMapViewport.ActualWidth / 300)) * DefaultZoomFactor(2)
                 ElseIf Target = 1 AndAlso Previous = 0 Then
                     '主世界 → 下界：坐标 ÷8
                     Cx = Cx / 8 : Cz = Cz / 8
@@ -760,12 +823,13 @@ Public Class PageSeedMap
                     '下界 → 主世界：坐标 ×8
                     Cx = Cx * 8 : Cz = Cz * 8
                 End If
-                V.CenterX = Cx : V.CenterZ = Cz : V.Zoom = Z : V.Valid = True
+                V.CenterX = Cx : V.CenterZ = Cz : V.Zoom = Zoom : V.Valid = True
             End If
-            Zoom = Math.Max(ZoomMinimum(), V.Zoom)
+            '缩放统一：这里不改 Zoom，只保证不低于下限
+            If Zoom < ZoomMinimum() Then Zoom = ZoomMinimum()
             ApplyTransform()
             CenterOn(V.CenterX, V.CenterZ)
-            SaveDimView(Target) '把实际生效的缩放/中心写回（Zoom 可能被 ZoomMinimum 夹过）
+            SaveDimView(Target) '把实际生效的中心写回
         Catch ex As Exception
             Logger.Warn(ex, "套用维度视野失败")
         End Try
@@ -839,9 +903,16 @@ Public Class PageSeedMap
         Public Ids As Integer()
         ''' <summary>该瓦片的地表高度（浮雕用；未开启浮雕时为 Nothing）。</summary>
         Public Heights As Single()
+        ''' <summary>是否末地瓦片：着色时要按高度把虚空挖掉。</summary>
+        Public IsEnd As Boolean
         Public Level As Integer
         Public TileX As Integer
         Public TileZ As Integer
+        ''' <summary>过渡期间代替本瓦片出现的切片（4×4 小块）。动画被中断时必须手动移除，
+        ''' 否则它们会停在半透明状态永久留在画布上，看起来就是地图上一块块浅色方块。</summary>
+        Public Slices As List(Of Image)
+        ''' <summary>切片所在的画布（粗层 / 细层）。</summary>
+        Public SlicesHost As Canvas
     End Class
 
     Private Structure TileJob
@@ -876,6 +947,12 @@ Public Class PageSeedMap
     Private ReadOnly JobSignal As New Threading.SemaphoreSlim(0)
     ''' <summary>兜底重试定时器：停手后继续补请求缺失的瓦片。</summary>
     Private ReadOnly TileRetryTimer As New DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(400)}
+    ''' <summary>换种子 / 换维度时"旧图"层的兜底收起计时器：新瓦片迟迟铺不满也不能一直留着。</summary>
+    Private ReadOnly GhostTimeoutTimer As New DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(1200)}
+    ''' <summary>本次切换是否已经把"旧图"冻结好了（避免重复冻结把新画面拍进去）。</summary>
+    Private _SeedMapGhostArmed As Boolean = False
+    ''' <summary>旧图兜底已经宽限了几轮：一直铺不满时最多再等几轮，避免旧图永远挂着。</summary>
+    Private _GhostTimeoutExtends As Integer = 0
     ''' <summary>当前是否停留在种子地图页面：离开后要停止一切瓦片请求和重绘，否则后台一直空转。
     ''' 尤其是开着游戏时，后台重绘会直接抢 GPU/CPU，表现为启动器整体变卡。</summary>
     Private PageActive As Boolean = False
@@ -1263,7 +1340,7 @@ Public Class PageSeedMap
             Dim Upt = UnitsPerTile(Lc)
             Dim Tx0 = CInt(Math.Floor(R.Left / Upt)), Tx1 = CInt(Math.Floor(R.Right / Upt))
             Dim Tz0 = CInt(Math.Floor(R.Top / Upt)), Tz1 = CInt(Math.Floor(R.Bottom / Upt))
-            Dim NeedHeights As Boolean = ReliefEnabled AndAlso Dimension = 0
+            Dim NeedHeights As Boolean = NeedHeightFor(Dimension)
             Dim Changed As Boolean = False
             Dim Ver As Integer = ModuleSeedMap.VersionIds(VersionIndex)
             For Tz As Integer = Tz0 To Tz1
@@ -1279,11 +1356,9 @@ Public Class PageSeedMap
                                                            TileCells, Lc)
                         If Ids Is Nothing OrElse Ids.Length < TileCells * TileCells Then Continue For
                         If NeedHeights Then
-                            Dim Step4 As Integer = Math.Max(1, Lc \ 4)
-                            Hs = ModuleSeedMap.SampleHeights(Ver, SeedValue,
-                                                             (Tx * TileCells * Lc) \ 4,
-                                                             (Tz * TileCells * Lc) \ 4,
-                                                             TileCells, Step4)
+                            Hs = SampleTileHeights(Ver, SeedValue, Dimension,
+                                                   (Tx * TileCells * Lc) \ 4,
+                                                   (Tz * TileCells * Lc) \ 4, Lc)
                         End If
                         SeedMapCache.SaveAsync(SeedValue, Ver, Dimension, Lc, Tx, Tz, Ids, Hs)
                     End If
@@ -1326,7 +1401,7 @@ Public Class PageSeedMap
             Dim Upt = UnitsPerTile(Lf)
             Dim Tx0 = CInt(Math.Floor(R.Left / Upt)), Tx1 = CInt(Math.Floor(R.Right / Upt))
             Dim Tz0 = CInt(Math.Floor(R.Top / Upt)), Tz1 = CInt(Math.Floor(R.Bottom / Upt))
-            Dim NeedHeights As Boolean = ReliefEnabled AndAlso Dimension = 0
+            Dim NeedHeights As Boolean = NeedHeightFor(Dimension)
             Dim Ver As Integer = ModuleSeedMap.VersionIds(VersionIndex)
 
             For Tz As Integer = Tz0 To Tz1
@@ -1343,11 +1418,9 @@ Public Class PageSeedMap
                                                            TileCells, Lf)
                         If Ids Is Nothing OrElse Ids.Length < TileCells * TileCells Then Continue For
                         If NeedHeights Then
-                            Dim Step4 As Integer = Math.Max(1, Lf \ 4)
-                            Hs = ModuleSeedMap.SampleHeights(Ver, SeedValue,
-                                                            (Tx * TileCells * Lf) \ 4,
-                                                            (Tz * TileCells * Lf) \ 4,
-                                                            TileCells, Step4)
+                            Hs = SampleTileHeights(Ver, SeedValue, Dimension,
+                                                   (Tx * TileCells * Lf) \ 4,
+                                                   (Tz * TileCells * Lf) \ 4, Lf)
                         End If
                         SeedMapCache.SaveAsync(SeedValue, Ver, Dimension, Lf, Tx, Tz, Ids, Hs)
                     End If
@@ -1369,12 +1442,18 @@ Public Class PageSeedMap
         End Try
     End Sub
     ''' <summary>清空全部瓦片 / 骨架 / 待办（换种子、换精度、开关浮雕时用）。</summary>
-    Private Sub ClearTiles()
+    ''' <summary>清空全部瓦片 / 骨架 / 待办（换种子、换精度、开关浮雕时用）。
+    ''' <paramref name="KeepGhost"/> 为 True 时保留"旧图"层——换种子 / 换维度时要把旧地图
+    ''' 留在屏幕上给新瓦片逐块盖掉。</summary>
+    Private Sub ClearTiles(Optional KeepGhost As Boolean = False)
         Dim Lc = CoarseLevel()
+        '先撤掉过渡切片：它们不在 Tiles 字典里，只按瓦片清是清不掉的
+        RemoveAllSeedMapTileSlices()
         For Each T In Tiles.Values
             If T.Level = Lc Then PanTilesCoarse.Children.Remove(T.Image) Else PanTiles.Children.Remove(T.Image)
         Next
         Tiles.Clear()
+        If Not KeepGhost Then ClearSeedMapTileGhost()
         For Each El In TileSkeletons.Values
             PanSkeleton.Children.Remove(El)
         Next
@@ -1385,6 +1464,92 @@ Public Class PageSeedMap
             TilePending.Clear()
         End SyncLock
         '配色/筛选可能变了：近景高度场要重画
+    End Sub
+
+    ''' <summary>
+    ''' 把当前屏幕上的瓦片按**屏幕坐标**复制一份放到"旧图"层。换种子 / 换维度时它充当底图，
+    ''' 新瓦片从中心向四周逐块淡入把它盖掉——视觉上是"原地更新"，不是闪一下。
+    ''' <para/>
+    ''' 用屏幕坐标而不是地图坐标：换种子会把视野重新定位到出生点，
+    ''' 如果旧图跟着地图坐标系走，它会在视野跳动的瞬间飘出屏幕，过渡就散了。
+    ''' </summary>
+    Private Sub BuildSeedMapTileGhost()
+        Try
+            If PanTilesGhost Is Nothing Then Return
+            AniStop("SeedMap Tile Ghost")
+            PanTilesGhost.Children.Clear()
+            If Zoom <= 0 Then Return
+            For Each T In Tiles.Values
+                If T.Image Is Nothing OrElse T.Image.Source Is Nothing Then Continue For
+                If T.Image.Visibility <> Visibility.Visible Then Continue For
+                Dim W As Double = T.Image.Width * Zoom
+                Dim H As Double = T.Image.Height * Zoom
+                If W <= 0 OrElse H <= 0 Then Continue For
+                Dim Sx As Double = Canvas.GetLeft(T.Image) * Zoom + MapPos.X
+                Dim Sy As Double = Canvas.GetTop(T.Image) * Zoom + MapPos.Y
+                Dim Img As New Image With {
+                    .Source = T.Image.Source,
+                    .Width = W,
+                    .Height = H,
+                    .Stretch = Stretch.Fill,
+                    .Opacity = 1,
+                    .IsHitTestVisible = False}
+                RenderOptions.SetBitmapScalingMode(Img, RenderOptions.GetBitmapScalingMode(T.Image))
+                Canvas.SetLeft(Img, Sx)
+                Canvas.SetTop(Img, Sy)
+                PanTilesGhost.Children.Add(Img)
+            Next
+            PanTilesGhost.Opacity = 1
+            PanTilesGhost.Visibility = If(PanTilesGhost.Children.Count > 0, Visibility.Visible, Visibility.Collapsed)
+        Catch ex As Exception
+            Logger.Warn(ex, "复制种子地图底图失败")
+        End Try
+    End Sub
+
+    ''' <summary>新瓦片铺好后把"旧图"层淡出掉。重复调用是安全的。</summary>
+    Private Sub FadeOutSeedMapTileGhost()
+        Try
+            GhostTimeoutTimer.Stop()
+            _SeedMapGhostArmed = False
+            If PanTilesGhost Is Nothing OrElse PanTilesGhost.Children.Count = 0 Then Return
+            AniStop("SeedMap Tile Ghost")
+            PanTilesGhost.Visibility = Visibility.Visible
+            PanTilesGhost.Opacity = 1
+            AniStart({
+                AaOpacity(PanTilesGhost, -1, 220, 60, New AniEaseInFluent(AniEasePower.Weak)),
+                AaCode(Sub()
+                           PanTilesGhost.Children.Clear()
+                           PanTilesGhost.Visibility = Visibility.Collapsed
+                           PanTilesGhost.Opacity = 1
+                       End Sub, 300, True)
+            }, "SeedMap Tile Ghost", True)
+        Catch ex As Exception
+            Logger.Warn(ex, "淡出种子地图底图失败")
+        End Try
+    End Sub
+
+    ''' <summary>立刻清掉"旧图"层（离开页面 / 重新进入时用）。</summary>
+    Private Sub ClearSeedMapTileGhost()
+        Try
+            GhostTimeoutTimer.Stop()
+            _SeedMapGhostArmed = False
+            If PanTilesGhost Is Nothing Then Return
+            AniStop("SeedMap Tile Ghost")
+            PanTilesGhost.Children.Clear()
+            PanTilesGhost.Visibility = Visibility.Collapsed
+            PanTilesGhost.Opacity = 1
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>启动"旧图"层的兜底收起计时（1.2 秒后无论如何都淡出）。</summary>
+    Private Sub StartSeedMapGhostTimeout()
+        Try
+            _GhostTimeoutExtends = 0
+            GhostTimeoutTimer.Stop()
+            GhostTimeoutTimer.Start()
+        Catch ex As Exception
+        End Try
     End Sub
 
     ''' <summary>打包结构扫描任务（必须在 UI 线程调用，读取视野中心与当前清单）。
@@ -1490,7 +1655,7 @@ Public Class PageSeedMap
                 If TypeOf Job Is TileJob Then
                     Dim J As TileJob = CType(Job, TileJob)
                     '磁盘缓存命中：直接用存下来的群系 ID 上色，跳过采样（一张约 20ms，开浮雕再 +11.5ms）
-                    Dim CacheRelief As Boolean = ReliefEnabled AndAlso J.Dimension = 0
+                    Dim CacheRelief As Boolean = NeedHeightFor(J.Dimension)
                     Dim CachedIds As Integer() = Nothing
                     Dim CachedHs As Single() = Nothing
                     If SeedMapCache.TryLoad(J.Seed, J.Version, J.Dimension, J.Level, J.TileX, J.TileZ,
@@ -1505,14 +1670,12 @@ Public Class PageSeedMap
                     '原生调用：走本线程自己的句柄，多线程并行；位图着色留在 UI 线程以读取最新的地形筛选
                     Dim Ids = ModuleSeedMap.SampleBiomeGrid(J.Seed, J.Version, J.Dimension,
                                                             J.TileX * TileCells * J.Level, J.TileZ * TileCells * J.Level, TileCells, J.Level)
-                    '浮雕：同一块区域再采一次地表高度（只在主世界有意义）
+                    '浮雕 / 末地虚空：同一块区域再采一次地表高度
                     Dim Hs As Single() = Nothing
-                    If ReliefEnabled AndAlso J.Dimension = 0 Then
-                        Dim Step4 As Integer = Math.Max(1, J.Level \ 4)
-                        Hs = ModuleSeedMap.SampleHeights(J.Version, J.Seed,
-                                                         (J.TileX * TileCells * J.Level) \ 4,
-                                                         (J.TileZ * TileCells * J.Level) \ 4,
-                                                         TileCells, Step4)
+                    If NeedHeightFor(J.Dimension) Then
+                        Hs = SampleTileHeights(J.Version, J.Seed, J.Dimension,
+                                               (J.TileX * TileCells * J.Level) \ 4,
+                                               (J.TileZ * TileCells * J.Level) \ 4, J.Level)
                     End If
                     '采样结果落盘，下次翻回同一片区域就不必再算
                     SeedMapCache.SaveAsync(J.Seed, J.Version, J.Dimension, J.Level, J.TileX, J.TileZ, Ids, Hs)
@@ -1561,8 +1724,9 @@ Public Class PageSeedMap
 
         Dim Revealing As Boolean = _SeedMapTileRevealActive
         Dim Upt = UnitsPerTile(J.Level)
+        Dim IsEndDim As Boolean = (J.Dimension = 2)
         Dim Img As New Image With {
-            .Source = BuildBitmap(Ids, Heights, TileCells, TileCells),
+            .Source = BuildBitmap(Ids, Heights, TileCells, TileCells, IsEndDim),
             .Width = Upt,
             .Height = Upt,
             .Opacity = If(Animate OrElse Revealing, 0, 1),
@@ -1585,6 +1749,7 @@ Public Class PageSeedMap
             .Image = Img,
             .Ids = Ids,
             .Heights = Heights,
+            .IsEnd = IsEndDim,
             .Level = J.Level,
             .TileX = J.TileX,
             .TileZ = J.TileZ}
@@ -1595,7 +1760,12 @@ Public Class PageSeedMap
             '入场期间当前精度瓦片必须走中心向外时间线；粗层始终隐藏，不能先露出低精度底图。
             If J.Level = CurrentLevel() AndAlso Img.Visibility = Visibility.Visible Then
                 If _SeedMapTileRevealStarted Then
-                    StartSeedMapTileReveal(Entry)
+                    '换种子 / 换维度期间切成小块逐块淡入，过渡更细
+                    If _SeedMapSliceReveal Then
+                        StartSeedMapTileRevealSliced(Entry)
+                    Else
+                        StartSeedMapTileReveal(Entry)
+                    End If
                     QueueSeedMapTileRevealFinishCheck(Entry)
                 Else
                     BeginSeedMapTileReveal()
@@ -1610,19 +1780,31 @@ Public Class PageSeedMap
 
     '群系 id 网格 → 着色位图（可在后台线程构建，构建后冻结）。
     '地形筛选生效时，未选中的群系以高透明度显示，凸显选中地形。
-    Private Function BuildBitmap(Ids As Integer(), Heights As Single(), W As Integer, H As Integer) As BitmapSource
+    Private Function BuildBitmap(Ids As Integer(), Heights As Single(), W As Integer, H As Integer, Optional IsEnd As Boolean = False) As BitmapSource
         Dim Filter As Boolean = SelectedBiomes.Count > 0
         Dim Px(W * H * 4 - 1) As Byte
-        Dim UseRelief As Boolean = ReliefEnabled AndAlso Heights IsNot Nothing AndAlso Heights.Length >= W * H
+        '末地：高度为 0 的格子是虚空（没有地形），必须画成底色，否则中心那块群系圆盘
+        '会被整片当成陆地涂出来，看着就是一个大圆饼
+        Dim HasH As Boolean = Heights IsNot Nothing AndAlso Heights.Length >= W * H
+        Dim UseRelief As Boolean = (Not IsEnd) AndAlso ReliefEnabled AndAlso HasH
+        Dim EndMask As Boolean = IsEnd AndAlso HasH
         For J As Integer = 0 To H - 1
             For i As Integer = 0 To W - 1
                 Dim k As Integer = J * W + i
                 Dim Id As Integer = Ids(k)
-                '浮雕需要西北两个邻居的高度；边界上退化成自己（等高线判定自然为假）
-                Dim Hh As Double = If(UseRelief, Heights(k), 0)
-                Dim Hw As Double = If(UseRelief AndAlso i > 0, Heights(k - 1), Hh)
-                Dim Hn As Double = If(UseRelief AndAlso J > 0, Heights(k - W), Hh)
-                Dim C As Color = TerrainColor(Id, Hh, Hw, Hn, UseRelief)
+                Dim C As Color
+                If EndMask AndAlso Heights(k) <= 0.5 Then
+                    '虚空：用地图底色，和画布背景连成一片
+                    C = VoidColor
+                ElseIf EndMask Then
+                    C = EndIslandColor(Id, Heights(k))
+                Else
+                    '浮雕需要西北两个邻居的高度；边界上退化成自己（等高线判定自然为假）
+                    Dim Hh As Double = If(UseRelief, Heights(k), 0)
+                    Dim Hw As Double = If(UseRelief AndAlso i > 0, Heights(k - 1), Hh)
+                    Dim Hn As Double = If(UseRelief AndAlso J > 0, Heights(k - W), Hh)
+                    C = TerrainColor(Id, Hh, Hw, Hn, UseRelief)
+                End If
                 Dim R2 As Integer = C.R, G2 As Integer = C.G, B2 As Integer = C.B
                 Dim Idx As Integer = If(Id < 0 OrElse Id > 255, 127, Id)
                 If Filter AndAlso Not SelectedBiomes.Contains(Idx) Then
@@ -1641,6 +1823,24 @@ Public Class PageSeedMap
         Bmp.Freeze()
         Return Bmp
     End Function
+
+    ''' <summary>末地虚空的地图底色（和地图画布背景一致，岛屿看起来是浮在空里）。</summary>
+    Private Shared ReadOnly VoidColor As Color = Color.FromRgb(&H0E, &H0A, &H18)
+
+    ''' <summary>
+    ''' 末地岛屿着色：按顶面高度轻微提亮，岛缘压暗一点，看起来有厚度而不是一块平板。
+    ''' 末地高度集中在 59~70，这里按 58~70 归一。
+    ''' </summary>
+    Private Shared Function EndIslandColor(Id As Integer, Height As Double) As Color
+        If Id < 0 OrElse Id > 255 Then Id = 127
+        Dim C As Color = ModuleSeedMap.BiomeColors(Id)
+        Dim T As Double = Math.Max(0, Math.Min(1, (Height - 58) / 12))
+        Dim Br As Double = 0.82 + T * 0.34
+        Return Color.FromRgb(CByte(Math.Max(0, Math.Min(255, CInt(C.R * Br)))),
+                             CByte(Math.Max(0, Math.Min(255, CInt(C.G * Br)))),
+                             CByte(Math.Max(0, Math.Min(255, CInt(C.B * Br)))))
+    End Function
+
 
     ''' <summary>
     ''' 群系 + 高度 → 顶面颜色。2D 瓦片与（后续的）近景高度场渲染共用这一个函数，
@@ -1680,7 +1880,7 @@ Public Class PageSeedMap
                 Dim N As Integer = 0
                 While Idx < Snap.Count AndAlso N < 24
                     Dim T = Snap(Idx)
-                    T.Image.Source = BuildBitmap(T.Ids, T.Heights, TileCells, TileCells)
+                    T.Image.Source = BuildBitmap(T.Ids, T.Heights, TileCells, TileCells, T.IsEnd)
                     Idx += 1
                     N += 1
                 End While
@@ -1705,6 +1905,10 @@ Public Class PageSeedMap
         End If
         Dim Cell = ClampD((ux - Tx * Upt) / (L / BlocksPerUnit), 0, TileCells - 1)
         Dim CellV = ClampD((uy - Tz * Upt) / (L / BlocksPerUnit), 0, TileCells - 1)
+        '末地：高度为 0 的格子是虚空，不是「末地」群系
+        If Entry.IsEnd AndAlso Entry.Heights IsNot Nothing AndAlso Entry.Heights.Length >= TileCells * TileCells Then
+            If Entry.Heights(CInt(CellV) * TileCells + CInt(Cell)) <= 0.5 Then Return "虚空"
+        End If
         Return ModuleSeedMap.BiomeName(Entry.Ids(CInt(CellV) * TileCells + CInt(Cell)))
     End Function
 
@@ -1712,8 +1916,40 @@ Public Class PageSeedMap
     '  重新生成（种子 / 维度 / 版本变化）
     '===============================
 
-    Private Sub RegenerateAll(Recenter As Boolean)
+    ''' <summary>
+    ''' 换种子 / 换维度时，先把当前画面冻结成"旧图"垫在最底下。
+    ''' 必须在改变视野（ApplyDimView / CenterOn）**之前**调用，
+    ''' 否则旧图会拍到已经跳过去的画面，看起来还是闪。
+    ''' 返回 True 表示这次可以用渐进过渡。
+    ''' </summary>
+    Private Function BeginSeedMapProgressiveSwitch() As Boolean
+        Try
+            If _SeedMapGhostArmed Then Return True
+            '地图还没真正显示过（首次入场）就没什么可冻结的
+            If Not _SeedMapShownOnce Then Return False
+            If PanTilesGhost Is Nothing Then Return False
+            BuildSeedMapTileGhost()
+            If PanTilesGhost.Children.Count = 0 Then Return False
+            _SeedMapGhostArmed = True
+            Return True
+        Catch ex As Exception
+            Logger.Warn(ex, "准备种子地图渐进过渡失败")
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 重新生成地图。
+    ''' <paramref name="Progressive"/> 为 True 时保留旧地图当底图，新瓦片从视野中心向四周
+    ''' 逐块淡入盖上去（换种子 / 换维度用），不会出现"闪一下"。
+    ''' </summary>
+    Private Sub RegenerateAll(Recenter As Boolean, Optional Progressive As Boolean = False)
+        'Progressive 只是"允许"渐进；真正能不能用还要看有没有可冻结的旧画面。
+        '注意：不能拿 _SeedMapEntryRevealStarted 当条件——它进入页面后就一直是 True，
+        '以前那样写等于让渐进过渡永远不生效，于是每次都还是闪一下。
+        Dim AllowProgressive As Boolean = Progressive AndAlso BeginSeedMapProgressiveSwitch()
         MapPrepared = False
+        _SeedMapShownOnce = False
         If Not ModuleSeedMap.IsNativeAvailable Then
             Hint("缺少 cubiomes.dll，无法生成种子地图", HintType.Red)
             Return
@@ -1726,7 +1962,8 @@ Public Class PageSeedMap
         SyncLock JobSync
             ScanQueued = False
         End SyncLock
-        ClearTiles()
+        '先把当前瓦片复制一份垫在最底下，再清掉真正的瓦片层
+        ClearTiles(KeepGhost:=AllowProgressive)
         PanMarkers.Children.Clear()
         StructPoints.Clear()
         LastScanCenter = New Point(Double.NaN, Double.NaN)
@@ -1738,15 +1975,24 @@ Public Class PageSeedMap
             Structs(i).Count = 0
             If i < StructCountLabels.Count Then StructCountLabels(i).Text = "…"
         Next
+        If AllowProgressive Then
+            '新瓦片走"离视野中心由近及远"的逐块淡入时间线（见 ApplyTile 里的 Revealing 分支），
+            '铺满当前精度一屏后 FinishSeedMapTileReveal 会把旧图淡出。
+            '这里直接置位 _SeedMapTileRevealStarted，跳过 BeginSeedMapTileReveal 的"等首块"逻辑，
+            '因为旧图已经把屏幕撑住了，不需要等中心瓦片先到。
+            _SeedMapTileRevealActive = True
+            _SeedMapTileRevealStarted = True
+            _SeedMapShownOnce = True
+            _SeedMapSliceReveal = True
+            PanMapViewport.Opacity = 1
+            '骨架虚线框在旧图之上，会把"原地更新"打断成一堆虚线格，过渡期间先藏起来
+            PanSkeleton.Visibility = Visibility.Collapsed
+            PanTilesCoarse.Visibility = Visibility.Collapsed
+            StartSeedMapGhostTimeout()
+        End If
         If Recenter Then
             Dim Center As New Point(0, 0)
-            If Dimension = 0 Then
-                Try
-                    Center = ModuleSeedMap.GetSpawn(SeedValue, ModuleSeedMap.VersionIds(VersionIndex))
-                Catch ex As Exception
-                    Logger.Warn(ex, "估计出生点失败，改用世界原点")
-                End Try
-            End If
+            If Dimension = 0 Then Center = GetSpawnCached()
             Zoom = DefaultZoomForDim(Dimension)
             CenterOn(Center.X, Center.Y)
             SaveDimView(Dimension)
@@ -1908,7 +2154,21 @@ Public Class PageSeedMap
     '  结构面板
     '===============================
 
+    ''' <summary>结构列表的行是否已经建过。面板默认收起，第一次展开时才建。</summary>
+    Private _StructListBuilt As Boolean = False
+
+    ''' <summary>确保结构面板的行已经建好（第一次展开时调用）。</summary>
+    Private Sub EnsureStructListBuilt()
+        If _StructListBuilt Then Return
+        Try
+            BuildStructList()
+        Catch ex As Exception
+            Logger.Warn(ex, "构建结构列表失败")
+        End Try
+    End Sub
+
     Private Sub BuildStructList()
+        _StructListBuilt = True
         PanStructList.Children.Clear()
         StructCountLabels.Clear()
         Dim HoverBrush = TryCast(FindResource("BrushHover"), Brush)
@@ -1994,17 +2254,24 @@ Public Class PageSeedMap
 
     Private Sub RefreshStructStates()
         Dim Selected = 0
+        '行是延迟建的：面板没打开过时 PanStructList 还是空的，
+        '直接按 Structs 的下标去取 Children(i) 会越界（TryCast 挡不住索引本身）
+        Dim RowCount As Integer = PanStructList.Children.Count
         For i = 0 To Structs.Count - 1
             If Structs(i).Enabled Then Selected += 1
-            Dim Row = TryCast(PanStructList.Children(i), Border)
-            If Row IsNot Nothing Then Row.Opacity = If(Structs(i).Enabled, 1.0, 0.4)
+            If i < RowCount Then
+                Dim Row = TryCast(PanStructList.Children(i), Border)
+                If Row IsNot Nothing Then Row.Opacity = If(Structs(i).Enabled, 1.0, 0.4)
+            End If
         Next
         LabStructCount.Text = $"已选 {Selected} 项"
     End Sub
 
     Private Sub TxtStructSearch_TextChanged(sender As Object, e As TextChangedEventArgs)
         Dim Query = TxtStructSearch.Text.Trim()
+        Dim RowCount As Integer = PanStructList.Children.Count
         For i = 0 To Structs.Count - 1
+            If i >= RowCount Then Exit For
             Dim Row = TryCast(PanStructList.Children(i), Border)
             If Row IsNot Nothing Then Row.Visibility = If(Query = "" OrElse Structs(i).Name.Contains(Query), Visibility.Visible, Visibility.Collapsed)
         Next
@@ -2028,14 +2295,39 @@ Public Class PageSeedMap
         SaveStructs()
     End Sub
 
+    ''' <summary>
+    ''' 把「结构 / 地形 / 跳转」这三样临时面板收回初始状态。
+    ''' 它们都不做全局记忆：每次进页面都是关着的，用户不会一进来就看见半张地图被面板盖住。
+    ''' 用 Instant 直接落位，不放动画——入场动画期间再叠一组收起动画只会互相抢。
+    ''' </summary>
+    Private Sub ResetSeedMapTransientPanels()
+        Try
+            SetStructPanel(False, Instant:=True)
+            SetBiomePanel(False, Instant:=True)
+            '面板关掉后同步按钮外观（Instant 路径不经过动画收尾）
+            SetToggleLook(BtnToolStruct, False)
+            RefreshBiomeButton()
+            If PopPanTo IsNot Nothing Then PopPanTo.IsOpen = False
+        Catch ex As Exception
+            Logger.Warn(ex, "重置种子地图临时面板失败")
+        End Try
+    End Sub
+
     '结构面板开关
     Private STRUCT_PANEL_OPEN As Boolean = False
-    Private Sub SetStructPanel(Open As Boolean)
+    Private Sub SetStructPanel(Open As Boolean, Optional Instant As Boolean = False)
         If STRUCT_PANEL_OPEN = Open Then Return
         If Open Then SetBiomePanel(False)
         STRUCT_PANEL_OPEN = Open
+        '第一次展开才建行（含 15 个图标解码）
+        If Open Then EnsureStructListBuilt()
         AniStop("SeedMap StructPanel")
-        If Open Then
+        If Instant Then
+            PanStructures.Visibility = If(Open, Visibility.Visible, Visibility.Collapsed)
+            PanStructures.RenderTransform = Nothing
+            PanStructures.Opacity = If(Open, 1.0, 0.0)
+            PanStructures.IsHitTestVisible = True
+        ElseIf Open Then
             PanStructures.Visibility = Visibility.Visible
             PanStructures.RenderTransform = New TranslateTransform(-18, 0)
             PanStructures.Opacity = 0
@@ -2089,7 +2381,23 @@ Public Class PageSeedMap
         End Select
     End Function
 
+    ''' <summary>
+    ''' 生物群系行是否已经建过。面板默认收起，第一次展开时才建。
+    ''' </summary>
+    Private _BiomeListBuilt As Boolean = False
+
+    ''' <summary>确保地形面板的行已经建好（第一次展开时调用）。</summary>
+    Private Sub EnsureBiomeListBuilt()
+        If _BiomeListBuilt Then Return
+        Try
+            BuildBiomeList()
+        Catch ex As Exception
+            Logger.Warn(ex, "构建地形列表失败")
+        End Try
+    End Sub
+
     Private Sub BuildBiomeList()
+        _BiomeListBuilt = True
         PanBiomeList.Children.Clear()
         BiomeRows.Clear()
         BiomeRowIds.Clear()
@@ -2155,10 +2463,20 @@ Public Class PageSeedMap
     End Sub
 
     Private Sub BtnBiomeAll_Click(sender As Object, e As RoutedEventArgs) Handles BtnBiomeAll.Click
-        SelectedBiomes.Clear()
-        For Each Id In BiomeRowIds
-            SelectedBiomes.Add(Id)
-        Next
+        '「全选」依赖 BiomeRowIds，行没建过就先用 SelectableBiomeIds 兜底
+        If Not _BiomeListBuilt Then
+            SelectedBiomes.Clear()
+            For Each Group In BiomeGroups()
+                For Each Id In Group.Ids
+                    SelectedBiomes.Add(Id)
+                Next
+            Next
+        Else
+            SelectedBiomes.Clear()
+            For Each Id In BiomeRowIds
+                SelectedBiomes.Add(Id)
+            Next
+        End If
         RefreshBiomeStates()
         RefreshTileColors()
         SaveBiomes()
@@ -2173,12 +2491,19 @@ Public Class PageSeedMap
 
     '地形面板开关（与结构面板互斥）
     Private BIOME_PANEL_OPEN As Boolean = False
-    Private Sub SetBiomePanel(Open As Boolean)
+    Private Sub SetBiomePanel(Open As Boolean, Optional Instant As Boolean = False)
         If BIOME_PANEL_OPEN = Open Then Return
         If Open Then SetStructPanel(False)
         BIOME_PANEL_OPEN = Open
+        '第一次展开才建行：不展开就永远不建
+        If Open Then EnsureBiomeListBuilt()
         AniStop("SeedMap BiomePanel")
-        If Open Then
+        If Instant Then
+            PanBiomes.Visibility = If(Open, Visibility.Visible, Visibility.Collapsed)
+            PanBiomes.RenderTransform = Nothing
+            PanBiomes.Opacity = If(Open, 1.0, 0.0)
+            PanBiomes.IsHitTestVisible = True
+        ElseIf Open Then
             PanBiomes.Visibility = Visibility.Visible
             PanBiomes.RenderTransform = New TranslateTransform(-18, 0)
             PanBiomes.Opacity = 0
@@ -2387,12 +2712,7 @@ Public Class PageSeedMap
     Private Sub ResetView()
         EnsureInitialView()
         Dim Target As New Point(0, 0)
-        If Dimension = 0 AndAlso ModuleSeedMap.IsNativeAvailable Then
-            Try
-                Target = ModuleSeedMap.GetSpawn(SeedValue, ModuleSeedMap.VersionIds(VersionIndex))
-            Catch
-            End Try
-        End If
+        If Dimension = 0 AndAlso ModuleSeedMap.IsNativeAvailable Then Target = GetSpawnCached()
         Dim Vw = PanMapViewport.ActualWidth
         If Vw < 50 Then Return
         Dim U = ToUnit(Target.X, Target.Y)
@@ -2633,6 +2953,23 @@ Public Class PageSeedMap
                               End Sub)
     End Sub
 
+    ''' <summary>
+    ''' 跳转弹窗入场：从按钮这一侧轻微右移 + 淡入。
+    ''' 弹窗是贴在工具条右侧弹出的，所以水平方向比缩放更贴合"从这里展开"的观感；
+    ''' 缩放留给版本下拉（它是向下展开的）。
+    ''' </summary>
+    Private Sub PopPanTo_Opened(sender As Object, e As EventArgs) Handles PopPanTo.Opened
+        If PanPanToCard Is Nothing Then Return
+        AniStop("SeedMap PanToPop")
+        PanPanToCard.RenderTransformOrigin = New Point(0, 0.5)
+        PanPanToCard.RenderTransform = New TranslateTransform(-8, 0)
+        PanPanToCard.Opacity = 0
+        AniStart({
+            AaOpacity(PanPanToCard, 1, 110),
+            AaTranslateX(PanPanToCard, 8, 220, , New AniEaseOutFluent(AniEasePower.Middle))
+        }, "SeedMap PanToPop", True)
+    End Sub
+
     Private Sub BtnPanGo_Click(sender As Object, e As RoutedEventArgs) Handles BtnPanGo.Click
         JumpToInputCoordinate()
     End Sub
@@ -2681,8 +3018,8 @@ Public Class PageSeedMap
         End If
         SeedValue = Parsed
         SeedAutoFilledValue = Nothing
-        RegenerateAll(True)
-        Hint($"正在生成种子 {Text} 的地图…", HintType.Blue)
+        '保留旧地图当底图，新瓦片从中心向四周逐块淡入覆盖
+        RegenerateAll(True, Progressive:=True)
     End Sub
 
     ''' <summary>是否已经尝试过联网补充版本列表（一次会话只拉一次）。</summary>
@@ -2709,7 +3046,8 @@ Public Class PageSeedMap
                 Dim NewIndex As Integer = ModuleSeedMap.IndexOfVersionName(CurrentName)
                 If NewIndex >= 0 Then VersionIndex = NewIndex
             End If
-            BuildVersionList()
+            '下拉还没建过就不建：只把索引和标题更新好，等用户点开时再一次性建出来
+            If _VersionListBuilt Then BuildVersionList()
             If VersionIndex >= 0 AndAlso VersionIndex < ModuleSeedMap.VersionNames.Count Then
                 LabVersion.Text = "Java 版 " & ModuleSeedMap.VersionNames(VersionIndex)
             End If
@@ -2729,25 +3067,28 @@ Public Class PageSeedMap
     Private Sub RefreshVersionListFromNet()
         If _VersionListRefreshed Then Return
         _VersionListRefreshed = True
-        '先看磁盘缓存：两天内直接用，不再发请求
-        Try
-            Dim CacheFile = VersionListCachePath
-            If FileUtils.Exists(CacheFile) AndAlso (Date.Now - IO.File.GetLastWriteTime(CacheFile)).TotalDays < VersionListCacheDays Then
-                Dim Cached = FileUtils.ReadAsString(CacheFile)
-                Dim Names As New List(Of String)
-                For Each LineText In If(Cached, "").Split({vbCrLf, vbLf}, StringSplitOptions.RemoveEmptyEntries)
-                    If LineText.Trim() <> "" Then Names.Add(LineText.Trim())
-                Next
-                If Names.Count > 0 Then
-                    If ModuleSeedMap.MergeNetVersions(Names) Then RebuildVersionListSafely()
-                    Return
-                End If
-            End If
-        Catch ex As Exception
-            Logger.Warn(ex, "读取种子地图版本缓存失败")
-        End Try
+        '整段都丢到后台：磁盘读 + 可能的联网。以前磁盘读是在构造函数里同步做的，
+        '进页面时会实打实卡一下（文件系统慢的时候更明显）。
         RunInNewThread(
         Sub()
+            '① 先看磁盘缓存：两天内直接用，不再发请求
+            Try
+                Dim CacheFile = VersionListCachePath
+                If FileUtils.Exists(CacheFile) AndAlso (Date.Now - IO.File.GetLastWriteTime(CacheFile)).TotalDays < VersionListCacheDays Then
+                    Dim Cached = FileUtils.ReadAsString(CacheFile)
+                    Dim CachedNames As New List(Of String)
+                    For Each LineText In If(Cached, "").Split({vbCrLf, vbLf}, StringSplitOptions.RemoveEmptyEntries)
+                        If LineText.Trim() <> "" Then CachedNames.Add(LineText.Trim())
+                    Next
+                    If CachedNames.Count > 0 Then
+                        If ModuleSeedMap.MergeNetVersions(CachedNames) Then RebuildVersionListSafely()
+                        Return
+                    End If
+                End If
+            Catch ex As Exception
+                Logger.Warn(ex, "读取种子地图版本缓存失败")
+            End Try
+            '② 缓存没有或过期：联网
             Try
                 Dim Raw As String = ""
                 For Each Url In {"https://launchermeta.mojang.com/mc/game/version_manifest.json",
@@ -2794,7 +3135,21 @@ Public Class PageSeedMap
     End Sub
 
     '版本下拉
+    ''' <summary>版本下拉的按钮是否已经建过。下拉默认关着，第一次点开时才建。</summary>
+    Private _VersionListBuilt As Boolean = False
+
+    ''' <summary>确保版本下拉的按钮已经建好（第一次点开时调用）。</summary>
+    Private Sub EnsureVersionListBuilt()
+        If _VersionListBuilt Then Return
+        Try
+            BuildVersionList()
+        Catch ex As Exception
+            Logger.Warn(ex, "构建版本下拉失败")
+        End Try
+    End Sub
+
     Private Sub BuildVersionList()
+        _VersionListBuilt = True
         PanVerList.Children.Clear()
         VersionButtons.Clear()
         For i = 0 To ModuleSeedMap.VersionNames.Count - 1
@@ -2837,6 +3192,8 @@ Public Class PageSeedMap
 
     '版本下拉入场：轻缩放 + 上浮淡入
     Private Sub PopVersion_Opened(sender As Object, e As EventArgs) Handles PopVersion.Opened
+        '第一次点开时才建按钮列表（30 个按钮，进页面就建没意义）
+        EnsureVersionListBuilt()
         PanVersionCard.RenderTransformOrigin = New Point(0.5, 0)
         PanVersionCard.RenderTransform = New ScaleTransform(0.96, 0.96)
         PanVersionCard.Opacity = 0
@@ -2847,6 +3204,45 @@ Public Class PageSeedMap
     End Sub
 
     '维度切换
+
+    ''' <summary>
+    ''' 维度分段滑块：跟着选中的那个按钮左右滑过去（宽度也一起过渡，三段文字不一样宽）。
+    ''' <para/>Animate=False 用于首次布局 / 尺寸变化，直接就位不滑。
+    ''' </summary>
+    Private Sub MoveDimSlider(Animate As Boolean)
+        If PanDimSlider Is Nothing OrElse PanDimTabs Is Nothing Then Return
+        Dim Btn As RadioButton = Nothing
+        If RadioDimOver IsNot Nothing AndAlso RadioDimOver.IsChecked = True Then
+            Btn = RadioDimOver
+        ElseIf RadioDimNether IsNot Nothing AndAlso RadioDimNether.IsChecked = True Then
+            Btn = RadioDimNether
+        ElseIf RadioDimEnd IsNot Nothing AndAlso RadioDimEnd.IsChecked = True Then
+            Btn = RadioDimEnd
+        End If
+        If Btn Is Nothing OrElse Btn.ActualWidth < 1 Then Return
+        Dim TargetX As Double
+        Try
+            TargetX = Btn.TransformToAncestor(PanDimTabs).Transform(New Point(0, 0)).X
+        Catch
+            Return
+        End Try
+        Dim Tr = TryCast(PanDimSlider.RenderTransform, TranslateTransform)
+        If Tr Is Nothing Then
+            Tr = New TranslateTransform(0, 0)
+            PanDimSlider.RenderTransform = Tr
+        End If
+        PanDimSlider.Height = Btn.ActualHeight
+        If Not Animate OrElse AniControlEnabled <> 0 Then
+            AniStop("SeedMap DimSlide")
+            Tr.X = TargetX
+            PanDimSlider.Width = Btn.ActualWidth
+            Return
+        End If
+        Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Middle)
+        AniStart({AaTranslateX(PanDimSlider, TargetX - Tr.X, 240, 0, Ease),
+                  AaWidth(PanDimSlider, Btn.ActualWidth - PanDimSlider.Width, 240, 0, Ease)}, "SeedMap DimSlide")
+    End Sub
+
     Private Sub SetDimensionIfChecked(Radio As RadioButton, Index As Integer)
         If Not IsLoaded OrElse Not Radio.IsChecked Then Return
         If Dimension = Index Then Return
@@ -2859,34 +3255,76 @@ Public Class PageSeedMap
         Structs = StructLists(Index)
         EnsureDefaultStruct()
         StructPoints.Clear()
-        BuildStructList()
-        '地形筛选按维度独立：切换时重建清单并清除选择
+        '结构清单随维度变，建过的要重建；没建过就等面板打开时再建
+        If _StructListBuilt Then
+            BuildStructList()
+        Else
+            RefreshStructStates()
+        End If
+        '地形筛选按维度独立：切换时重新读取该维度的选择
         LoadBiomeSel(Index)
-        BuildBiomeList()
+        '群系清单本身与维度无关，不需要重建；只把选中状态刷到已有行上。
+        '（面板从没展开过时行还是空的，RefreshBiomeStates 会安全跳过）
+        RefreshBiomeStates()
         TxtStructSearch_TextChanged(Nothing, Nothing)
-        '维度过渡：地图快速淡出 → 套用目标维度视野并重新生成 → 淡入
-        AniStop("SeedMap DimSwitch")
-        AniStart({
-            AaOpacity(PanMapViewport, -0.75, 140, , New AniEaseInFluent),
-            AaCode(
-            Sub()
-                ApplyDimView(Previous, Index)
-                RegenerateAll(False)
-            End Sub, 56, True),
-            AaOpacity(PanMapViewport, 0.75, 320, , New AniEaseOutFluent)
-        }, "SeedMap DimSwitch", True)
+        '维度过渡：先把当前画面冻结成底图（必须在改视野之前），
+        '再套用目标维度视野并重新生成，新瓦片从中心向四周盖上来
+        BeginSeedMapProgressiveSwitch()
+        ApplyDimView(Previous, Index)
+        RegenerateAll(False, Progressive:=True)
     End Sub
     Private Sub RadioDimOver_Checked(sender As Object, e As RoutedEventArgs) Handles RadioDimOver.Checked
         If RadioDimNether Is Nothing Then Return
+        MoveDimSlider(True)
+        AnimateDimTextColors(RadioDimOver)
         SetDimensionIfChecked(RadioDimOver, 0)
     End Sub
     Private Sub RadioDimNether_Checked(sender As Object, e As RoutedEventArgs) Handles RadioDimNether.Checked
         If RadioDimEnd Is Nothing Then Return
+        MoveDimSlider(True)
+        AnimateDimTextColors(RadioDimNether)
         SetDimensionIfChecked(RadioDimNether, 1)
     End Sub
     Private Sub RadioDimEnd_Checked(sender As Object, e As RoutedEventArgs) Handles RadioDimEnd.Checked
         If RadioDimEnd Is Nothing Then Return
+        MoveDimSlider(True)
+        AnimateDimTextColors(RadioDimEnd)
         SetDimensionIfChecked(RadioDimEnd, 2)
+    End Sub
+
+    ''' <summary>上一次选中的维度按钮（文字色淡出用）。</summary>
+    Private _LastDimBtn As RadioButton
+
+    ''' <summary>
+    ''' 维度分段的文字色跟滑块一起过渡：新选中的淡到强调色，旧的退回次要色。
+    ''' <para/>样式触发器在勾选那一刻就把颜色改了，所以这里先把两个按钮压回「上一帧」的颜色再动，
+    ''' 动画结束再清掉本地值，交回样式（悬浮、换肤仍然正常）。
+    ''' </summary>
+    Private Sub AnimateDimTextColors(NewBtn As RadioButton)
+        Dim OldBtn As RadioButton = _LastDimBtn
+        _LastDimBtn = NewBtn
+        Try
+            AniStop("SeedMap DimText")
+            If NewBtn Is Nothing OrElse NewBtn Is OldBtn Then Return
+            If AniControlEnabled <> 0 OrElse Not IsLoaded Then Return
+            Dim SelCol As New MyColor(TryCast(FindResource("ColorBrush2"), Brush))
+            Dim DimCol As New MyColor(TryCast(FindResource("BrushText2"), Brush))
+            Dim Anims As New List(Of AniData)
+            NewBtn.Foreground = New SolidColorBrush(DimCol)
+            Anims.Add(AaColor(NewBtn, Control.ForegroundProperty, SelCol - DimCol, 240))
+            If OldBtn IsNot Nothing Then
+                OldBtn.Foreground = New SolidColorBrush(SelCol)
+                Anims.Add(AaColor(OldBtn, Control.ForegroundProperty, DimCol - SelCol, 240))
+            End If
+            Anims.Add(AaCode(
+                Sub()
+                    NewBtn.ClearValue(Control.ForegroundProperty)
+                    If OldBtn IsNot Nothing Then OldBtn.ClearValue(Control.ForegroundProperty)
+                End Sub, 0, True))
+            AniStart(Anims.ToArray(), "SeedMap DimText")
+        Catch ex As Exception
+            Logger.Warn(ex, "维度分段文字色动画失败")
+        End Try
     End Sub
 
     '工具栏
@@ -3106,24 +3544,40 @@ Public Class PageSeedMap
     '===============================
 
     ''' <summary>完整入场的收束时间。</summary>
-    Private Const SeedMapEnterAnimationDuration As Integer = 1260
+    ''' <remarks>
+    ''' 入场时间线原来是 320 / 630 / 860 / 1260：点进种子地图后要等 0.6 秒才看到左侧工具栏、
+    ''' 0.9 秒才看到详情面板，手感就是「点了没反应、卡一下」。现在整条时间线压缩到原来的约一半，
+    ''' 层次感（顶部 → 工具栏 → 面板）保留，但全部在 0.76 秒内收束。
+    ''' </remarks>
+    Private Const SeedMapEnterAnimationDuration As Integer = 760
     ''' <summary>中心锚点和地图展开建立后，顶部菜单开始进入。</summary>
-    Private Const SeedMapTopMenuDelay As Integer = 320
+    Private Const SeedMapTopMenuDelay As Integer = 90
     ''' <summary>顶部菜单出现约一半后，左侧工具栏再开始进入。</summary>
-    Private Const SeedMapToolRailDelay As Integer = 630
+    Private Const SeedMapToolRailDelay As Integer = 210
     ''' <summary>已展开的详情面板最后贴入，形成清晰的三层节奏。</summary>
-    Private Const SeedMapPanelDelay As Integer = 860
+    Private Const SeedMapPanelDelay As Integer = 330
     ''' <summary>顶部菜单和左侧工具栏各自完成所需要的时长。</summary>
-    Private Const SeedMapChromeEnterTime As Integer = 420
+    Private Const SeedMapChromeEnterTime As Integer = 300
     Private _SeedMapEntryRevealStarted As Boolean = False
     Private _SeedMapEntryFramePrepared As Boolean = False
     Private _SeedMapTileRevealStarted As Boolean = False
     Private _SeedMapChromeRevealStarted As Boolean = False
     Private _SeedMapTileRevealActive As Boolean = False
+    ''' <summary>
+    ''' 当前种子 / 版本 / 维度下，真实地图是否已经完整显示过一次。
+    ''' 用来区分「真正的首次入场」和「页面内容层被重挂」：后者地图已经在屏幕上，
+    ''' 只需要把入场初态藏起来的图层恢复出来，不能再清空重放。
+    ''' </summary>
+    Private _SeedMapShownOnce As Boolean = False
+    ''' <summary>
+    ''' 换种子 / 换维度期间的"切片过渡"开关：打开后每块新瓦片会被切成 4×4 小块逐块淡入，
+    ''' 过渡看起来更细。入场动画不走这条路径（那时整块淡入更合适）。
+    ''' </summary>
+    Private _SeedMapSliceReveal As Boolean = False
     ''' <summary>当前精度单块真实瓦片的淡入时长。</summary>
-    Private Const SeedMapTileRevealFade As Integer = 250
+    Private Const SeedMapTileRevealFade As Integer = 190
     ''' <summary>从视野中心到四角，真实瓦片淡入起点的最大错峰。</summary>
-    Private Const SeedMapTileRevealMaxDelay As Integer = 360
+    Private Const SeedMapTileRevealMaxDelay As Integer = 140
 
     Private Function SeedMapTileRevealGroup(T As TileEntry) As String
         Return "SeedMap Tile Reveal " & TileKey(T.Level, T.TileX, T.TileZ)
@@ -3151,6 +3605,151 @@ Public Class PageSeedMap
                  SeedMapTileRevealGroup(T), True)
     End Sub
 
+    ''' <summary>当前精度下一屏要铺多少块瓦片（决定过渡切片的密度）。</summary>
+    Private Function RevealTileCount() As Integer
+        Try
+            Dim R = ViewUnitRect()
+            Return Math.Max(1, TileCountFor(CurrentLevel(), R.Left, R.Right, R.Top, R.Bottom))
+        Catch ex As Exception
+            Return 1
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 换种子 / 换维度时，把一块已生成的瓦片切成 SliceCount×SliceCount 个小块，各自按"到视野中心的距离"
+    ''' 错峰淡入。整块瓦片在屏幕上可能有几百像素，一整块一次性出现会显得很粗；
+    ''' 切成小块之后过渡就是真正的"从中心向四周一点点铺开"。
+    ''' </summary>
+    Private Sub StartSeedMapTileRevealSliced(T As TileEntry)
+        '切片密度按「这一屏要铺多少块」来定：缩得比较小时一屏几十块，
+        '每块都切 4×4 就是几百个同时在动透明度的 Image——分层窗口只能软件渲染，
+        '几百个透明动画会把整个过渡直接卡成幻灯片，看着就是"动画没了、地图也不出来"。
+        Dim Count As Integer = RevealTileCount()
+        Dim SliceCount As Integer = If(Count > 40, 1, If(Count > 18, 2, 4))
+        If SliceCount <= 1 Then
+            StartSeedMapTileReveal(T)
+            Return
+        End If
+        Try
+            If T.Image Is Nothing OrElse T.Image.Source Is Nothing Then Return
+            If T.Image.Visibility <> Visibility.Visible Then Return
+            Dim Src As BitmapSource = TryCast(T.Image.Source, BitmapSource)
+            If Src Is Nothing Then Return
+            Dim W As Double = T.Image.Width
+            Dim H As Double = T.Image.Height
+            If W <= 0 OrElse H <= 0 Then Return
+            Dim PxW As Integer = Src.PixelWidth, PxH As Integer = Src.PixelHeight
+            If PxW < SliceCount OrElse PxH < SliceCount Then Return
+            '屏幕上太小就不切了：切四份也看不出差别，反而多建 16 个 Image
+            Dim ScreenSize As Double = W * Zoom
+            If ScreenSize < 96 Then
+                StartSeedMapTileReveal(T)
+                Return
+            End If
+            Dim Group As String = SeedMapTileRevealGroup(T)
+            AniStop(Group)
+            '先把整块藏起来，由切片代替它出现；切片放完后整块直接显示，切片撤掉
+            T.Image.Opacity = 0
+            Dim Anims As New List(Of AniData)
+            Dim Slices As New List(Of Image)
+            Dim TotalTime As Integer = 0
+            Dim Host As Canvas = If(T.Level = CoarseLevel(), PanTilesCoarse, PanTiles)
+            For Jz As Integer = 0 To SliceCount - 1
+                For Jx As Integer = 0 To SliceCount - 1
+                    Dim Cx As Integer = PxW \ SliceCount, Cz As Integer = PxH \ SliceCount
+                    Dim Sx0 As Integer = Jx * Cx
+                    Dim Sz0 As Integer = Jz * Cz
+                    Dim Sw As Integer = If(Jx = SliceCount - 1, PxW - Sx0, Cx)
+                    Dim Sh As Integer = If(Jz = SliceCount - 1, PxH - Sz0, Cz)
+                    If Sw <= 0 OrElse Sh <= 0 Then Continue For
+                    Dim Piece As BitmapSource = New CroppedBitmap(Src, New Int32Rect(Sx0, Sz0, Sw, Sh))
+                    Dim Img As New Image With {
+                        .Source = Piece,
+                        .Width = W * Sw / PxW,
+                        .Height = H * Sh / PxH,
+                        .Stretch = Stretch.Fill,
+                        .Opacity = 0,
+                        .IsHitTestVisible = False}
+                    RenderOptions.SetBitmapScalingMode(Img, RenderOptions.GetBitmapScalingMode(T.Image))
+                    Canvas.SetLeft(Img, Canvas.GetLeft(T.Image) + W * Sx0 / PxW)
+                    Canvas.SetTop(Img, Canvas.GetTop(T.Image) + H * Sz0 / PxH)
+                    Panel.SetZIndex(Img, Panel.GetZIndex(T.Image) + 1)
+                    Host.Children.Add(Img)
+                    Slices.Add(Img)
+                    '错峰：按这一小块的屏幕中心算，效果是从中心向四周铺开
+                    Dim Delay As Integer = SeedMapTileSliceDelay(T, W * (Sx0 + Sw / 2) / PxW, H * (Sz0 + Sh / 2) / PxH)
+                    TotalTime = Math.Max(TotalTime, Delay + SeedMapTileRevealFade)
+                    Anims.Add(AaOpacity(Img, 1, SeedMapTileRevealFade, Delay, New AniEaseOutFluent(AniEasePower.Middle)))
+                Next
+            Next
+            If Slices.Count = 0 Then
+                T.Image.Opacity = 0
+                StartSeedMapTileReveal(T)
+                Return
+            End If
+            '把切片登记到瓦片上：动画万一被 AniStop 掐断，收尾的 AaCode 不会执行，
+            '必须靠 FinishSeedMapTileReveal / ClearTiles 按这份登记把它们撤掉。
+            T.Slices = Slices
+            T.SlicesHost = Host
+            Anims.Add(AaCode(Sub()
+                                 RemoveSeedMapTileSlices(T)
+                                 T.Image.Opacity = 1
+                             End Sub, TotalTime + 16, True))
+            AniStart(Anims, Group, True)
+        Catch ex As Exception
+            Logger.Warn(ex, "瓦片切片过渡失败，回退为整块淡入")
+            Try
+                T.Image.Opacity = 0
+                StartSeedMapTileReveal(T)
+            Catch
+            End Try
+        End Try
+    End Sub
+
+    ''' <summary>撤掉一块瓦片过渡期间的所有切片，并把整块瓦片恢复成不透明。可重复调用。</summary>
+    Private Sub RemoveSeedMapTileSlices(T As TileEntry)
+        Try
+            If T Is Nothing Then Return
+            Dim Host As Canvas = T.SlicesHost
+            If T.Slices IsNot Nothing Then
+                For Each Img In T.Slices
+                    If Img Is Nothing Then Continue For
+                    If Host IsNot Nothing Then Host.Children.Remove(Img)
+                Next
+                T.Slices = Nothing
+            End If
+            T.SlicesHost = Nothing
+            If T.Image IsNot Nothing Then T.Image.Opacity = 1
+        Catch ex As Exception
+            Logger.Warn(ex, "清理瓦片切片失败")
+        End Try
+    End Sub
+
+    ''' <summary>撤掉所有瓦片残留的切片（切页 / 重新生成 / 过渡收尾时统一调用）。</summary>
+    Private Sub RemoveAllSeedMapTileSlices()
+        Try
+            For Each T In Tiles.Values
+                If T.Slices IsNot Nothing Then RemoveSeedMapTileSlices(T)
+            Next
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>按小块中心在屏幕上的位置算错峰（和整块版本同一套算法）。</summary>
+    Private Function SeedMapTileSliceDelay(T As TileEntry, OffsetX As Double, OffsetY As Double) As Integer
+        Dim Vw = MapViewportWidth(), Vh = MapViewportHeight()
+        Dim CenterX As Double = Vw / 2
+        Dim CenterY As Double = Vh / 2
+        Dim Px As Double = (Canvas.GetLeft(T.Image) + OffsetX) * Zoom + MapPos.X
+        Dim Py As Double = (Canvas.GetTop(T.Image) + OffsetY) * Zoom + MapPos.Y
+        Dim Dx As Double = Px - CenterX
+        Dim Dy As Double = Py - CenterY
+        Dim MaxDistance As Double = Math.Sqrt(CenterX * CenterX + CenterY * CenterY)
+        Dim Ratio As Double = Math.Sqrt(Dx * Dx + Dy * Dy) / Math.Max(1, MaxDistance)
+        Ratio = Math.Max(0, Math.Min(1, Ratio))
+        Return CInt(Math.Round(Ratio * SeedMapTileRevealMaxDelay))
+    End Function
+
     ''' <summary>
     ''' 准备真实地图首帧：灰白页面底色保持可见，当前精度瓦片全部清零，
     ''' 粗层、骨架和叠加层暂时退场。不存在独立遮罩、截图或裁切层。
@@ -3166,6 +3765,8 @@ Public Class PageSeedMap
         _SeedMapTileRevealActive = True
         _SeedMapTileRevealStarted = False
         PanMapViewport.Opacity = 0
+        '上一次过渡可能留下切片，入场前先清干净
+        RemoveAllSeedMapTileSlices()
 
         Dim Lf As Integer = CurrentLevel()
         PanSkeleton.Visibility = Visibility.Collapsed
@@ -3201,6 +3802,7 @@ Public Class PageSeedMap
         If RevealTiles.Count = 0 Then Return
 
         _SeedMapTileRevealStarted = True
+        _SeedMapShownOnce = True
         PanMapViewport.Opacity = 1
         BeginSeedMapInformationReveal()
         BeginSeedMapChromeReveal()
@@ -3268,18 +3870,25 @@ Public Class PageSeedMap
     Private Sub FinishSeedMapTileReveal(Optional RequestFallbackTiles As Boolean = False)
         Dim WasActive As Boolean = _SeedMapTileRevealActive
         AniStop("SeedMap Tile Reveal")
+        'AniStop 会掐掉每块瓦片的淡入时间线，连带掐掉收尾那段"移除切片"的 AaCode。
+        '所以这里必须自己把切片撤干净——否则那些 4×4 小块会停在半透明状态永久留在画布上，
+        '看起来就是地图上一块块浅色方块。
+        RemoveAllSeedMapTileSlices()
         For Each T In Tiles.Values
             AniStop(SeedMapTileRevealGroup(T))
-            T.Image.Opacity = 1
+            RemoveSeedMapTileSlices(T)
         Next
         _SeedMapTileRevealActive = False
         _SeedMapTileRevealStarted = False
+        _SeedMapSliceReveal = False
 
         PanSkeleton.Visibility = If(TileSkeletons.Count > 0, Visibility.Visible, Visibility.Collapsed)
         PanTilesCoarse.Visibility = Visibility.Visible
         PanMapViewport.Opacity = 1
         ApplyLevelVisibility()
         If TileSkeletons.Count > 0 Then StartSkeletonPulse() Else StopSkeletonPulse()
+        '换种子 / 换维度时垫在下面的"旧图"层，到这里（新瓦片已铺满当前精度一屏）就该收掉了
+        FadeOutSeedMapTileGhost()
         '首屏细层完整后再补粗层和中继层；它们只作为后续平移时的垫底，
         '不能在首帧阶段抢在细层前面生成。
         If RequestFallbackTiles AndAlso WasActive AndAlso PageActive Then RefreshTiles(True)
@@ -3302,11 +3911,13 @@ Public Class PageSeedMap
         FinishSeedMapInformationReveal()
         _SeedMapTileRevealStarted = False
     End Sub
-
     ''' <summary>清理只在入场期间存在的菜单初态，避免退出或重复进入时残留。</summary>
     Private Sub ResetSeedMapEntryOverlay()
         AniStop("SeedMap StructPanel")
         AniStop("SeedMap BiomePanel")
+        '换种子 / 换维度留下的"旧图"层也要清掉：万一上次切换被打断（切页、连点），
+        '它会一直压在地图下面
+        ClearSeedMapTileGhost()
         If PanTopBar IsNot Nothing Then PanTopBar.IsHitTestVisible = True
         If PanToolRail IsNot Nothing Then PanToolRail.IsHitTestVisible = True
         If PanStructures IsNot Nothing Then PanStructures.IsHitTestVisible = True
@@ -3385,7 +3996,9 @@ Public Class PageSeedMap
     Private Sub PrepareSeedMapEntryFrame()
         If _SeedMapEntryFramePrepared Then Return
         _SeedMapEntryFramePrepared = True
+        Dim Sw As Stopwatch = Stopwatch.StartNew()
         Me.UpdateLayout()
+        Dim TLayout As Long = Sw.ElapsedMilliseconds
 
         Dim SeedChanged As Boolean = ApplyPendingSeed(False)
         If Not SeedChanged AndAlso Not GeneratedOnce Then SeedChanged = TryApplyRecentSaveSeed()
@@ -3398,6 +4011,8 @@ Public Class PageSeedMap
             BtnDetail.Background = TryCast(FindResource("BrushAccentSoft"), Brush)
             BtnDetail.Foreground = TryCast(FindResource("ColorBrush3"), Brush)
         End If
+        '分段记一下，卡的时候能直接看出是哪一段慢
+        Logger.Info($"种子地图首帧准备：布局 {TLayout} ms，总计 {Sw.ElapsedMilliseconds} ms")
     End Sub
 
     Private Sub PrepareSeedMapEntryVisuals()
@@ -3429,6 +4044,16 @@ Public Class PageSeedMap
     ''' </summary>
     Public Sub BeginSeedMapEntryReveal()
         If _SeedMapEntryRevealStarted OrElse Not PageActive OrElse Not IsLoaded Then Return
+
+        '没有经过宿主预置（_HostEntryLayoutFrozen = False）却又要「重新进入」：
+        '说明页面内容层被重挂了一次，地图其实早就画好了。
+        '以前这里会整屏清空再重放一遍入场，表现就是闪一下、卡一下；现在只把被入场初态
+        '藏起来的图层恢复成可见，一块瓦片都不重建。
+        If Not _HostEntryLayoutFrozen AndAlso _SeedMapShownOnce Then
+            RestoreSeedMapShownState()
+            Return
+        End If
+
         _HostEntryLayoutFrozen = False
         _SeedMapEntryRevealStarted = True
         _SeedMapChromeRevealStarted = False
@@ -3449,6 +4074,38 @@ Public Class PageSeedMap
         RefreshTiles(True)
         BeginSeedMapTileReveal()
         If Not ModuleSeedMap.IsNativeAvailable Then BeginSeedMapChromeReveal()
+    End Sub
+
+    ''' <summary>
+    ''' 把被入场初态藏起来的图层一次性恢复成可见：不重放动画、不重建瓦片、不清空地图。
+    ''' 用于「页面已经在显示地图，却又收到一次进入」的场景。
+    ''' </summary>
+    Private Sub RestoreSeedMapShownState()
+        _SeedMapEntryRevealStarted = True
+        _SeedMapChromeRevealStarted = True
+        AniStop("PageRight PageChange " & PageUuid)
+        ResetSeedMapEntryOverlay()
+        PanRoot.Opacity = 1
+        Child.Visibility = Visibility.Visible
+        '地形层：收掉还没跑完的淡入，直接定格成完全可见
+        FinishSeedMapTileReveal()
+        FinishSeedMapInformationReveal()
+        '菜单层：清掉入场初态留下的位移与透明
+        For Each Target As FrameworkElement In New FrameworkElement() {PanTopBar, PanToolRail, PanStructures, PanBiomes}
+            If Target Is Nothing Then Continue For
+            Target.Opacity = 1
+            Target.RenderTransform = Nothing
+            Target.IsHitTestVisible = True
+        Next
+        PanMapViewport.Opacity = 1
+        PanMapVignette.Opacity = 1
+        Me.UpdateLayout()
+        RefreshTiles(True)
+        Try
+            PageOnEnterAnimationFinished()
+        Catch ex As Exception
+            '状态机已经不在「进入中」时不需要收尾，忽略即可
+        End Try
     End Sub
 
     ''' <summary>
@@ -3518,6 +4175,60 @@ Public Class PageSeedMap
 
     ''' <summary>是否按地表高度给地形着色（浮雕）。</summary>
     Private ReliefEnabled As Boolean = False
+
+    ''' <summary>
+    ''' 该维度是否需要采地表高度。
+    ''' <para/>主世界只在开浮雕时要；末地<b>永远</b>要——末地的群系在中心是一整块圆盘，
+    ''' 只有高度能分出「哪里是岛、哪里是虚空」。
+    ''' </summary>
+    Private Function NeedHeightFor(DimIndex As Integer) As Boolean
+        Return DimIndex = 2 OrElse (ReliefEnabled AndAlso DimIndex = 0)
+    End Function
+
+    ''' <summary>
+    ''' 采一块瓦片的地表高度（TileCells×TileCells，行优先）。
+    ''' <para/>末地只拿它判「岛 / 虚空」。末地每采一个点都要现算四根噪声列（主世界能整片共享），
+    ''' 整块全采要 0.1~0.15 秒；而末地绝大部分是虚空，所以先用 8×8（粗档 16×16）探点，
+    ''' 全空就直接返回全 0，只有真带着岛的瓦片才付全采的钱。
+    ''' </summary>
+    Private Function SampleTileHeights(Ver As Integer, Seed As Long, DimIndex As Integer,
+                                       OriginX4 As Integer, OriginZ4 As Integer, Level As Integer) As Single()
+        Dim Step4 As Integer = Math.Max(1, Level \ 4)
+        If DimIndex <> 2 Then
+            Return ModuleSeedMap.SampleHeightsDim(Ver, Seed, DimIndex, OriginX4, OriginZ4, TileCells, Step4)
+        End If
+
+        '① 探点：粗档用密一点的探点，免得整块被误判成虚空（粗档一块就是 8192 方块）
+        Dim ProbeN As Integer = If(Level >= 64, 16, 8)
+        Dim ProbeStride As Integer = Math.Max(1, (TileCells * Step4) \ ProbeN)
+        Dim Probe = ModuleSeedMap.SampleHeightsDim(Ver, Seed, DimIndex, OriginX4, OriginZ4, ProbeN, ProbeStride)
+        Dim AnyLand As Boolean = False
+        For Each H As Single In Probe
+            If H > 0.5F Then
+                AnyLand = True
+                Exit For
+            End If
+        Next
+        If Not AnyLand Then Return New Single(TileCells * TileCells - 1) {}
+
+        '② 真有岛：精细档直接整块采（4 方块一格时噪声列能共享，反而最便宜）
+        If Step4 <= 1 Then
+            Return ModuleSeedMap.SampleHeightsDim(Ver, Seed, DimIndex, OriginX4, OriginZ4, TileCells, Step4)
+        End If
+        '③ 粗档：隔几格采一次再铺满，判岛屿够用，成本降到原来的几分之一
+        Dim MaskCells As Integer = If(Level <= 8, 32, 16)
+        Dim MaskStride As Integer = Math.Max(1, (TileCells * Step4) \ MaskCells)
+        Dim Small = ModuleSeedMap.SampleHeightsDim(Ver, Seed, DimIndex, OriginX4, OriginZ4, MaskCells, MaskStride)
+        Dim Out(TileCells * TileCells - 1) As Single
+        Dim Scale As Integer = TileCells \ MaskCells
+        For j As Integer = 0 To TileCells - 1
+            Dim Sj As Integer = Math.Min(MaskCells - 1, j \ Scale) * MaskCells
+            For i As Integer = 0 To TileCells - 1
+                Out(j * TileCells + i) = Small(Sj + Math.Min(MaskCells - 1, i \ Scale))
+            Next
+        Next
+        Return Out
+    End Function
 
     ''' <summary>浮雕开关：切换后作废旧瓦片并重新生成。</summary>
     Private Sub BtnToolRelief_Click(sender As Object, e As RoutedEventArgs) Handles BtnToolRelief.Click

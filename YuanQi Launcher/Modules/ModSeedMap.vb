@@ -46,6 +46,11 @@ Public Module ModuleSeedMap
     Private Function cb_sample_grid(scale As Integer, x As Integer, z As Integer, w As Integer, h As Integer, step4 As Integer, y As Integer, <Out> ids As Integer()) As Integer
     End Function
 
+    ''' <summary>整片群系网格（连续格子，无步长）：末地一次算一整块比逐点快两个数量级。</summary>
+    <DllImport(DllName, CallingConvention:=CallingConvention.Cdecl)>
+    Private Function cb_gen_area(scale As Integer, x As Integer, z As Integer, sx As Integer, sz As Integer, y As Integer, <Out> ids As Integer()) As Integer
+    End Function
+
     ''' <summary>地表高程网格：与 cb_sample_grid 同尺度（1:4），每格一个方块高度。</summary>
     <DllImport(DllName, CallingConvention:=CallingConvention.Cdecl)>
     Private Function cb_heightmap(x4 As Integer, z4 As Integer, w As Integer, h As Integer, step4 As Integer, <Out> heights As Single()) As Integer
@@ -160,16 +165,27 @@ Public Module ModuleSeedMap
     ''' </summary>
     Public Function SampleHeights(Version As Integer, Seed As Long, OriginX4 As Integer, OriginZ4 As Integer,
                                   Cells As Integer, Step4 As Integer) As Single()
+        Return SampleHeightsDim(Version, Seed, 0, OriginX4, OriginZ4, Cells, Step4)
+    End Function
+
+    ''' <summary>
+    ''' 指定维度的地表高程网格。
+    ''' <para/>主世界是近似地表高度（水面 62 上下）；末地是岛屿顶面高度，<b>0 表示虚空</b>——
+    ''' 末地只有岛屿有地形，其余全是空的，光看群系分不出哪里是岛。
+    ''' </summary>
+    Public Function SampleHeightsDim(Version As Integer, Seed As Long, Dimension As Integer,
+                                     OriginX4 As Integer, OriginZ4 As Integer, Cells As Integer, Step4 As Integer) As Single()
         Dim Out(Cells * Cells - 1) As Single
         Dim StepVal As Integer = Math.Max(1, Step4)
+        Dim DimId As Integer = {0, -1, 1}(Dimension)
         If HasCtxApi Then
             '本线程自己的句柄：多个 worker 同时采样不会互相踩状态
             Dim C = Ctx()
-            cb_ctx_setup(C, Version, 0, ToUnsignedSeed(Seed)) '高程只在主世界有意义
+            cb_ctx_setup(C, Version, DimId, ToUnsignedSeed(Seed))
             cb_ctx_heightmap(C, OriginX4, OriginZ4, Cells, Cells, StepVal, Out)
         Else
             SyncLock NativeLock
-                cb_setup(Version, 0, ToUnsignedSeed(Seed))
+                cb_setup(Version, DimId, ToUnsignedSeed(Seed))
                 cb_heightmap(OriginX4, OriginZ4, Cells, Cells, StepVal, Out)
             End SyncLock
         End If
@@ -225,6 +241,8 @@ Public Module ModuleSeedMap
         Dim Step4 As Integer = Math.Max(1, BlocksPerCell \ 4)
         Dim X4 As Integer = CInt(Math.Floor(OriginX / 4.0))
         Dim Z4 As Integer = CInt(Math.Floor(OriginZ / 4.0))
+        '末地走整片接口：单点接口每格都要重建 27×27 的高度场，一张瓦片要 0.1 秒
+        If Dimension = 2 Then Return SampleBiomeGridEnd(Seed, Version, X4, Z4, Cells, Step4)
         Dim DimId As Integer = {0, -1, 1}(Dimension)
         Dim Y4 As Integer = If(Dimension = 1, 12, 16) '下界 y≈48，末地 y=64
         Dim Code As Integer
@@ -247,6 +265,38 @@ Public Module ModuleSeedMap
             End SyncLock
         End If
         If Code <> 0 Then Throw New Exception($"cubiomes 群系采样失败（代码 {Code}）")
+        Return Ids
+    End Function
+
+    ''' <summary>
+    ''' 末地群系网格：一次算一整片。
+    ''' <para/>cubiomes 的单点接口（getBiomeAt）每采一格都要重建一张 27×27 的高度场，
+    ''' 一张 64×64 瓦片要 0.1 秒；genBiomes 整片算同样的网格只要 1~4 毫秒，结果完全一致。
+    ''' </summary>
+    Public Function SampleBiomeGridEnd(Seed As Long, Version As Integer,
+                                       OriginX4 As Integer, OriginZ4 As Integer,
+                                       Cells As Integer, Step4 As Integer) As Integer()
+        Dim Ids(Cells * Cells - 1) As Integer
+        Dim StepVal As Integer = Math.Max(1, Step4)
+        '细档用 4 方块一格（精确）；粗档改用 16 方块一格（cubiomes 对 16 有专门的整片实现，更快）
+        Dim S As Integer = If(StepVal >= 16, 16, 4)
+        Dim SubScale As Integer = S \ 4
+        Dim Ox As Integer = CInt(Math.Floor(OriginX4 / CDbl(SubScale)))
+        Dim Oz As Integer = CInt(Math.Floor(OriginZ4 / CDbl(SubScale)))
+        Dim Stride As Integer = Math.Max(1, StepVal \ SubScale)
+        Dim Dw As Integer = (Cells - 1) * Stride + 1
+        SyncLock NativeLock
+            cb_setup(Version, 1, ToUnsignedSeed(Seed))
+            Dim Dense(Dw * Dw - 1) As Integer
+            Dim Code As Integer = cb_gen_area(S, Ox, Oz, Dw, Dw, 16, Dense)
+            If Code <> 0 Then Throw New Exception($"cubiomes 末地群系采样失败（代码 {Code}）")
+            For j As Integer = 0 To Cells - 1
+                Dim Row As Integer = j * Stride
+                For i As Integer = 0 To Cells - 1
+                    Ids(j * Cells + i) = Dense(Row * Dw + i * Stride)
+                Next
+            Next
+        End SyncLock
         Return Ids
     End Function
 

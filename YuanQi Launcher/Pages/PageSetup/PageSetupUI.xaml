@@ -111,7 +111,7 @@
                                                 <local:MyCheckBox x:Name="CheckLauncherSplash" local:SettingService.Key="UiLauncherSplash" Text="打开启动器时播放主页苏醒动画" Margin="-1,0,0,1" Height="22" />
                         <local:MyCheckBox x:Name="CheckLauncherLogo" local:SettingService.Key="UiLauncherLogo" Text="打开启动器时显示 缘启 图标" Margin="-1,0,0,1" Height="22" />
                         <local:MyCheckBox x:Name="CheckLauncherSpecialSplash" local:SettingService.Key="UiLauncherSpecialSplash" Text="节日与彩蛋期间使用特殊苏醒动画" Margin="-1,0,0,1" Height="22"
-                                          ToolTip="春节、国庆期间自动使用对应的节日动画，平时有 2% 概率出现彩蛋动画。&#xa;关闭后始终使用普通动画。&#xa;&#xa;预览指定动画可在启动器快捷方式后添加参数：&#xa;-spring（春节）、-national（国庆）、-egg（彩蛋）" />
+                                          ToolTip="春节、国庆期间自动使用对应的节日动画，平时有 0.3% 概率出现彩蛋动画。&#xa;关闭后始终使用普通动画。&#xa;&#xa;预览指定动画可在启动器快捷方式后添加参数：&#xa;-spring（春节）、-national（国庆）、-egg（彩蛋）" />
                     </StackPanel>
                 </Grid>
             </local:MyCard>

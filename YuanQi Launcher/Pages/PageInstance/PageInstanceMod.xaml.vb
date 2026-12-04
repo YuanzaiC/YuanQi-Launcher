@@ -808,32 +808,52 @@ Install:
         End Get
     End Property
     Private SearchResult As List(Of LocalResourceFile)
+    ''' <summary>搜索防抖：模糊匹配要把整个模组列表的检索源重建一遍，逐键重算会明显拖慢输入。</summary>
+    Private SearchTimer As Windows.Threading.DispatcherTimer = Nothing
+
     Public Sub SearchRun() Handles SearchBox.TextChanged
-        If IsSearching Then
-            '构造请求
-            Dim QueryList As New List(Of SearchEntry(Of LocalResourceFile))
-            For Each Entry As LocalResourceFile In LocalResourceLoader.Output
-                Dim SearchSources As New List(Of SearchSource)
-                SearchSources.Add(New SearchSource(Entry.Display, 1))
-                SearchSources.Add(New SearchSource(Entry.File.Name, 1))
-                If Entry.Version IsNot Nothing Then
-                    SearchSources.Add(New SearchSource(Entry.Version, 0.2))
-                End If
-                If Entry.Description IsNot Nothing AndAlso Entry.Description <> "" Then
-                    SearchSources.Add(New SearchSource(Entry.Description, 0.4))
-                End If
-                If Entry.Project IsNot Nothing Then
-                    If Entry.Project.RawName <> Entry.Display Then SearchSources.Add(New SearchSource(Entry.Project.RawName, 1))
-                    If Entry.Project.TranslatedName <> Entry.Project.RawName Then SearchSources.Add(New SearchSource(Entry.Project.TranslatedName, 1))
-                    If Entry.Project.Description <> Entry.Description Then SearchSources.Add(New SearchSource(Entry.Project.Description, 0.4))
-                    SearchSources.Add(New SearchSource(String.Join("", Entry.Project.Tags), 0.2))
-                End If
-                QueryList.Add(New SearchEntry(Of LocalResourceFile) With {.Item = Entry, .SearchSource = SearchSources})
-            Next
-            '进行搜索
-            SearchResult = Search(QueryList, SearchBox.Text, MaxBlurCount:=6, MinBlurSimilarity:=0.35).Select(Function(r) r.Item).ToList
+        If SearchTimer Is Nothing Then
+            SearchTimer = New Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(140)}
+            AddHandler SearchTimer.Tick,
+                Sub()
+                    SearchTimer.Stop()
+                    RunSearch()
+                End Sub
         End If
-        RefreshUI()
+        SearchTimer.Stop()
+        SearchTimer.Start()
+    End Sub
+
+    Private Sub RunSearch()
+        Try
+            If IsSearching Then
+                '构造请求
+                Dim QueryList As New List(Of SearchEntry(Of LocalResourceFile))
+                For Each Entry As LocalResourceFile In LocalResourceLoader.Output
+                    Dim SearchSources As New List(Of SearchSource)
+                    SearchSources.Add(New SearchSource(Entry.Display, 1))
+                    SearchSources.Add(New SearchSource(Entry.File.Name, 1))
+                    If Entry.Version IsNot Nothing Then
+                        SearchSources.Add(New SearchSource(Entry.Version, 0.2))
+                    End If
+                    If Entry.Description IsNot Nothing AndAlso Entry.Description <> "" Then
+                        SearchSources.Add(New SearchSource(Entry.Description, 0.4))
+                    End If
+                    If Entry.Project IsNot Nothing Then
+                        If Entry.Project.RawName <> Entry.Display Then SearchSources.Add(New SearchSource(Entry.Project.RawName, 1))
+                        If Entry.Project.TranslatedName <> Entry.Project.RawName Then SearchSources.Add(New SearchSource(Entry.Project.TranslatedName, 1))
+                        If Entry.Project.Description <> Entry.Description Then SearchSources.Add(New SearchSource(Entry.Project.Description, 0.4))
+                        SearchSources.Add(New SearchSource(String.Join("", Entry.Project.Tags), 0.2))
+                    End If
+                    QueryList.Add(New SearchEntry(Of LocalResourceFile) With {.Item = Entry, .SearchSource = SearchSources})
+                Next
+                '进行搜索
+                SearchResult = Search(QueryList, SearchBox.Text, MaxBlurCount:=6, MinBlurSimilarity:=0.35).Select(Function(r) r.Item).ToList
+            End If
+            RefreshUI()
+        Catch ex As Exception
+            Logger.Warn(ex, "模组搜索失败")
+        End Try
     End Sub
 
 #End Region

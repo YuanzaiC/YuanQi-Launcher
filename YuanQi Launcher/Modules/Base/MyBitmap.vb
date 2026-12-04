@@ -21,6 +21,14 @@ Public Class MyBitmap
     '这里按「路径 + 修改时间 + 大小」缓存解码结果与转换后的冻结位图，文件被替换后指纹变化会自动失效。
     Private Shared ReadOnly LocalBitmapCache As New Concurrent.ConcurrentDictionary(Of String, MyBitmap)
     Private Shared ReadOnly LocalSourceCache As New Concurrent.ConcurrentDictionary(Of String, ImageSource)
+    ''' <summary>
+    ''' 内置资源（PathImage 下的固定图片）→ 已冻结的 ImageSource。
+    ''' <para/>这些图一个文件可能被列控件、列表行反复用到（炼药查询一次重建就是几十个图标），
+    ''' 以前每次都要重新 LockBits 一遍位图再复制一份像素；现在按路径缓存冻结结果。
+    ''' </summary>
+    Private Shared ReadOnly ResourceSourceCache As New Concurrent.ConcurrentDictionary(Of String, ImageSource)
+    ''' <summary>内置资源 ImageSource 缓存的键前缀，用来和本地文件缓存区分。</summary>
+    Private Const ResourceKeyPrefix As String = "res|"
     Private Shared ReadOnly LocalCacheLock As New Object
     ''' <summary>共享位图的 GDI+ 访问锁：缓存后同一张图会被多处共用一个 Bitmap，LockBits/DrawImage 需要串行。</summary>
     Private Shared ReadOnly BitmapAccessLock As New Object
@@ -66,7 +74,7 @@ Public Class MyBitmap
         Dim Key As String = Image.SourceKey
         If Key IsNot Nothing Then
             Dim Cached As ImageSource = Nothing
-            If LocalSourceCache.TryGetValue(Key, Cached) AndAlso Cached IsNot Nothing Then Return Cached
+            If TryGetCachedSource(Key, Cached) AndAlso Cached IsNot Nothing Then Return Cached
         End If
         Dim BitmapPic As System.Drawing.Bitmap = Image.Pic
         Dim rect = New System.Drawing.Rectangle(0, 0, BitmapPic.Width, BitmapPic.Height)
@@ -82,12 +90,27 @@ Public Class MyBitmap
                 BitmapPic.UnlockBits(bitmapData)
             End Try
         End SyncLock
-        If Key IsNot Nothing Then
-            TrimLocalCache()
-            LocalSourceCache(Key) = Result
-        End If
+        If Key IsNot Nothing Then StoreCachedSource(Key, Result)
         Return Result
     End Operator
+    ''' <summary>读缓存：内置资源与本地文件分开两张表。</summary>
+    Private Shared Function TryGetCachedSource(Key As String, ByRef Result As ImageSource) As Boolean
+        If Key.StartsWith(ResourceKeyPrefix, StringComparison.Ordinal) Then Return ResourceSourceCache.TryGetValue(Key, Result)
+        Return LocalSourceCache.TryGetValue(Key, Result)
+    End Function
+    ''' <summary>写缓存：内置资源单独封顶，避免和本地文件缓存互相把对方挤掉。</summary>
+    Private Shared Sub StoreCachedSource(Key As String, Source As ImageSource)
+        If Source Is Nothing Then Return
+        If Key.StartsWith(ResourceKeyPrefix, StringComparison.Ordinal) Then
+            '只缓存图标这类小图：大背景图本来只解码一两次，缓存它只会白占几十 MB 内存
+            If Source.Width * Source.Height > 1024 * 1024 Then Return
+            If ResourceSourceCache.Count > 800 Then Return '封顶后不再增长，已有的继续命中
+            ResourceSourceCache(Key) = Source
+        Else
+            TrimLocalCache()
+            LocalSourceCache(Key) = Source
+        End If
+    End Sub
     Public Shared Widening Operator CType(Image As System.Drawing.Bitmap) As MyBitmap
         If Image Is Nothing Then Return Nothing
         Return New MyBitmap(Image)
@@ -112,6 +135,8 @@ Public Class MyBitmap
         Try
             FilePathOrResourceName = FilePathOrResourceName.Replace("pack://application:,,,/images/", PathImage)
             If FilePathOrResourceName.StartsWithF(PathImage) Then
+                '内置资源：解码结果与转换后的 ImageSource 都按路径缓存（后者见 CType 转换）
+                SourceKey = ResourceKeyPrefix & FilePathOrResourceName
                 '使用缓存
                 Static Cache As New Concurrent.ConcurrentDictionary(Of String, MyBitmap)
                 If Cache.ContainsKey(FilePathOrResourceName) Then

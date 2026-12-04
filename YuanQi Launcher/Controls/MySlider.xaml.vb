@@ -104,6 +104,10 @@ Public Class MySlider
                  AaScaleTransform(ShapeDot, 1 - CType(ShapeDot.RenderTransform, ScaleTransform).ScaleX, 200,, New AniEaseOutFluent)
             }, "MySlider Scale " & Uuid)
         Popup.IsOpen = False
+        '拖动结束时再存一次：Change 事件在拖动过程中就一直在触发，
+        '但用户真正的「最终选择」是松手这一刻。这里显式落盘一次，
+        '避免拖动中途被打断（关页面、切页、崩溃）导致最后的数值没写进去。
+        SettingService.SaveSetting(Me, True)
     End Sub
     Public Sub RefreshPopup()
         If GetHintText Is Nothing Then Return

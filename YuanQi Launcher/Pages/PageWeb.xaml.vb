@@ -8,6 +8,10 @@ Public Class PageWeb
     Private PendingUrl As String
     Private IsCoreReady As Boolean
     Private IsInitializing As Boolean
+    ''' <summary>地址栏是否正在被用户编辑：编辑期间不让网页跳转把输入顶掉。</summary>
+    Private AddressEditing As Boolean = False
+    ''' <summary>程序自己在改地址栏文字（回填地址），这次的 TextChanged 不算用户输入。</summary>
+    Private AddressSyncing As Boolean = False
     ''' <summary>网页是否已成功加载并显示（首次显示由 NavigationCompleted 驱动，规避原生白块与入场动画不匹配）。</summary>
     Private IsBrowserShown As Boolean = False
 
@@ -63,7 +67,7 @@ Public Class PageWeb
     ''' </summary>
     Public Sub Navigate(Url As String)
         PendingUrl = Url
-        If TxtAddress IsNot Nothing Then TxtAddress.Text = Url
+        If TxtAddress IsNot Nothing Then SetAddressText(Url)
         If IsLoaded Then
             If IsCoreReady Then
                 DoNavigate()
@@ -83,7 +87,7 @@ Public Class PageWeb
             End If
         End If
         '从页面栈返回时：网页已加载完成则直接显示
-        If IsBrowserShown Then Browser.Visibility = Visibility.Visible
+        If IsBrowserShown Then SetBrowserShown(True)
     End Sub
 
     ''' <summary>网页页组件入场：工具栏各组件与网页卡片依次淡入并上移归位。</summary>
@@ -142,6 +146,27 @@ Public Class PageWeb
     End Sub
 
     ''' <summary>
+    ''' 全局只建一个 WebView2 环境。以前每开一个网页页都 CreateAsync 一次，
+    ''' 每次都要拉起/接管一遍浏览器进程，微软登录页因此要等好几秒才出来；
+    ''' 复用同一个环境后，后续网页直接共享已经跑起来的浏览器进程。
+    ''' </summary>
+    Private Shared _CoreEnv As CoreWebView2Environment = Nothing
+    Private Shared ReadOnly CoreEnvLock As New Object
+
+    Private Shared Async Function GetCoreEnvAsync() As System.Threading.Tasks.Task(Of CoreWebView2Environment)
+        Dim Existing As CoreWebView2Environment = Nothing
+        SyncLock CoreEnvLock
+            Existing = _CoreEnv
+        End SyncLock
+        If Existing IsNot Nothing Then Return Existing
+        Dim Created As CoreWebView2Environment = Await CoreWebView2Environment.CreateAsync(Nothing, Paths.Base & "YQL\WebView2")
+        SyncLock CoreEnvLock
+            If _CoreEnv Is Nothing Then _CoreEnv = Created
+            Return _CoreEnv
+        End SyncLock
+    End Function
+
+    ''' <summary>
     ''' 异步初始化 WebView2 内核，完成后打开待加载地址。
     ''' </summary>
     Private Async Sub InitializeCore()
@@ -149,8 +174,21 @@ Public Class PageWeb
         IsInitializing = True
         Try
             ShowState("正在初始化浏览器内核…")
-            Dim Env As CoreWebView2Environment = Await CoreWebView2Environment.CreateAsync(Nothing, Paths.Base & "YQL\WebView2")
-            Await Browser.EnsureCoreWebView2Async(Env)
+            '合成控件必须真的挂在视觉树上、参与渲染才能建出内核：
+            'Visibility=Collapsed 的元素不参与合成，EnsureCoreWebView2Async 会一直等不到合成器，
+            '表现就是永远停在「正在初始化浏览器内核…」。所以它常驻可见，靠透明度藏起来。
+            SetBrowserShown(False)
+            Dim Env As CoreWebView2Environment = Await GetCoreEnvAsync()
+            Dim InitTask As System.Threading.Tasks.Task = Browser.EnsureCoreWebView2Async(Env)
+            Dim Guard As System.Threading.Tasks.Task = Await System.Threading.Tasks.Task.WhenAny(InitTask, System.Threading.Tasks.Task.Delay(15000))
+            If Guard IsNot InitTask Then
+                Logger.Warn("浏览器内核初始化超时")
+                IsInitializing = False
+                ShowState("浏览器内核初始化超时" & vbCrLf &
+                          "可以点下面的「重试」，或改用系统浏览器打开。", True)
+                Return
+            End If
+            Await InitTask '把初始化异常抛出来，交给下面的 Catch 显示
             IsCoreReady = True
             AddHandler Browser.CoreWebView2.NavigationStarting, AddressOf Core_NavigationStarting
             AddHandler Browser.CoreWebView2.NavigationCompleted, AddressOf Core_NavigationCompleted
@@ -158,6 +196,12 @@ Public Class PageWeb
             AddHandler Browser.CoreWebView2.HistoryChanged, AddressOf Core_HistoryChanged
             AddHandler Browser.CoreWebView2.NewWindowRequested, AddressOf Core_NewWindowRequested
             AddHandler Browser.CoreWebView2.WebMessageReceived, AddressOf Core_WebMessageReceived
+            '外观补丁：每个新文档都注入一次，把 Chromium 那条又粗又方的滚动条换成细细的圆角款
+            Try
+                Await Browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(WebStyleBootstrapJs)
+            Catch ex As Exception
+                Logger.Warn(ex, "注入网页外观样式失败")
+            End Try
             '微软登录：把横幅脚本注册成「每个新文档都执行」，这样页面在登录流程中来回跳转也不会丢；
             '注册之后再挂会话，避免第一次注入赶在脚本存在之前
             If PendingLoginSession IsNot Nothing Then
@@ -181,7 +225,7 @@ Public Class PageWeb
             Logger.Error(ex, "初始化 WebView2 内核失败")
             ShowState("无法初始化浏览器内核（WebView2）" & vbCrLf &
                       "可能缺少 Microsoft Edge WebView2 运行时，请先在系统中安装。" & vbCrLf &
-                      "也可以点右上角「在浏览器打开」。")
+                      "也可以点右上角的浏览器图标。")
         Finally
             IsInitializing = False
         End Try
@@ -198,7 +242,22 @@ Public Class PageWeb
         Catch ex As Exception
             ShowProgress(False)
             Logger.Warn(ex, $"在启动器内打开网页失败：{PendingUrl}")
-            ShowState("无法打开该网页：" & ex.Message & vbCrLf & "可以点右上角「在浏览器打开」")
+            ShowState("无法打开该网页：" & ex.Message & vbCrLf & "可以点右上角的浏览器图标用系统浏览器打开")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 显示 / 隐藏网页画面。
+    ''' <para/>合成控件不能用 Visibility 隐藏（Collapsed 的元素不参与合成，内核根本初始化不出来），
+    ''' 所以它永远保持 Visible，用透明度当开关，并顺手关掉命中测试，免得看不见的网页抢点击。
+    ''' </summary>
+    Private Sub SetBrowserShown(Show As Boolean)
+        Try
+            If PanBrowserHost Is Nothing Then Return
+            PanBrowserHost.Opacity = If(Show, 1, 0)
+            PanBrowserHost.IsHitTestVisible = Show
+        Catch ex As Exception
+            Logger.Warn(ex, "切换网页显示状态失败")
         End Try
     End Sub
 
@@ -215,11 +274,14 @@ Public Class PageWeb
         End Try
     End Sub
 
-    ''' <summary>切换顶部加载进度条与「刷新 / 停止」按钮状态。</summary>
+    ''' <summary>切换顶部加载进度条与「刷新 / 停止」图标键的状态。</summary>
     Private Sub ShowProgress(IsLoading As Boolean)
         Try
             PanProgress.Visibility = If(IsLoading, Visibility.Visible, Visibility.Collapsed)
-            BtnRefresh.Content = If(IsLoading, "停止", "刷新")
+            '图标键没有文字，只能靠图标本身表达状态：转圈的那支 = 刷新，方块 = 停止加载
+            If IcoRefresh IsNot Nothing Then IcoRefresh.Visibility = If(IsLoading, Visibility.Collapsed, Visibility.Visible)
+            If IcoStop IsNot Nothing Then IcoStop.Visibility = If(IsLoading, Visibility.Visible, Visibility.Collapsed)
+            If BtnRefresh IsNot Nothing Then BtnRefresh.ToolTip = If(IsLoading, "停止加载当前网页", "重新加载当前网页")
         Catch ex As Exception
             Logger.Warn(ex, "更新网页加载进度失败")
         End Try
@@ -235,6 +297,43 @@ Public Class PageWeb
             Logger.Warn(ex, "更新网页导航按钮状态失败")
         End Try
     End Sub
+
+    ''' <summary>
+    ''' 注入到每个网页里的外观补丁：把 Chromium 默认那条又粗又方、还带箭头的滚动条，
+    ''' 换成细细的圆角半透明款（轨道透明、拇指 6px、悬停加深）。
+    ''' <para/>只动外观，不改页面结构与脚本，站点自己的滚动容器也一起变细。
+    ''' <para/>优先用 Constructable Stylesheet（adoptedStyleSheets）挂样式：
+    ''' 它不受站点 CSP 的 style-src 限制；老内核再退回 &lt;style&gt; 元素。
+    ''' </summary>
+    Private Const WebStyleBootstrapJs As String =
+        "(function(){" &
+        "if(window.__yqlScrollCss)return;window.__yqlScrollCss=true;" &
+        "var css='html{scrollbar-width:thin;scrollbar-color:rgba(115,115,115,.34) transparent;}'+" &
+        "'::-webkit-scrollbar{width:10px!important;height:10px!important;background:transparent!important;}'+" &
+        "'::-webkit-scrollbar-track{background:transparent!important;}'+" &
+        "'::-webkit-scrollbar-thumb{background-color:rgba(115,115,115,.34)!important;border:2px solid transparent!important;'+" &
+        "'background-clip:content-box!important;border-radius:999px!important;min-height:40px!important;}'+" &
+        "'::-webkit-scrollbar-thumb:hover{background-color:rgba(115,115,115,.55)!important;}'+" &
+        "'::-webkit-scrollbar-thumb:active{background-color:rgba(115,115,115,.68)!important;}'+" &
+        "'::-webkit-scrollbar-corner{background:transparent!important;}'+" &
+        "'::-webkit-scrollbar-button{display:none!important;width:0!important;height:0!important;}'+" &
+        "'::-webkit-resizer{display:none!important;}';" &
+        "function done(){window.__yqlScrollDone=1;}" &
+        "function apply(){try{" &
+        "if(!document||window.__yqlScrollDone)return;" &
+        "if(window.CSSStyleSheet&&('replaceSync' in CSSStyleSheet.prototype)){" &
+        "try{var sh=new CSSStyleSheet();sh.replaceSync(css);" &
+        "document.adoptedStyleSheets=(document.adoptedStyleSheets||[]).concat([sh]);done();return;}catch(e){}" &
+        "}" &
+        "if(document.getElementById('yql-scroll-css')){done();return;}" &
+        "var root=document.head||document.documentElement;if(!root)return;" &
+        "var s=document.createElement('style');s.id='yql-scroll-css';s.type='text/css';" &
+        "s.appendChild(document.createTextNode(css));root.appendChild(s);done();" &
+        "}catch(e){}}" &
+        "apply();" &
+        "try{document.addEventListener('DOMContentLoaded',apply,{once:true});}catch(e){document.addEventListener('DOMContentLoaded',apply,false);}" &
+        "setTimeout(apply,400);setTimeout(apply,1500);" &
+        "})();"
 
 #Region "内核事件"
 
@@ -279,7 +378,7 @@ Public Class PageWeb
             '首次加载完成：此时页面已静止，原生网页块才显示，避免在入场动画中凭空出现
             If Not IsBrowserShown Then
                 IsBrowserShown = True
-                Browser.Visibility = Visibility.Visible
+                SetBrowserShown(True)
             End If
             ShowState("")
             '微软登录：每次导航完成都重新注入横幅（登录流程会在多个页面之间跳转）
@@ -296,7 +395,7 @@ Public Class PageWeb
                 ShowState($"网页暂时打不开（{e.WebErrorStatus}），正在重试第 {NavRetryCount} 次…")
                 '原生网页块会挡住提示文字，重试期间先藏起来
                 Try
-                    Browser.Visibility = Visibility.Collapsed
+                    SetBrowserShown(False)
                     IsBrowserShown = False
                 Catch ex As Exception
                     Logger.Warn(ex, "隐藏网页失败")
@@ -315,7 +414,7 @@ Public Class PageWeb
             ShowState($"网页加载失败：{e.WebErrorStatus}{vbCrLf}可以点下面的「重试」，或改用系统浏览器打开。", True)
             'WebView2 是原生窗口，永远盖在 WPF 内容上面，必须把它藏起来提示才看得见、点得到
             Try
-                Browser.Visibility = Visibility.Collapsed
+                SetBrowserShown(False)
                 IsBrowserShown = False
             Catch ex As Exception
                 Logger.Warn(ex, "隐藏加载失败的网页失败")
@@ -350,7 +449,7 @@ Public Class PageWeb
                     '不遮挡页面：验证页有时需要用户自己点一下，盖住反而没法过
                     Logger.Warn($"人机验证没能在内置浏览器里通过，建议改用系统浏览器：{Url}")
                     ShowState("")
-                    Hint("这个网站的人机验证在内置浏览器里过不去，点右上角「在浏览器打开」用系统浏览器访问", HintType.Blue)
+                    Hint("这个网站的人机验证在内置浏览器里过不去，点右上角的浏览器图标用系统浏览器访问", HintType.Blue)
                     Await System.Threading.Tasks.Task.Delay(12000)
                     CheckVerification(3)
                 Case Else
@@ -400,12 +499,35 @@ Public Class PageWeb
 
     Private Sub Core_SourceChanged(sender As Object, e As CoreWebView2SourceChangedEventArgs)
         Try
-            If Browser.Source IsNot Nothing Then
-                TxtAddress.Text = Browser.Source.ToString
-                PendingUrl = TxtAddress.Text
-            End If
+            If Browser.Source Is Nothing Then Return
+            PendingUrl = Browser.Source.ToString
+            '用户正在地址栏里打字时不回填：否则网页自己跳一次就能把输入清掉
+            If AddressEditing Then Return
+            SetAddressText(PendingUrl)
         Catch ex As Exception
             Logger.Warn(ex, "同步网页地址失败")
+        End Try
+    End Sub
+
+    ''' <summary>把地址栏填成指定文字；这次改动不算用户编辑。</summary>
+    Private Sub SetAddressText(Text As String)
+        If TxtAddress Is Nothing Then Return
+        Try
+            AddressSyncing = True
+            TxtAddress.Text = If(Text, "")
+        Catch ex As Exception
+        Finally
+            AddressSyncing = False
+        End Try
+    End Sub
+
+    ''' <summary>把地址栏还原成网页当前的真实地址（回车没生效、按 Esc、点到别处时用）。</summary>
+    Private Sub SyncAddressFromBrowser()
+        Try
+            If Not IsCoreReady OrElse Browser.Source Is Nothing Then Return
+            SetAddressText(Browser.Source.ToString)
+        Catch ex As Exception
+            Logger.Warn(ex, "回填网页地址失败")
         End Try
     End Sub
 
@@ -839,17 +961,54 @@ Public Class PageWeb
         End Try
     End Sub
 
+    ''' <summary>地址栏打字：从这一刻起算"用户编辑中"，网页的跳转不再顶掉输入。</summary>
+    Private Sub TxtAddress_TextChanged(sender As Object, e As TextChangedEventArgs) Handles TxtAddress.TextChanged
+        If AddressSyncing Then Return
+        AddressEditing = True
+    End Sub
+
+    ''' <summary>离开地址栏却没回车：把没生效的输入还原成当前网页地址。</summary>
+    ''' <para/>延后一拍再判断：点进框、拖动选字这类操作中间可能有瞬时的焦点跳变，
+    ''' 立刻回填会把用户刚选好的内容冲掉。
+    ''' </summary>
+    Private Sub TxtAddress_LostFocus(sender As Object, e As RoutedEventArgs) Handles TxtAddress.LostFocus
+        If Not AddressEditing Then Return
+        Dispatcher.BeginInvoke(New Action(
+            Sub()
+                If TxtAddress Is Nothing OrElse TxtAddress.IsKeyboardFocusWithin Then Return
+                AddressEditing = False
+                SyncAddressFromBrowser()
+            End Sub), System.Windows.Threading.DispatcherPriority.Input)
+    End Sub
+
     Private Sub TxtAddress_KeyDown(sender As Object, e As KeyEventArgs) Handles TxtAddress.KeyDown
+        'Esc：放弃这次输入，地址栏退回当前网页的地址
+        If e.Key = Key.Escape Then
+            e.Handled = True
+            AddressEditing = False
+            SyncAddressFromBrowser()
+            Return
+        End If
         If e.Key <> Key.Enter Then Return
         e.Handled = True
+        AddressEditing = False
         Dim Url As String = If(TxtAddress.Text, "").Trim
-        If Url = "" Then Return
+        If Url = "" Then
+            SyncAddressFromBrowser()
+            Return
+        End If
         If Not Url.Contains("://") Then
             If Url.Contains(".") Then
                 Url = "https://" & Url
             Else
                 Url = "https://www.bing.com/search?q=" & Uri.EscapeDataString(Url)
             End If
+        End If
+        '本来就是这一页：回车等于刷新，和浏览器一致
+        If IsCoreReady AndAlso Browser.Source IsNot Nothing AndAlso
+           String.Equals(Url, Browser.Source.ToString, StringComparison.OrdinalIgnoreCase) Then
+            BtnRefresh_Click()
+            Return
         End If
         PendingUrl = Url
         If IsCoreReady Then
@@ -881,7 +1040,7 @@ Public Class PageWeb
             PendingUrl = Url
             ShowState("正在重新加载…")
             Try
-                Browser.Visibility = Visibility.Collapsed
+                SetBrowserShown(False)
                 IsBrowserShown = False
             Catch ex As Exception
                 Logger.Warn(ex, "隐藏网页失败")

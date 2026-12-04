@@ -77,6 +77,15 @@
                                    VerticalAlignment="Center" Text="输入指令，↑↓ 选候选，Tab / Enter 填入，Esc 收起" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <!-- 目标版本：写法与可用指令都由它决定（做法同种子地图页的版本下拉） -->
+                        <Button x:Name="BtnVersion" Style="{StaticResource BtnGhost}" Height="28" Padding="10,0"
+                                VerticalAlignment="Center" Margin="0,0,10,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="LabVersion" Text="Java 版 1.21" FontSize="12" VerticalAlignment="Center" />
+                                <Path Data="M5,7.5 L10,12 L15,7.5 Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Stretch="Uniform" Width="9" Height="9" Margin="5,1,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                         <local:MyTextButton x:Name="BtnCopyCmd" Content="复制" FontSize="12" Cursor="Hand" VerticalAlignment="Center" />
                         <local:MyTextButton x:Name="BtnClearCmd" Content="清空" FontSize="12" Cursor="Hand" Margin="14,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
@@ -132,5 +141,20 @@
                            Margin="4,26,4,0" Visibility="Collapsed" />
             </StackPanel>
         </local:MyScrollViewer>
+
+        <!-- 版本下拉（Popup，可滚动版本列表；做法与种子地图页一致） -->
+        <Popup x:Name="PopVersion" AllowsTransparency="True" StaysOpen="False" Placement="Bottom"
+               PlacementTarget="{Binding ElementName=BtnVersion}" VerticalOffset="6" IsOpen="False">
+            <Border x:Name="PanVersionCard" Width="150" MaxHeight="340" Background="{DynamicResource BrushSurface}"
+                    BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="8" Padding="4">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="10" ShadowDepth="2" Direction="270" Opacity="0.16" Color="#000000" RenderingBias="Performance" />
+                </Border.Effect>
+                <!-- 版本列表不放滚动条：右侧那根细条会被当成进度条，滚轮照样能翻 -->
+                <local:MyScrollViewer VerticalScrollBarVisibility="Hidden">
+                    <StackPanel x:Name="PanVerList" />
+                </local:MyScrollViewer>
+            </Border>
+        </Popup>
     </Grid>
 </local:MyPageRight>

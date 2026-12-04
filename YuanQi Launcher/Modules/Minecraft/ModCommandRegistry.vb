@@ -2,8 +2,32 @@
 ''' 指令台候选条目：一个 ID + 中文名 + 英文名 + 拼音首字母。
 ''' </summary>
 Public Class McIdEntry
-    Public Property Id As String = ""
-    Public Property Name As String = ""
+    Private _Id As String = ""
+    Private _Name As String = ""
+    ''' <summary>ID（全名，含命名空间）。</summary>
+    Public Property Id As String
+        Get
+            Return _Id
+        End Get
+        Set(value As String)
+            _Id = If(value, "")
+            IdLower = _Id.ToLowerInvariant()
+        End Set
+    End Property
+    ''' <summary>中文名。</summary>
+    Public Property Name As String
+        Get
+            Return _Name
+        End Get
+        Set(value As String)
+            _Name = If(value, "")
+            NameLower = _Name.ToLowerInvariant()
+        End Set
+    End Property
+    ''' <summary>ID 的小写缓存（填充候选过滤用，避免每个按键重复转小写）。</summary>
+    Public IdLower As String = ""
+    ''' <summary>中文名的小写缓存。</summary>
+    Public NameLower As String = ""
     Public Property NameEn As String = ""
     ''' <summary>中文名的拼音首字母串，用于 zs → 钻石 这种搜索。</summary>
     Public Property Initials As String = ""

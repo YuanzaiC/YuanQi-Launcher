@@ -1,4 +1,5 @@
-﻿Imports System.Windows.Threading
+Imports System.Windows.Threading
+Imports System.Windows.Controls.Primitives
 
 Public Class PageLaunchLeft
 
@@ -640,9 +641,38 @@ UnknownType:
         End Try
         Return _GreetingPlayLog
     End Function
-    Private Shared _GreetingCacheKey As String = Nothing
+    ''' <summary>
+    ''' 主问候语 / 副标题的模板缓存（含 {0} 名字占位符）。
+    ''' 进程内只抽一次，重新打开启动器才换——换版本、换账号、改显示名都只换名字。
+    ''' </summary>
     Private Shared _GreetingCacheTitle As String = Nothing
     Private Shared _GreetingCacheSub As String = Nothing
+
+    ''' <summary>等游玩记录读好用的重试计时器（每 150 ms 试一次，最多 10 次）。</summary>
+    Private _GreetingRetryTimer As Windows.Threading.DispatcherTimer = Nothing
+    Private _GreetingRetryCount As Integer = 0
+
+    Private Sub StartGreetingRetryTimer()
+        Try
+            If _GreetingRetryTimer IsNot Nothing Then Return
+            _GreetingRetryTimer = New Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(150)}
+            AddHandler _GreetingRetryTimer.Tick,
+                Sub()
+                    Try
+                        _GreetingRetryTimer.Stop()
+                    Catch ex As Exception
+                    End Try
+                    _GreetingRetryTimer = Nothing
+                    Try
+                        RefreshGreeting()
+                    Catch ex As Exception
+                    End Try
+                End Sub
+            _GreetingRetryTimer.Start()
+        Catch ex As Exception
+            Logger.Warn(ex, "等待游玩记录超时，先按现有数据生成问候语")
+        End Try
+    End Sub
 
     ''' <summary>刷新主页问候语。同一账号 + 同一版本下句子保持不变，避免每次刷新文字都在跳。</summary>
     Private Sub RefreshGreeting()
@@ -671,18 +701,24 @@ UnknownType:
             StopGreetingRainbow()
             Dim GreetName As String = GetGreetingName()
             If GreetName = "未登录" OrElse GreetName = "点击注册账号" OrElse String.IsNullOrWhiteSpace(GreetName) Then GreetName = "史蒂夫"
-            Dim VersionName As String = If(McInstanceSelected Is Nothing, "", McInstanceSelected.Name)
-            Dim Key As String = GreetName & "|" & VersionName
             EnsureGreetingPlayLogStarted()
-            Dim CanCache As Boolean = (_GreetingPlayLog IsNot Nothing)
-            If _GreetingCacheTitle Is Nothing OrElse Key <> _GreetingCacheKey OrElse Not CanCache Then
-                _GreetingCacheKey = Key
+            '游玩记录是后台线程读的。还没读好时先等一小会儿再抽（最多约 1.5 秒），
+            '否则这一轮候选中会缺「今日已经玩了多久」「累计玩了多久」这些句子。
+            If _GreetingCacheTitle Is Nothing AndAlso _GreetingPlayLog Is Nothing AndAlso _GreetingRetryCount < 10 Then
+                _GreetingRetryCount += 1
+                StartGreetingRetryTimer()
+                Return
+            End If
+            '整进程只抽一次：换版本、换账号、改显示名都只是把名字换进去，句子不变。
+            '以前把「名字|版本」当缓存键，切一次版本就重新抽一句——
+            '这就是"版本改版为什么问候语也变了"。现在只有重新打开启动器才会换。
+            If _GreetingCacheTitle Is Nothing Then
                 Dim TitleKind As GreetingKind = GreetingKind.General
-                _GreetingCacheTitle = BuildGreetingTitle(GreetName, TitleKind)
+                _GreetingCacheTitle = BuildGreetingTitleTemplate(TitleKind)
                 _GreetingCacheSub = BuildGreetingSub(TitleKind)
             End If
-            If LabGreetingTitle IsNot Nothing Then LabGreetingTitle.Text = _GreetingCacheTitle
-            If LabGreetingSub IsNot Nothing Then LabGreetingSub.Text = _GreetingCacheSub
+            If LabGreetingTitle IsNot Nothing Then LabGreetingTitle.Text = RenderGreeting(_GreetingCacheTitle, GreetName)
+            If LabGreetingSub IsNot Nothing Then LabGreetingSub.Text = RenderGreeting(_GreetingCacheSub, GreetName)
         Catch ex As Exception
             Logger.Warn(ex, "生成问候语失败")
         End Try
@@ -704,14 +740,42 @@ UnknownType:
     End Enum
 
     Private Class GreetingCandidate
-        Public ReadOnly Text As String
+        ''' <summary>
+        ''' 句子模板，<c>{0}</c> 是显示的名字占位符；不含名字的句子就写成普通文本。
+        ''' 存模板而不是成品句子，是因为名字会变（切换账户 / 改显示名），
+        ''' 而"今天抽到哪一句"应该在整个进程里保持不变。
+        ''' </summary>
+        Public ReadOnly Template As String
         Public ReadOnly Kind As GreetingKind
+        ''' <summary>
+        ''' 被抽中的相对权重。「早上好 / 中午好 / 下午好 / 晚上好」这类时段问候刻意加权，
+        ''' 让它成为主页出现得最多的一句；其余句子权重都是 1。
+        ''' </summary>
+        Public ReadOnly Weight As Integer
 
-        Public Sub New(Text As String, Kind As GreetingKind)
-            Me.Text = Text
+        Public Sub New(Template As String, Kind As GreetingKind, Optional Weight As Integer = 1)
+            Me.Template = If(Template, "")
             Me.Kind = Kind
+            Me.Weight = Math.Max(1, Weight)
         End Sub
+
+        ''' <summary>把名字占位符换成实际显示的名字。</summary>
+        Public Function Render(GreetName As String) As String
+            If String.IsNullOrEmpty(Template) Then Return ""
+            If Template.IndexOf("{0}", StringComparison.Ordinal) < 0 Then Return Template
+            Return Template.Replace("{0}", If(GreetName, ""))
+        End Function
     End Class
+
+    ''' <summary>把缓存的模板渲染成最终显示的句子。</summary>
+    Private Shared Function RenderGreeting(Template As String, GreetName As String) As String
+        If String.IsNullOrEmpty(Template) Then Return ""
+        If Template.IndexOf("{0}", StringComparison.Ordinal) < 0 Then Return Template
+        Return Template.Replace("{0}", If(GreetName, ""))
+    End Function
+
+    ''' <summary>时段问候的权重：其它句子都是 1，所以它的出现概率大约是 1/(1+其它句子数/本权重)。</summary>
+    Private Const TimeGreetingWeight As Integer = 7
 
     Private Function PickGreeting(Candidates As List(Of GreetingCandidate)) As GreetingCandidate
         Try
@@ -728,15 +792,28 @@ UnknownType:
             End Try
             Dim Pool As New List(Of GreetingCandidate)
             For Each Item As GreetingCandidate In Candidates
-                If Not Recent.Contains(Item.Text) Then Pool.Add(Item)
+                If Not Recent.Contains(Item.Template) Then Pool.Add(Item)
             Next
             '候选都被用过了：清掉历史重来
             If Pool.Count = 0 Then
                 Pool = Candidates
                 Recent.Clear()
             End If
-            Dim Picked As GreetingCandidate = Pool(GreetingRandom.Next(Pool.Count))
-            Recent.Add(Picked.Text)
+            '按权重抽：时段问候（TimeGreetingWeight）比其它句子更容易被抽到
+            Dim TotalWeight As Integer = 0
+            For Each Item As GreetingCandidate In Pool
+                TotalWeight += Item.Weight
+            Next
+            Dim Roll As Integer = GreetingRandom.Next(Math.Max(1, TotalWeight))
+            Dim Picked As GreetingCandidate = Pool(Pool.Count - 1)
+            For Each Item As GreetingCandidate In Pool
+                Roll -= Item.Weight
+                If Roll < 0 Then
+                    Picked = Item
+                    Exit For
+                End If
+            Next
+            Recent.Add(Picked.Template)
             While Recent.Count > 10
                 Recent.RemoveAt(0)
             End While
@@ -865,20 +942,21 @@ UnknownType:
         End Try
     End Sub
 
+    ''' <summary>生成副标题模板（日期 + 另一句问候），{0} 同样留给名字。</summary>
     Private Function BuildGreetingSub(MainKind As GreetingKind) As String
         Dim WeekNames = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
         Dim DateText As String = $"{Date.Now.Month} 月 {Date.Now.Day} 日 · {WeekNames(CInt(Date.Now.DayOfWeek))}"
         Try
-            Dim GreetName As String = GetGreetingName()
-            If GreetName = "未登录" OrElse GreetName = "点击注册账号" OrElse String.IsNullOrWhiteSpace(GreetName) Then GreetName = "史蒂夫"
-            Dim Candidates As List(Of GreetingCandidate) = CreateGreetingCandidates(GreetName)
+            Dim Candidates As List(Of GreetingCandidate) = CreateGreetingCandidates()
             Dim TailCandidates As New List(Of GreetingCandidate)
             For Each Item As GreetingCandidate In Candidates
-                If Item.Kind <> MainKind Then TailCandidates.Add(Item)
+                '时段问候只放主标题：它现在是加权候选，如果再让它进副标题，
+                '就会出现「这是你的第 N 次启动 · 早上好，某某」这种读着别扭的组合。
+                If Item.Kind <> MainKind AndAlso Item.Kind <> GreetingKind.Time Then TailCandidates.Add(Item)
             Next
             If TailCandidates.Count = 0 Then TailCandidates = Candidates
             If TailCandidates.Count > 0 Then
-                Return $"{DateText} · {PickGreeting(TailCandidates).Text}"
+                Return $"{DateText} · {PickGreeting(TailCandidates).Template}"
             End If
         Catch ex As Exception
             Logger.Warn(ex, "生成问候语副标题失败")
@@ -901,8 +979,12 @@ UnknownType:
     End Function
 
 
-    ''' <summary>按当前时间、账号和游玩记录生成保留的问候语候选。</summary>
-    Private Function CreateGreetingCandidates(GreetName As String) As List(Of GreetingCandidate)
+    ''' <summary>
+    ''' 按当前时间与游玩记录生成问候语候选。
+    ''' 候选里统一用 <c>{0}</c> 表示名字，等真正显示时再替换——
+    ''' 这样"抽到哪一句"可以整个进程固定，切换账户 / 版本只是换个名字，句子不变。
+    ''' </summary>
+    Private Function CreateGreetingCandidates() As List(Of GreetingCandidate)
         Dim Candidates As New List(Of GreetingCandidate)
         Try
             Dim NowTime As Date = Date.Now
@@ -930,29 +1012,31 @@ UnknownType:
             End Try
             Dim DaysSinceLast As Integer = If(LastStart > Date.MinValue, CInt((NowTime - LastStart).TotalDays), -1)
 
-            '----- 时段 -----
+            '----- 时段（权重拉高，让它成为最常见的一句）-----
             If HourNow < 5 Then
-                Candidates.Add(New GreetingCandidate("夜深了，早点睡", GreetingKind.Time))
-                Candidates.Add(New GreetingCandidate($"{GreetName}，这个点了还不睡？", GreetingKind.Time))
+                Candidates.Add(New GreetingCandidate("夜深了，早点睡", GreetingKind.Time, TimeGreetingWeight))
+                Candidates.Add(New GreetingCandidate("{0}，这个点了还不睡？", GreetingKind.Time, TimeGreetingWeight))
             ElseIf HourNow < 11 Then
-                Candidates.Add(New GreetingCandidate($"早上好，{GreetName}", GreetingKind.Time))
-                Candidates.Add(New GreetingCandidate($"早，{GreetName}", GreetingKind.Time))
+                Candidates.Add(New GreetingCandidate("早上好，{0}", GreetingKind.Time, TimeGreetingWeight))
+                Candidates.Add(New GreetingCandidate("早，{0}", GreetingKind.Time, TimeGreetingWeight))
             ElseIf HourNow < 14 Then
-                Candidates.Add(New GreetingCandidate($"中午好，{GreetName}", GreetingKind.Time))
+                Candidates.Add(New GreetingCandidate("中午好，{0}", GreetingKind.Time, TimeGreetingWeight))
             ElseIf HourNow < 18 Then
-                Candidates.Add(New GreetingCandidate($"下午好，{GreetName}", GreetingKind.Time))
+                Candidates.Add(New GreetingCandidate("下午好，{0}", GreetingKind.Time, TimeGreetingWeight))
             Else
-                Candidates.Add(New GreetingCandidate($"{GreetName}，晚上好", GreetingKind.Time))
+                '以前这句写成「名字，晚上好」，是唯一一个把问候语放在名字后面的，
+                '和「早上好，名字」「中午好，名字」不统一，这里改过来
+                Candidates.Add(New GreetingCandidate("晚上好，{0}", GreetingKind.Time, TimeGreetingWeight))
             End If
 
             '----- 今日游玩时长 -----
             If TodaySeconds >= 2 * 3600L Then
-                Candidates.Add(New GreetingCandidate($"{GreetName}，你今天已经玩了{FormatDurationText(TodaySeconds)}", GreetingKind.TodayDuration))
+                Candidates.Add(New GreetingCandidate("{0}，你今天已经玩了" & FormatDurationText(TodaySeconds), GreetingKind.TodayDuration))
             End If
 
             '----- 今日启动次数 -----
             If TodayCount >= 5 Then
-                Candidates.Add(New GreetingCandidate($"{GreetName}，这已经是今天第 {TodayCount} 次启动了", GreetingKind.TodayLaunchCount))
+                Candidates.Add(New GreetingCandidate("{0}，这已经是今天第 " & TodayCount & " 次启动了", GreetingKind.TodayLaunchCount))
             End If
 
             '----- 距上次游玩 -----
@@ -978,24 +1062,31 @@ UnknownType:
         Return Candidates
     End Function
 
-    ''' <summary>抽取主问候语，并记录它所属的类型。</summary>
-    Private Function BuildGreetingTitle(GreetName As String, ByRef MainKind As GreetingKind) As String
+    ''' <summary>抽取主问候语模板，并记录它所属的类型。</summary>
+    Private Function BuildGreetingTitleTemplate(ByRef MainKind As GreetingKind) As String
         MainKind = GreetingKind.Time
         Try
-            Dim Candidates As List(Of GreetingCandidate) = CreateGreetingCandidates(GreetName)
-            If Candidates.Count = 0 Then Return $"{GetGreetingPartOfDay(Date.Now.Hour)}，{GreetName}"
+            Dim Candidates As List(Of GreetingCandidate) = CreateGreetingCandidates()
+            If Candidates.Count = 0 Then Return GetGreetingPartOfDay(Date.Now.Hour) & "，{0}"
             Dim Picked As GreetingCandidate = PickGreeting(Candidates)
             MainKind = Picked.Kind
-            Return Picked.Text
+            Return Picked.Template
         Catch ex As Exception
             Logger.Warn(ex, "生成问候语失败")
-            Return $"{GetGreetingPartOfDay(Date.Now.Hour)}，{GreetName}"
+            Return GetGreetingPartOfDay(Date.Now.Hour) & "，{0}"
         End Try
     End Function
 
+    ''' <summary>
+    ''' 时段问候（只在兜底文案里用）。
+    ''' 边界与 CreateGreetingCandidates 保持一致：以前这里 0~4 点会返回「中午好」，13 点又算成「下午好」。
+    ''' </summary>
     Private Function GetGreetingPartOfDay(HourNow As Integer) As String
-        Return If(HourNow >= 5 AndAlso HourNow < 11, "早上好",
-                  If(HourNow < 13, "中午好", If(HourNow < 18, "下午好", "晚上好")))
+        If HourNow < 5 Then Return "夜深了"
+        If HourNow < 11 Then Return "早上好"
+        If HourNow < 14 Then Return "中午好"
+        If HourNow < 18 Then Return "下午好"
+        Return "晚上好"
     End Function
 
     ''' <summary>按设置决定主页问候语里显示的名字。</summary>
@@ -1709,6 +1800,24 @@ UnknownType:
             GoTo Finish
         End If
         Try
+            '先看玩家档案里有没有现成的皮肤地址：正版登录与令牌复用都会把档案 JSON 存下来，
+            '里面就带着 skins。以前不管有没有档案都去 sessionserver 要一次，
+            '于是每次启动都要为一个已经知道答案的问题多等一个跨境请求。
+            Dim NoSkin As Boolean = False
+            Dim ProfileSkin As String = ""
+            If Uuid <> "" Then ProfileSkin = McSkinGetAddressFromProfile(Settings.Get(Of String)("CacheMsV2ProfileJson"), NoSkin, Uuid)
+            If ProfileSkin <> "" Then
+                '顺手记进皮肤索引：下次连档案都不用解析
+                WriteIni(PathCache & "Skin\IndexMs.ini", Uuid, ProfileSkin)
+                Data.Output = McSkinDownload(ProfileSkin)
+                GoTo Finish
+            End If
+            If NoSkin Then
+                '档案明确写着这个账号没有自定义皮肤：直接用内置头像，别再问服务器
+                Data.Output = PathImage & "Skins/" & McSkinSex(McLoginLegacyUuid(UserName)) & ".png"
+                Logger.Info("玩家档案里没有皮肤，使用内置头像")
+                GoTo Finish
+            End If
             Dim Result As String = McSkinGetAddress(Uuid, "Ms")
             If Data.IsCanceled Then Throw New OperationCanceledException("当前任务已取消：" & UserName)
             Result = McSkinDownload(Result)
@@ -2991,12 +3100,14 @@ ExitRefresh:
                 Dim Target As Double = Math.Max(1, PanAccountMenu.DesiredSize.Height)
                 If Double.IsInfinity(Target) OrElse Double.IsNaN(Target) Then Target = 120
                 PanAccountMenu.MaxHeight = 0
-                PanAccountMenu.Opacity = 0
+                PanAccountMenu.Opacity = 1
                 _AccountMenuHeight = 0
-                '卡片跟着长高。MaxHeight 不用属性动画：跑到末尾可能被写成负数（WPF 会抛），
-                '所以自己累加 + clamp，异常也不会冒到动画引擎里。
+                '只做高度展开，不再叠一层整体淡入：
+                '整体 Opacity < 1 时 WPF 会把整棵子树先合成到一张临时图层上，
+                '头像这种像素画在图层里会被重新采样、落在半像素上，
+                '展开过程中看起来就是"头像轻轻偏移了一下"，停下来才回正。
+                '卡片是往上长出来的，靠 ClipToBounds 逐行露出来已经足够自然。
                 AniStart({
-                    AaOpacity(PanAccountMenu, 1, 150, 0, New AniEaseOutFluent(AniEasePower.Weak)),
                     AaDouble(Sub(d As Object)
                                  Try
                                      _AccountMenuHeight = Math.Min(Target, Math.Max(0, _AccountMenuHeight + CDbl(d)))
@@ -3040,7 +3151,6 @@ ExitRefresh:
                 Return
             End If
             AniStart({
-                AaOpacity(PanAccountMenu, -PanAccountMenu.Opacity, 140, 0, New AniEaseInFluent(AniEasePower.Weak)),
                 AaDouble(Sub(d As Object)
                              Try
                                  _AccountMenuHeight = Math.Max(0, _AccountMenuHeight - CDbl(d))
@@ -3075,6 +3185,8 @@ ExitRefresh:
     Private Sub PanAccountMenu_IsVisibleChanged(sender As Object, e As DependencyPropertyChangedEventArgs) Handles PanAccountMenu.IsVisibleChanged
         Dim Shown As Boolean = PanAccountMenu.Visibility = Visibility.Visible
         SetAccountTooltipEnabled(Not Shown)
+        '展开动画只改高度、不改透明度，这里保证任何路径进来都是全不透明
+        If Shown Then PanAccountMenu.Opacity = 1
         '不管从哪条路径收起（点外面、切页面），高度都要归零，否则下次展开会从一个奇怪的起点长
         If Not Shown Then
             PanAccountMenu.MaxHeight = 0
@@ -3765,12 +3877,16 @@ ExitRefresh:
     Private Class AccountRowInfo
         Public Ref As AccountRef
         Public TypeText As String
+        Public IsCurrent As Boolean
         Public OnSelect As Action
         Public OnRemove As Action
     End Class
 
     ''' <summary>
-    ''' 重建账号下拉面板：列出「全版本通用账户池」中所有类型的已保存账号，按最近使用排序。
+    ''' 重建账号下拉面板：只列出「可以切过去」的账号。
+    ''' <para/>当前已登录的账户不再出现在列表里——下拉面板的作用是切换，
+    ''' 而正在用的那个已经在卡片上方显示着，再列一遍既占地方又容易点到自己。
+    ''' 账户池里的记录本身照旧保留，只是不在这个菜单里显示。
     ''' </summary>
     Private Sub RefreshAccountMenu()
         If PanAccountList Is Nothing Then Return
@@ -3780,55 +3896,60 @@ ExitRefresh:
             '没有头像记录的第三方账户会在后台补一次（只补缺的，之后一直用缓存）
             AccountSkinStore.AccountSkinEnsureAll()
             PanAccountList.Children.Clear()
-            Dim CurrentRef = AccountPool.GetVersionAccount()
+            Dim Cur = AccountPool.GetVersionAccount()
             Dim Rows As New List(Of AccountRowInfo)
-            '微软正版
-            Try
-                Dim MsJson As JObject = Settings.Get(Of String)("LoginMsJson").DeserializeJson()
-                If MsJson IsNot Nothing Then
-                    For Each Account In MsJson
-                        Dim Name As String = Account.Key
-                        If IsCurrentAccount(CurrentRef, McLoginType.Ms, Name) Then Continue For
-                        Dim Token As String = If(Account.Value Is Nothing, "", Account.Value.ToString)
-                        Rows.Add(New AccountRowInfo With {.Ref = New AccountRef With {.Type = McLoginType.Ms, .Name = Name},
-                            .TypeText = "正版", .OnSelect = Sub() SwitchMsAccount(Name, Token),
-                            .OnRemove = Sub() RemoveAccount(Name, McLoginType.Ms)})
-                    Next
-                End If
-            Catch ex As Exception
-                Logger.Warn(ex, "读取微软账号列表失败")
-            End Try
-            '离线
-            Dim LegacyNames As New List(Of String)
-            If Settings.Get(Of String)("LoginLegacyName") <> "" Then
-                LegacyNames.AddRange(Settings.Get(Of String)("LoginLegacyName").Split("¨").Where(Function(x) x.Trim <> ""))
-            End If
-            For Each RawName As String In LegacyNames
-                Dim Name As String = RawName.Trim
-                If IsCurrentAccount(CurrentRef, McLoginType.Legacy, Name) Then Continue For
-                Rows.Add(New AccountRowInfo With {.Ref = New AccountRef With {.Type = McLoginType.Legacy, .Name = Name},
-                    .TypeText = "离线", .OnSelect = Sub() SwitchLegacyAccount(Name),
-                    .OnRemove = Sub() RemoveAccount(Name, McLoginType.Legacy)})
+            For Each Ref As AccountRef In AccountPool.GetAllAccounts()
+                Dim Target As AccountRef = Ref
+                '当前已登录的账户不进切换列表
+                If Cur IsNot Nothing AndAlso Cur.Type = Target.Type AndAlso
+                   String.Equals(Cur.Name, Target.Name, StringComparison.OrdinalIgnoreCase) Then Continue For
+                Dim Row As New AccountRowInfo With {.Ref = Target, .IsCurrent = False,
+                                                    .TypeText = AccountPool.TypeDisplay(Target.Type)}
+                Row.OnSelect = BuildSwitchAction(Target)
+                Row.OnRemove = Sub() RemoveAccount(Target.Name, Target.Type)
+                Rows.Add(Row)
             Next
-            '统一通行证 / Authlib-Injector
-            CollectThirdPartyRows(Rows, CurrentRef, "Nide", "统一通行证", McLoginType.Nide)
-            CollectThirdPartyRows(Rows, CurrentRef, "Auth", "第三方登录", McLoginType.Auth)
-            '最近用过的账户排在最前面
-            Dim RowMap As New Dictionary(Of AccountRef, AccountRowInfo)
-            For Each Row As AccountRowInfo In Rows
-                RowMap(Row.Ref) = Row
+            For Each Row In Rows
+                PanAccountList.Children.Add(BuildAccountRow(Row.Ref.Name, Row.TypeText, Row.IsCurrent,
+                    GetPoolAccountSkin(Row.Ref.Type, Row.Ref.Name), Row.OnSelect, Row.OnRemove))
             Next
-            For Each Ref As AccountRef In AccountPool.SortByLastUsed(Rows.Select(Function(R) R.Ref).ToList())
-                Dim Row As AccountRowInfo = Nothing
-                If Not RowMap.TryGetValue(Ref, Row) Then Continue For
-                PanAccountList.Children.Add(BuildAccountRow(Row.Ref.Name, Row.TypeText, GetPoolAccountSkin(Row.Ref.Type, Row.Ref.Name), Row.OnSelect, Row.OnRemove))
-            Next
-            '候选池里没有可切账户时，列表区是空的：那条分割线也别留下
+            '没有可切账户时，列表区是空的：那条分割线也别留下
             If RectAccountMenuDivider IsNot Nothing Then
                 RectAccountMenuDivider.Visibility = If(PanAccountList.Children.Count > 0, Visibility.Visible, Visibility.Collapsed)
             End If
         Catch ex As Exception
             Logger.Error(ex, "刷新账号下拉列表失败")
+        End Try
+    End Sub
+
+    ''' <summary>按账户类型挑切换动作（三种登录方式各走各的）。</summary>
+    Private Function BuildSwitchAction(Ref As AccountRef) As Action
+        Dim Name As String = Ref.Name
+        Select Case Ref.Type
+            Case McLoginType.Ms
+                Dim Token As String = AccountPool.GetMsRefreshToken(Name)
+                Return Sub() SwitchMsAccount(Name, Token)
+            Case McLoginType.Legacy
+                Return Sub() SwitchLegacyAccount(Name)
+            Case McLoginType.Nide
+                Return Sub() SwitchThirdPartyAccount("Nide", Name, AccountPool.GetThirdPartyPass("Nide", Name))
+            Case McLoginType.Auth
+                Return Sub() SwitchThirdPartyAccount("Auth", Name, AccountPool.GetThirdPartyPass("Auth", Name))
+            Case Else
+                Return Nothing
+        End Select
+    End Function
+
+    ''' <summary>供账户池变更通知调用：不管下拉开着还是关着，立刻重建列表。</summary>
+    Public Sub RefreshAccountMenuNow()
+        Try
+            If PanAccountMenu IsNot Nothing AndAlso PanAccountMenu.Visibility = Visibility.Visible Then
+                RefreshAccountMenuAndResize()
+            Else
+                RefreshAccountMenu()
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新账户列表失败")
         End Try
     End Sub
 
@@ -3868,56 +3989,27 @@ ExitRefresh:
         End Try
     End Sub
 
-    ''' <summary>该账户是否就是当前正在使用的账户（版本选中的，或当前登录着的），它不进下拉列表。</summary>
-    Private Function IsCurrentAccount(CurrentRef As AccountRef, Type As McLoginType, Name As String) As Boolean
-        If CurrentRef IsNot Nothing AndAlso CurrentRef.Type = Type AndAlso String.Equals(Name, CurrentRef.Name, StringComparison.OrdinalIgnoreCase) Then Return True
-        '只有「当前登录方式就是这个类型」时，才用本次登录的账户名兜底隐藏。
-        '否则换到离线账户后，同名的第三方账户会被误判成当前账户，直接从列表里消失，
-        '看起来就像那个第三方账户自己变成了离线账户。
-        Try
-            If Settings.Get(Of McLoginType)("LoginType") <> Type Then Return False
-        Catch ex As Exception
-            Return False
-        End Try
-        Return String.Equals(If(Name, "").Trim(), GetSessionName(Type), StringComparison.OrdinalIgnoreCase)
-    End Function
-
-    ''' <summary>收集某一第三方登录方式的账户行。</summary>
-    Private Sub CollectThirdPartyRows(Rows As List(Of AccountRowInfo), CurrentRef As AccountRef, Token As String, TypeText As String, Type As McLoginType)
-        Try
-            Dim Names As New List(Of String), Passs As New List(Of String)
-            If Not Settings.Get(Of String)("Login" & Token & "Email") = "" Then Names.AddRange(Settings.Get(Of String)("Login" & Token & "Email").Split("¨"))
-            If Not Settings.Get(Of String)("Login" & Token & "Pass") = "" Then Passs.AddRange(Settings.Get(Of String)("Login" & Token & "Pass").Split("¨"))
-            For i As Integer = 0 To Names.Count - 1
-                Dim Name As String = Names(i)
-                If Name.Trim = "" Then Continue For
-                If IsCurrentAccount(CurrentRef, Type, Name) Then Continue For
-                Dim Pass As String = If(i < Passs.Count, Passs(i), "")
-                Rows.Add(New AccountRowInfo With {.Ref = New AccountRef With {.Type = Type, .Name = Name}, .TypeText = TypeText,
-                    .OnSelect = Sub() SwitchThirdPartyAccount(Token, Name, Pass), .OnRemove = Sub() RemoveAccount(Name, Type)})
-            Next
-        Catch ex As Exception
-            Logger.Warn(ex, "读取第三方账号列表失败")
-        End Try
-    End Sub
-
     ''' <summary>
     ''' 构建一行账号（头像 + 名字 + 右侧移除按钮）。
+    ''' <paramref name="IsCurrent"/> 为 True 时这一行是「使用中」：名字后面挂一个小标记，
+    ''' 整行不可点、也不显示删除键，避免把正在用的账户误删。
     ''' </summary>
-    Private Function BuildAccountRow(Name As String, TypeText As String, SkinAddress As String, OnSelect As Action, OnRemove As Action) As FrameworkElement
-        Dim Root As New Grid With {.Height = 40, .Margin = New Thickness(0, 1, 0, 1)}
+    Private Function BuildAccountRow(Name As String, TypeText As String, IsCurrent As Boolean,
+                                     SkinAddress As String, OnSelect As Action, OnRemove As Action) As FrameworkElement
+        Dim Root As New Grid With {.Height = 40, .Margin = New Thickness(0, 1, 0, 1),
+                                   .UseLayoutRounding = True, .SnapsToDevicePixels = True}
 
         Dim SelectBtn As New Button With {
             .Style = FindResource("LinkRow"),
             .Height = 40,
             .Padding = New Thickness(8, 0, 8, 0),
             .HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            .Cursor = Cursors.Hand
+            .Cursor = If(IsCurrent, Cursors.Arrow, Cursors.Hand)
         }
         Dim Layout As New Grid
         Layout.ColumnDefinitions.Add(New ColumnDefinition With {.Width = GridLength.Auto})
         Layout.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(1, GridUnitType.Star)})
-        Layout.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(30)})
+        Layout.ColumnDefinitions.Add(New ColumnDefinition With {.Width = GridLength.Auto})
 
         Dim Head As New MySkinHead With {.Width = 28, .Height = 28, .CornerRadius = 7, .VerticalAlignment = VerticalAlignment.Center}
         Head.SetSkin(SkinAddress)
@@ -3935,23 +4027,40 @@ ExitRefresh:
         Grid.SetColumn(Info, 1)
         Layout.Children.Add(Info)
 
+        '「使用中」小标记：放在名字右侧，切换后当场就能看出哪个账户在用
+        If IsCurrent Then
+            Dim Tag As New Border With {
+                .CornerRadius = New CornerRadius(4),
+                .Padding = New Thickness(6, 1, 6, 1),
+                .Margin = New Thickness(8, 0, 2, 0),
+                .VerticalAlignment = VerticalAlignment.Center}
+            Tag.SetResourceReference(Border.BackgroundProperty, "BrushAccentSoft")
+            Dim TagText As New TextBlock With {.Text = "使用中", .FontSize = 10}
+            TagText.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush3")
+            Tag.Child = TagText
+            Grid.SetColumn(Tag, 2)
+            Layout.Children.Add(Tag)
+        End If
+
         SelectBtn.Content = Layout
         SelectBtn.Tag = OnSelect
         AddHandler SelectBtn.Click, AddressOf AccountRow_Click
         Root.Children.Add(SelectBtn)
 
-        Dim RemoveBtn As New MyIconButton With {
-            .Tag = Name,
-            .Height = 22,
-            .Width = 22,
-            .Margin = New Thickness(0, 0, 7, 0),
-            .VerticalAlignment = VerticalAlignment.Center,
-            .HorizontalAlignment = HorizontalAlignment.Right,
-            .Logo = "F1 M 26.9166,22.1667L 37.9999,33.25L 49.0832,22.1668L 53.8332,26.9168L 42.7499,38L 53.8332,49.0834L 49.0833,53.8334L 37.9999,42.75L 26.9166,53.8334L 22.1666,49.0833L 33.25,38L 22.1667,26.9167L 26.9166,22.1667 Z"
-        }
-        RemoveBtn.Tag = OnRemove
-        AddHandler RemoveBtn.Click, AddressOf AccountRemove_Click
-        Root.Children.Add(RemoveBtn)
+        If Not IsCurrent Then
+            Dim RemoveBtn As New MyIconButton With {
+                .Tag = Name,
+                .Height = 22,
+                .Width = 22,
+                .Margin = New Thickness(0, 0, 7, 0),
+                .VerticalAlignment = VerticalAlignment.Center,
+                .HorizontalAlignment = HorizontalAlignment.Right,
+                .Logo = "F1 M 26.9166,22.1667L 37.9999,33.25L 49.0832,22.1668L 53.8332,26.9168L 42.7499,38L 53.8332,49.0834L 49.0833,53.8334L 37.9999,42.75L 26.9166,53.8334L 22.1666,49.0833L 33.25,38L 22.1667,26.9167L 26.9166,22.1667 Z"
+            }
+            RemoveBtn.Tag = OnRemove
+            AddHandler RemoveBtn.Click, AddressOf AccountRemove_Click
+            Root.Children.Add(RemoveBtn)
+        End If
 
         Return Root
     End Function
@@ -4172,37 +4281,95 @@ ExitRefresh:
             Logger.Warn(ex, "保存当前账户头像失败")
         End Try
     End Sub
+    ''' <summary>
+    ''' 切换正版账号。分两条路：
+    ''' <para/>① 这个账户的 Minecraft 令牌还在缓存里且没过期 → 直接把令牌套上去，一次网络请求都不发，
+    ''' 切过去是瞬时的（以前无论什么情况都要重走六次串行请求，所以每次切换都要干等好几秒）；
+    ''' <para/>② 没有可用令牌 → 才走完整登录链路，期间先把界面刷成新账户，不让用户以为没点上。
+    ''' </summary>
     Private Sub SwitchMsAccount(Name As String, Token As String)
-        If String.IsNullOrWhiteSpace(Token) Then
-            Hint("该账号缺少登录令牌，无法切换", HintType.Red)
-            Return
-        End If
-        CloseAccountMenu()
-        SnapshotCurrentAccountSkin() '先把当前账户的头像存好
-        PulseAccountCapsule() '点了就给反馈，不等登录结果
-        AccountPool.SetVersionAccount(New AccountRef With {.Type = McLoginType.Ms, .Name = Name})
+        Try
+            CloseAccountMenu()
+            SnapshotCurrentAccountSkin() '先把当前账户的头像存好
+            PulseAccountCapsule() '点了就给反馈，不等登录结果
+            Dim Ref As New AccountRef With {.Type = McLoginType.Ms, .Name = Name}
+            AccountPool.SetVersionAccount(Ref)
+            '先按「已经切过去了」刷新界面：账户胶囊、列表里的「使用中」、启动按钮立刻变
+            RefreshAccountMenu()
+            RefreshHomeInfo()
+            RefreshLaunchButtonText() '换了账号：别人开的游戏不该再显示「关闭游戏」
+
+            '① 秒切：缓存里有还能用的令牌
+            Dim Cached = MsTokenCache.TryGetToken(Name)
+            If MsTokenCache.IsTokenUsable(Cached) AndAlso Not String.IsNullOrWhiteSpace(Cached.Uuid) Then
+                ApplyMsToken(Name, Cached)
+                RefreshAccountUi()
+                Hint($"已切换到 {Name}", HintType.Green, Key:=AccountSwitchHintKey)
+                '只剩不到 15 分钟：后台悄悄续一次，用户看不到任何等待
+                If Cached.ExpiresAt - GetUnixTimestampUtc() < 15 * 60 Then RefreshMsTokenInBackground(Name, Token)
+                Return
+            End If
+
+            If String.IsNullOrWhiteSpace(Token) Then
+                Hint("该账号缺少登录令牌，无法切换", HintType.Red)
+                Return
+            End If
+
+            '② 老老实实登录
+            RunInNewThread(
+            Sub()
+                Try
+                    McLoginMsLoader.WaitForExit(New McLoginMs With {.OAuthRefreshToken = Token, .UserName = Name}, IsForceRestart:=True)
+                    RunInUi(
+                    Sub()
+                        Try
+                            RefreshAccountMenu()
+                            RefreshHomeInfo()
+                            RefreshLaunchButtonText()
+                            RestartSkinLoader(McLoginType.Ms) '强制刷新新账号皮肤头像
+                            Hint($"已切换到 {Name}", HintType.Green, Key:=AccountSwitchHintKey)
+                        Catch ex As Exception
+                            Logger.Error(ex, "切换正版账号后刷新失败")
+                        End Try
+                    End Sub)
+                Catch ex As Exception
+                    If Not ex.IsCanceled Then
+                        Logger.Error(ex, $"切换正版账号失败（{Name}）", LogBehavior.Toast)
+                    End If
+                End Try
+            End Sub, "Ms Switch Account")
+        Catch ex As Exception
+            Logger.Error(ex, "切换正版账号失败")
+        End Try
+    End Sub
+
+    ''' <summary>把缓存里的令牌套到「当前正版登录」上，不联网。</summary>
+    Private Sub ApplyMsToken(Name As String, E As MsTokenCache.TokenEntry)
+        Try
+            Settings.Set("LoginType", McLoginType.Ms)
+            Settings.Set("CacheMsV2OAuthRefresh", AccountPool.GetMsRefreshToken(Name))
+            Settings.Set("CacheMsV2Access", E.AccessToken)
+            Settings.Set("CacheMsV2Uuid", E.Uuid)
+            Settings.Set("CacheMsV2Name", Name)
+            Settings.Set("CacheMsV2ProfileJson", E.ProfileJson)
+            Settings.Set("CacheMsV2Expires", E.ExpiresAt)
+            RestartSkinLoader(McLoginType.Ms)
+        Catch ex As Exception
+            Logger.Warn(ex, "套用正版令牌失败")
+        End Try
+    End Sub
+
+    ''' <summary>后台续一次正版令牌（快过期时用），失败也不打扰用户。</summary>
+    Private Sub RefreshMsTokenInBackground(Name As String, Token As String)
+        If String.IsNullOrWhiteSpace(Token) Then Return
         RunInNewThread(
         Sub()
             Try
                 McLoginMsLoader.WaitForExit(New McLoginMs With {.OAuthRefreshToken = Token, .UserName = Name}, IsForceRestart:=True)
-                RunInUi(
-                Sub()
-                    Try
-                        FrmLaunchLeft.RefreshPage(False, True)
-                        RefreshHomeInfo()
-                        RefreshLaunchButtonText() '换了账号：别人开的游戏不该再显示「关闭游戏」
-                        SkinMs.Start(IsForceRestart:=True) '强制刷新新账号皮肤头像
-                        Hint($"已切换到 {Name}", HintType.Green, Key:=AccountSwitchHintKey)
-                    Catch ex As Exception
-                        Logger.Error(ex, "切换正版账号后刷新失败")
-                    End Try
-                End Sub)
             Catch ex As Exception
-                If Not ex.IsCanceled Then
-                    Logger.Error(ex, $"切换正版账号失败（{Name}）", LogBehavior.Toast)
-                End If
+                Logger.Warn(ex, $"后台续期正版令牌失败（{Name}）")
             End Try
-        End Sub, "Ms Switch Account")
+        End Sub, "Ms Token Renew")
     End Sub
 
     ''' <summary>
@@ -4214,18 +4381,20 @@ ExitRefresh:
             SnapshotCurrentAccountSkin()
             PulseAccountCapsule() '点了就给反馈
             AccountPool.SetVersionAccount(New AccountRef With {.Type = McLoginType.Legacy, .Name = Name})
-            If ComboName Is Nothing Then Return
-            '离线用户名下拉框不可编辑，只能通过选中列表项来切换
-            ReloadLegacyName(False)
-            Dim FoundItem As Object = Nothing
-            For Each Item In ComboName.Items
-                If Item IsNot Nothing AndAlso String.Equals(Item.ToString(), Name, StringComparison.Ordinal) Then
-                    FoundItem = Item
-                    Exit For
-                End If
-            Next
-            ComboName.SelectedItem = If(FoundItem, Name)
+            If ComboName IsNot Nothing Then
+                '离线用户名下拉框不可编辑，只能通过选中列表项来切换
+                ReloadLegacyName(False)
+                Dim FoundItem As Object = Nothing
+                For Each Item In ComboName.Items
+                    If Item IsNot Nothing AndAlso String.Equals(Item.ToString(), Name, StringComparison.OrdinalIgnoreCase) Then
+                        FoundItem = Item
+                        Exit For
+                    End If
+                Next
+                ComboName.SelectedItem = If(FoundItem, Name)
+            End If
             RestartSkinLoader(McLoginType.Legacy)
+            RefreshAccountMenu() '列表里的「使用中」当场换到这一行
             RefreshHomeInfo()
             RefreshLaunchButtonText() '换了账号：别人开的游戏不该再显示「关闭游戏」
             Hint($"已切换到离线账号 {Name}", HintType.Green, Key:=AccountSwitchHintKey)
@@ -4244,6 +4413,7 @@ ExitRefresh:
             PulseAccountCapsule() '点了就给反馈
             Dim Ref As New AccountRef With {.Type = If(Token = "Nide", McLoginType.Nide, McLoginType.Auth), .Name = Name}
             AccountPool.SetVersionAccount(Ref)
+            RefreshAccountMenu()
             RefreshHomeInfo()
             RefreshLaunchButtonText() '换了账号：别人开的游戏不该再显示「关闭游戏」
 
@@ -4270,21 +4440,20 @@ ExitRefresh:
     End Sub
 
     ''' <summary>
-    ''' 移除账号：与既有删除逻辑使用同一套存储（不另造存储）。
+    ''' 移除账号：存储与删除统一交给 <see cref="AccountPool.Remove"/>（忽略大小写、重复项一并清掉），
+    ''' 这里只负责把登录页上那份列表同步过去，然后重建账户列表。
     ''' </summary>
     Private Sub RemoveAccount(Name As String, Type As McLoginType)
         Try
+            Dim Ref As New AccountRef With {.Type = Type, .Name = Name}
+            If Not AccountPool.Remove(Ref) Then Return
             Select Case Type
                 Case McLoginType.Ms
-                    Dim MsJson As JObject = Settings.Get(Of String)("LoginMsJson").DeserializeJson()
-                    If MsJson IsNot Nothing Then
-                        MsJson.Remove(Name)
-                        Settings.Set("LoginMsJson", MsJson.ToString(Newtonsoft.Json.Formatting.None))
-                    End If
                     If FrmLoginMs IsNot Nothing AndAlso FrmLoginMs.ComboAccounts IsNot Nothing Then
                         Dim Target As Object = Nothing
                         For Each It As Object In FrmLoginMs.ComboAccounts.Items
-                            If TypeOf It Is MyListItem AndAlso CType(It, MyListItem).Title = Name Then
+                            If TypeOf It Is MyListItem AndAlso
+                               String.Equals(CType(It, MyListItem).Title, Name, StringComparison.OrdinalIgnoreCase) Then
                                 Target = It
                                 Exit For
                             End If
@@ -4295,33 +4464,18 @@ ExitRefresh:
                         End If
                     End If
                 Case McLoginType.Legacy
-                    Dim Names As New List(Of String)
-                    Names.AddRange(Settings.Get(Of String)("LoginLegacyName").ToString.Split("¨"))
-                    Names.Remove(Name)
-                    Settings.Set("LoginLegacyName", Names.Join("¨"c))
                     ReloadLegacyName(False)
                 Case Else
-                    Dim Token As String = Type.ToString()
-                    Dim Dict As New Dictionary(Of String, String)
-                    Dim Names As New List(Of String), Passs As New List(Of String)
-                    If Not Settings.Get(Of String)("Login" & Token & "Email") = "" Then Names.AddRange(Settings.Get(Of String)("Login" & Token & "Email").Split("¨"))
-                    If Not Settings.Get(Of String)("Login" & Token & "Pass") = "" Then Passs.AddRange(Settings.Get(Of String)("Login" & Token & "Pass").Split("¨"))
-                    For i As Integer = 0 To Names.Count - 1
-                        Dict.Add(Names(i), If(i < Passs.Count, Passs(i), ""))
-                    Next
-                    Dict.Remove(Name)
-                    Settings.Set("Login" & Token & "Email", Dict.Keys.Join("¨"c))
-                    Settings.Set("Login" & Token & "Pass", Dict.Values.Join("¨"c))
-                    Dim KeyList As New List(Of String)(Dict.Keys)
-                    Dim ValueList As New List(Of String)(Dict.Values)
-                    Select Case Token
-                        Case "Nide"
+                    Dim KeyList = AccountPool.GetThirdPartyNames(Type)
+                    Dim ValueList = KeyList.Select(Function(N) AccountPool.GetThirdPartyPass(Type.ToString(), N)).ToList()
+                    Select Case Type
+                        Case McLoginType.Nide
                             If FrmLoginNide IsNot Nothing AndAlso FrmLoginNide.ComboName IsNot Nothing Then
                                 FrmLoginNide.ComboName.ItemsSource = KeyList
                                 FrmLoginNide.ComboName.Text = If(KeyList.Any, KeyList(0), "")
                                 FrmLoginNide.TextPass.Password = If(ValueList.Any, ValueList(0), "")
                             End If
-                        Case "Auth"
+                        Case McLoginType.Auth
                             If FrmLoginAuth IsNot Nothing AndAlso FrmLoginAuth.ComboName IsNot Nothing Then
                                 FrmLoginAuth.ComboName.ItemsSource = KeyList
                                 FrmLoginAuth.ComboName.Text = If(KeyList.Any, KeyList(0), "")
@@ -4329,11 +4483,6 @@ ExitRefresh:
                             End If
                     End Select
             End Select
-            '若删除的是当前版本选中的账户，则清除版本账户引用
-            Dim Ref = AccountPool.GetVersionAccount()
-            If Ref IsNot Nothing AndAlso Ref.Type = Type AndAlso Ref.Name = Name Then
-                AccountPool.ClearVersionAccount()
-            End If
             RefreshAccountMenuAndResize()
             RefreshHomeInfo()
         Catch ex As Exception
@@ -4351,20 +4500,29 @@ ExitRefresh:
     Private LastCalendarMonth As Date = Date.MinValue
     Private LastSelectedDay As Date = Date.MinValue
     Private ReadOnly CalendarDayCells As New Dictionary(Of Date, Button)
+    ''' <summary>
+    ''' 当前这套日历格子。它不写在 XAML 里，而是由 <see cref="EnsureCalendarPanel"/> 动态创建——
+    ''' 切换月份时要把新旧两套同时放进裁剪容器里滑动，固定控件做不到这一点。
+    ''' </summary>
+    Private PanCalDays As UniformGrid = Nothing
     Private ReadOnly CalendarSelectionTimer As New DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(180)}
     Private CalendarSelectionTimerHooked As Boolean
 
     ''' <summary>刷新「日历」与「游玩洞察」模块。</summary>
     ''' <param name="Force">忽略缓存强制重建（例如实例列表刚加载完，图标要从占位图换成真实图标）。</param>
-    Public Sub RefreshPlayStats(Optional Force As Boolean = False)
+    ''' <param name="SkipDayList">跳过下方「当日游玩」列表的重建（点日期时已经先刷过一次，避免重建两遍闪一下）。</param>
+    Public Sub RefreshPlayStats(Optional Force As Boolean = False, Optional SkipDayList As Boolean = False)
         Try
-            If PanCalDays Is Nothing Then Return
+            '注意不能因为 PanCalDays 为空就直接返回：切换月份动画期间旧容器刚被搬走，
+            '此时它正好是空的，但页面本身是好的。真正的判断是「裁剪容器在不在」。
+            If PanCalSlide Is Nothing Then Return
             Dim V = PlayLogModule.PlayLogVersion
-            If Not Force AndAlso V = LastPlayLogVersion AndAlso DisplayMonth = LastCalendarMonth AndAlso SelectedDay = LastSelectedDay AndAlso PanCalDays.Children.Count > 0 Then Return
+            Dim HasCells As Boolean = PanCalDays IsNot Nothing AndAlso PanCalDays.Children.Count > 0
+            If Not Force AndAlso V = LastPlayLogVersion AndAlso DisplayMonth = LastCalendarMonth AndAlso SelectedDay = LastSelectedDay AndAlso HasCells Then Return
             LastPlayLogVersion = V
             LastCalendarMonth = DisplayMonth
             LastSelectedDay = SelectedDay
-            BuildCalendar()
+            BuildCalendar(SkipDayList)
             BuildInsights()
             '实例列表可能还没加载完，图标先占位；这里开始短周期重试，列表就绪后自动换成真实图标
             EnsureInstanceLogosSettled()
@@ -4388,14 +4546,103 @@ ExitRefresh:
 
     Private Sub BtnCalPrev_Click() Handles BtnCalPrev.Click
         CalendarSelectionTimer.Stop()
-        DisplayMonth = DisplayMonth.AddMonths(-1)
-        RefreshPlayStats()
+        SwitchCalendarMonth(-1)
     End Sub
 
     Private Sub BtnCalNext_Click() Handles BtnCalNext.Click
         CalendarSelectionTimer.Stop()
-        DisplayMonth = DisplayMonth.AddMonths(1)
-        RefreshPlayStats()
+        SwitchCalendarMonth(1)
+    End Sub
+
+    ''' <summary>
+    ''' 切换月份，带左右滑动动画。
+    ''' <paramref name="Direction"/>：-1 上一月、1 下一月。
+    ''' <para/>要的是「翻页」：旧内容往一侧滑走的同时，新内容从另一侧滑进来，
+    ''' 两者在同一段时间里一起动，而不是先淡出、停一下、再淡入。
+    ''' <para/>做法：把旧日历抓成一张快照盖在原位让它滑走，
+    ''' 同时把真日历换成新月份、放到另一侧滑进来。
+    ''' </summary>
+    Private Sub SwitchCalendarMonth(Direction As Integer)
+        Dim Target = If(Direction < 0, DisplayMonth.AddMonths(-1), DisplayMonth.AddMonths(1))
+        Try
+            If AniControlEnabled <> 0 OrElse PanCalSlide Is Nothing OrElse PanCalDays Is Nothing Then
+                DisplayMonth = Target
+                RefreshPlayStats(True)
+                Return
+            End If
+            AniStop("Calendar Month Slide")
+            Dim Snap As FrameworkElement = FreezeCalendarSnapshot(PanCalDays)
+            '下一月（Direction=1）：旧内容往左滑走，新内容从右边进来；上一月反过来。
+            '所以旧内容滑向 -Slide，新内容起点是 +Slide。
+            Dim Slide As Double = Math.Max(60, PanCalClip.ActualWidth) * Direction
+            '真日历换成新月份，先挪到侧边
+            DisplayMonth = Target
+            RefreshPlayStats(True)
+            If PanCalDays Is Nothing Then
+                RemoveCalendarSnapshot(Snap)
+                Return
+            End If
+            PanCalDays.RenderTransform = New TranslateTransform(Slide, 0)
+            Dim Anims As New List(Of AniData)
+            If Snap IsNot Nothing Then
+                Anims.Add(AaTranslateX(Snap, -Slide, 250, , New AniEaseOutFluent(AniEasePower.Middle)))
+            End If
+            Anims.Add(AaTranslateX(PanCalDays, -Slide, 250, , New AniEaseOutFluent(AniEasePower.Middle)))
+            Anims.Add(AaCode(Sub()
+                                 Try
+                                     RemoveCalendarSnapshot(Snap)
+                                     If PanCalDays IsNot Nothing Then
+                                         Dim T = TryCast(PanCalDays.RenderTransform, TranslateTransform)
+                                         If T IsNot Nothing Then T.X = 0
+                                     End If
+                                 Catch ex As Exception
+                                     Logger.Warn(ex, "清理日历切换快照失败")
+                                 End Try
+                             End Sub, 250, True))
+            AniStart(Anims.ToArray(), "Calendar Month Slide")
+        Catch ex As Exception
+            Logger.Warn(ex, "切换日历月份失败")
+            DisplayMonth = Target
+            RefreshPlayStats(True)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 把日历冻结成一张覆盖在原位的快照，用于滑动动画的「上一页」。
+    ''' <para/>必须用 RenderTargetBitmap 真正抓一份像素：VisualBrush 是「活的」，
+    ''' 源控件内容一变它也跟着变，而我们紧接着就要重建同一个控件。
+    ''' </summary>
+    Private Function FreezeCalendarSnapshot(Source As FrameworkElement) As FrameworkElement
+        Try
+            If Source Is Nothing OrElse PanCalSlide Is Nothing Then Return Nothing
+            Dim W As Double = Source.ActualWidth
+            Dim H As Double = Source.ActualHeight
+            If W < 1 OrElse H < 1 Then Return Nothing
+            Dim Bmp As New RenderTargetBitmap(CInt(W), CInt(H), 96, 96, PixelFormats.Pbgra32)
+            Bmp.Render(Source)
+            Bmp.Freeze()
+            Dim Overlay As New Border With {
+                .Width = W, .Height = H,
+                .HorizontalAlignment = HorizontalAlignment.Left,
+                .VerticalAlignment = VerticalAlignment.Top,
+                .IsHitTestVisible = False,
+                .RenderTransform = New TranslateTransform(0, 0),
+                .Background = New ImageBrush(Bmp) With {.Stretch = Stretch.None, .AlignmentX = AlignmentX.Left, .AlignmentY = AlignmentY.Top}
+            }
+            PanCalSlide.Children.Add(Overlay)
+            Return Overlay
+        Catch ex As Exception
+            Logger.Warn(ex, "创建日历快照失败")
+            Return Nothing
+        End Try
+    End Function
+
+    Private Sub RemoveCalendarSnapshot(Overlay As FrameworkElement)
+        Try
+            If Overlay Is Nothing OrElse PanCalSlide Is Nothing Then Return
+            PanCalSlide.Children.Remove(Overlay)
+        Catch
+        End Try
     End Sub
 
     ''' <summary>日期选中时先让旧边框淡出、新边框缩放淡入，再重建日历内容。</summary>
@@ -4419,6 +4666,15 @@ ExitRefresh:
         If OldCell IsNot Nothing Then AnimateCalendarRing(OldCell, False)
         AnimateCalendarRing(NewCell, True)
 
+        '下方「当日游玩」立刻换成新的一天。
+        '以前这一步是在 180ms 的日历重建计时器里一起做的，看着就是「点了日期，下面过一会才变」；
+        '列表只依赖选中日期和已有的游玩记录（LoadSessions 有缓存），当场刷一遍没有代价。
+        Try
+            BuildDayList(PlayLogModule.LoadSessions())
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新当日游玩列表失败")
+        End Try
+
         If Not CalendarSelectionTimerHooked Then
             AddHandler CalendarSelectionTimer.Tick, AddressOf CalendarSelectionTimer_Tick
             CalendarSelectionTimerHooked = True
@@ -4429,7 +4685,8 @@ ExitRefresh:
 
     Private Sub CalendarSelectionTimer_Tick()
         CalendarSelectionTimer.Stop()
-        RefreshPlayStats(Force:=True)
+        '列表已经刷过了，这里只补日历格子的选中态重建
+        RefreshPlayStats(Force:=True, SkipDayList:=True)
     End Sub
 
     ''' <summary>点击后立刻把新日期按钮的描边切到选中样式；稍后重建时会再按正式状态生成。</summary>
@@ -4527,8 +4784,28 @@ ExitRefresh:
         Return Colors.Green
     End Function
 
-    Private Sub BuildCalendar()
+    ''' <summary>
+    ''' 取得当前要用的日历格子容器；没有就新建一个挂进 PanCalSlide。
+    ''' <para/>PanCalSlide 里同一时刻可能有两套格子（切换月份动画中新旧并排），
+    ''' 这里返回的是「当前这套」——最后加进去的那个。
+    ''' </summary>
+    Private Function EnsureCalendarPanel() As UniformGrid
+        If PanCalDays IsNot Nothing AndAlso PanCalDays.Parent Is PanCalSlide Then Return PanCalDays
+        Dim Grid As New UniformGrid With {.Rows = 6, .Columns = 7, .RenderTransform = New TranslateTransform(0, 0)}
+        PanCalDays = Grid
+        PanCalSlide.Children.Add(Grid)
+        Return Grid
+    End Function
+
+    Private Sub BuildCalendar(Optional SkipDayList As Boolean = False)
         LabCalMonth.Text = DisplayMonth.ToString("yyyy年M月")
+        '日历格子是动态建的：切换月份时要把新旧两套同时放进裁剪容器里滑动，
+        '所以不能固定写在 XAML 里，得能随时换一个新的 UniformGrid。
+        If PanCalSlide Is Nothing Then Return
+        Dim Grid As UniformGrid = EnsureCalendarPanel()
+        Grid.Children.Clear()
+        Grid.RenderTransform = New TranslateTransform(0, 0)
+        Grid.Opacity = 1
         '星期表头
         PanCalWeek.Children.Clear()
         For Each W As String In {"一", "二", "三", "四", "五", "六", "日"}
@@ -4549,12 +4826,12 @@ ExitRefresh:
         Dim Accent = GetAccentColor()
         '样式只查一次：42 个格子各查一遍资源字典没有意义
         Dim CellStyle As Style = TryCast(FindResource("CalDayCell"), Style)
-        PanCalDays.Children.Clear()
+        Grid.Children.Clear()
         CalendarDayCells.Clear()
         For i As Integer = 0 To 41
             Dim D = FirstDay.AddDays(i)
             If D.Month <> DisplayMonth.Month Then
-                PanCalDays.Children.Add(New Border With {.Height = 34, .Margin = New Thickness(2), .Background = Nothing})
+                Grid.Children.Add(New Border With {.Height = 34, .Margin = New Thickness(2), .Background = Nothing})
                 Continue For
             End If
             Dim Minutes As Integer = If(DayMinutes.ContainsKey(D.Ticks), DayMinutes(D.Ticks), 0)
@@ -4602,9 +4879,9 @@ ExitRefresh:
             Dim DayDate = D
             AddHandler Cell.Click, Sub() SelectDay(DayDate)
             CalendarDayCells(DayDate) = Cell
-            PanCalDays.Children.Add(Cell)
+            Grid.Children.Add(Cell)
         Next
-        BuildDayList(Sessions)
+        If Not SkipDayList Then BuildDayList(Sessions)
     End Sub
 
     Private Sub BuildDayList(Sessions As List(Of PlayLogModule.PlaySession))

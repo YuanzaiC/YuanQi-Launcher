@@ -20,8 +20,35 @@ Public Class PageOtherDownload
         If IsLoaded Then Return
         IsLoaded = True
         If String.IsNullOrWhiteSpace(TextFolder.Text) Then TextFolder.Text = DefaultFolder()
+        '恢复上次选的下载方式，并挂上保存：以后每次选完都记住
+        LoadDownloadMode()
+        AddHandler ComboMode.SelectionChanged, AddressOf ComboMode_SelectionChanged
         '入场动画：卡片依次淡入
         AniStart(AaStack(PanMain, 130, 45), "PageOtherDownload Enter", True)
+    End Sub
+
+    ''' <summary>
+    ''' 下载方式的下拉框选项下标 ↔ 设置值。
+    ''' <para/>0 = 单线程、1 = 4 段、2 = 8 段。
+    ''' </summary>
+    Private Sub LoadDownloadMode()
+        Try
+            Dim Saved As Integer = Settings.Get(Of Integer)("ToolDownloadCustomMode")
+            If Saved < 0 OrElse Saved >= ComboMode.Items.Count Then Saved = 0
+            ComboMode.SelectedIndex = Saved
+        Catch ex As Exception
+            Logger.Warn(ex, "恢复下载方式失败")
+            ComboMode.SelectedIndex = 0
+        End Try
+    End Sub
+
+    Private Sub ComboMode_SelectionChanged(sender As Object, e As SelectionChangedEventArgs)
+        Try
+            If ComboMode.SelectedIndex < 0 Then Return
+            Settings.Set("ToolDownloadCustomMode", ComboMode.SelectedIndex)
+        Catch ex As Exception
+            Logger.Warn(ex, "保存下载方式失败")
+        End Try
     End Sub
 
     ''' <summary>默认保存目录：启动器目录下的 Downloads。</summary>

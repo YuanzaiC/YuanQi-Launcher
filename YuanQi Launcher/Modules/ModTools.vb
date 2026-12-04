@@ -506,14 +506,22 @@ Public Module ModTools
             If Not Settings.Get(Of Boolean)("UiAutoCheckUpdate") Then Return
             RunInNewThread(
             Sub()
-                Thread.Sleep(8000) '错开启动高峰
-                '教程、开屏动画期间不弹更新提示，免得抢镜
+                '尽早开始：请求本身在后台线程，不会拖慢启动。
+                '以前这里固定睡 8 秒再查，加上网络往返，有更新要等十几秒才弹，用户早就干别的去了。
+                Thread.Sleep(1200)
+                '教程期间不弹更新提示，免得抢镜
                 Dim Waited As Integer = 0
                 Do While ModGuide.IsRunning AndAlso Waited < 60000
                     Thread.Sleep(500)
                     Waited += 500
                 Loop
                 If ModGuide.IsRunning Then Return
+                '等窗口和开屏动画收尾再弹（最多等 6 秒）：既不抢镜，也不会像以前那样干等
+                Dim SettleWaited As Integer = 0
+                Do While FrmMain IsNot Nothing AndAlso Not FrmMain.IsStartupSettled AndAlso SettleWaited < 6000
+                    Thread.Sleep(120)
+                    SettleWaited += 120
+                Loop
                 CheckLauncherUpdate(True)
             End Sub, "Auto Update Check", ThreadPriority.BelowNormal)
         Catch ex As Exception

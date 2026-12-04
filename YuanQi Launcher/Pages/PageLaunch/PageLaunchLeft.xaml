@@ -574,7 +574,10 @@
                                         </StackPanel>
                                     </Grid>
                                     <UniformGrid x:Name="PanCalWeek" Rows="1" Columns="7" Margin="0,2,0,0" />
-                                    <UniformGrid x:Name="PanCalDays" Rows="6" Columns="7" Margin="0,2,0,0" />
+                                    <!-- 日历格子：外面套一层裁剪容器，切换月份时新旧两套同时滑动 -->
+                                    <Grid x:Name="PanCalClip" Margin="0,2,0,0" ClipToBounds="True">
+                                        <Grid x:Name="PanCalSlide" />
+                                    </Grid>
                                     <Border Height="1" Background="{DynamicResource BrushBorder}" Margin="2,9,2,6" />
                                     <TextBlock x:Name="LabCalDayTitle" Text="今天你游玩了：" FontSize="12.5" FontWeight="SemiBold" Margin="2,0,0,4" />
                                     <!-- 固定高度：一次只露出一行；有多个版本时用滚轮上下翻；没有记录时也保持同样高度 -->

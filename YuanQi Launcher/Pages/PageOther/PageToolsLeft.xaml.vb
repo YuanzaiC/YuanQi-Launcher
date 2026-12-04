@@ -8,7 +8,7 @@
         ItemColorText.Checked = True
     End Sub
 
-    Private Sub PageCheck(sender As FrameworkElement, e As RouteEventArgs) Handles ItemMore.Check, ItemColorText.Check, ItemOreGuide.Check, ItemGameStats.Check, ItemCommandQuery.Check, ItemDownload.Check
+    Private Sub PageCheck(sender As FrameworkElement, e As RouteEventArgs) Handles ItemMore.Check, ItemColorText.Check, ItemOreGuide.Check, ItemGameStats.Check, ItemCommandQuery.Check, ItemBrewingGuide.Check, ItemDownload.Check
         If sender.Tag IsNot Nothing Then PageChange(Val(sender.Tag))
     End Sub
 
@@ -18,7 +18,8 @@
         Select Case ID
             Case FormMain.PageSubType.OtherTools, FormMain.PageSubType.OtherColorText,
                  FormMain.PageSubType.OtherOreGuide, FormMain.PageSubType.OtherGameStats,
-                 FormMain.PageSubType.OtherCommandQuery, FormMain.PageSubType.OtherDownload
+                 FormMain.PageSubType.OtherCommandQuery, FormMain.PageSubType.OtherBrewingGuide,
+                 FormMain.PageSubType.OtherDownload
             Case Else
                 Return
         End Select
@@ -35,6 +36,8 @@
                 ItemGameStats.Checked = True
             Case FormMain.PageSubType.OtherCommandQuery
                 ItemCommandQuery.Checked = True
+            Case FormMain.PageSubType.OtherBrewingGuide
+                ItemBrewingGuide.Checked = True
             Case FormMain.PageSubType.OtherDownload
                 ItemDownload.Checked = True
         End Select
@@ -58,6 +61,9 @@
             Case FormMain.PageSubType.OtherCommandQuery
                 If FrmCommandQuery Is Nothing Then FrmCommandQuery = New PageCommandQuery
                 Return FrmCommandQuery
+            Case FormMain.PageSubType.OtherBrewingGuide
+                If FrmBrewingGuide Is Nothing Then FrmBrewingGuide = New PageBrewingGuide
+                Return FrmBrewingGuide
             Case FormMain.PageSubType.OtherDownload
                 If FrmOtherDownload Is Nothing Then FrmOtherDownload = New PageOtherDownload
                 Return FrmOtherDownload
@@ -83,18 +89,18 @@
         AniStop("FrmMain PageChangeRight")
         If Target.Parent IsNot Nothing Then Target.SetValue(ContentPresenter.ContentProperty, Nothing)
         FrmMain.PageRight = Target
+        '整页的淡出 / 淡入由 MyPageRight 的 TriggerExitAnimation / TriggerEnterAnimation 统一负责
         CType(FrmMain.PanMainRight.Child, MyPageRight).PageOnExit()
         AniStart({
-                         AaCode(Sub()
-                                    CType(FrmMain.PanMainRight.Child, MyPageRight).PageOnForceExit()
-                                    FrmMain.PanMainRight.Child = FrmMain.PageRight
-                                    FrmMain.PageRight.Opacity = 0
-                                End Sub, 130),
-                         AaCode(Sub()
-                                    FrmMain.PageRight.Opacity = 1
-                                    FrmMain.PageRight.PageOnEnter()
-                                End Sub, 30, True)
+                     AaCode(Sub()
+                                CType(FrmMain.PanMainRight.Child, MyPageRight).PageOnForceExit()
+                                FrmMain.PanMainRight.Child = FrmMain.PageRight
+                                FrmMain.PageRight.Opacity = 0
+                            End Sub, 130),
+                     AaCode(Sub()
+                                FrmMain.PageRight.Opacity = 1
+                                FrmMain.PageRight.PageOnEnter()
+                            End Sub, 30, True)
                  }, "PageLeft PageChange")
     End Sub
-
 End Class

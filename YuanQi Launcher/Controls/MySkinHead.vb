@@ -26,6 +26,10 @@ Public Class MySkinHead
         Width = 44
         Height = 44
         ClipToBounds = True
+        '皮肤是像素画：整块控件按整像素对齐，否则父容器尺寸一变（比如账户下拉在长高）
+        '圆角裁切就会落在半个像素上，头像看起来会轻轻偏移一下。
+        UseLayoutRounding = True
+        SnapsToDevicePixels = True
         RenderOptions.SetBitmapScalingMode(ImgFace, BitmapScalingMode.NearestNeighbor)
         RenderOptions.SetBitmapScalingMode(ImgHat, BitmapScalingMode.NearestNeighbor)
         Children.Add(ImgFace)
@@ -35,7 +39,10 @@ Public Class MySkinHead
 
     Private Sub UpdateClip() Handles Me.SizeChanged
         If ActualWidth <= 0 OrElse ActualHeight <= 0 Then Return
-        Clip = New RectangleGeometry(New Rect(0, 0, ActualWidth, ActualHeight), _CornerRadius, _CornerRadius)
+        '裁切矩形按取整后的尺寸算，和 UseLayoutRounding 的排布结果保持一致
+        Dim W As Double = Math.Round(ActualWidth)
+        Dim H As Double = Math.Round(ActualHeight)
+        Clip = New RectangleGeometry(New Rect(0, 0, W, H), _CornerRadius, _CornerRadius)
     End Sub
 
     ''' <summary>
@@ -46,6 +53,29 @@ Public Class MySkinHead
     Public Sub SetSkin(Address As String)
         SetSkinInternal(Address, 0)
     End Sub
+
+    ''' <summary>
+    ''' 已解码头像缓存：脸一层、帽子一层。
+    ''' <para/>
+    ''' 账户下拉每次展开都会把所有行重建一遍，以前每个 MySkinHead 都要重新解码 PNG 再裁两张图。
+    ''' 解码期间头像先是空的 / 默认皮肤，解码完再跳成真实皮肤——看起来就是"头像偏移/闪了一下"。
+    ''' 同一张皮肤只解码一次，重建行时直接复用同一份 BitmapSource，像素完全一致。
+    ''' 缓存键带上文件的修改时间与长度，皮肤文件被替换后会自动失效。
+    ''' </summary>
+    Private Shared ReadOnly HeadCache As New Dictionary(Of String, Tuple(Of ImageSource, ImageSource))
+
+    ''' <summary>缓存键：本地文件带修改时间与长度，pack:// 内置资源直接用地址。</summary>
+    Private Shared Function HeadCacheKey(Address As String) As String
+        Try
+            If String.IsNullOrWhiteSpace(Address) Then Return Nothing
+            If Address.StartsWithF("pack:") Then Return Address
+            Dim Fi As New IO.FileInfo(Address)
+            If Not Fi.Exists Then Return Nothing
+            Return Address & "|" & Fi.LastWriteTimeUtc.Ticks.ToString() & "|" & Fi.Length.ToString()
+        Catch ex As Exception
+            Return Nothing
+        End Try
+    End Function
 
     Private Sub SetSkinInternal(Address As String, RetryLevel As Integer)
         Dim Original As String = Address
@@ -59,13 +89,31 @@ Public Class MySkinHead
                 Logger.Warn($"皮肤头像文件不存在，改用默认头像：{Address}")
                 Address = PathImage & "Skins/Steve.png"
             End If
+            Dim Key As String = HeadCacheKey(Address)
+            If Key IsNot Nothing Then
+                Dim Cached As Tuple(Of ImageSource, ImageSource) = Nothing
+                SyncLock HeadCache
+                    If Not HeadCache.TryGetValue(Key, Cached) Then Cached = Nothing
+                End SyncLock
+                If Cached IsNot Nothing Then
+                    ImgFace.Source = Cached.Item1
+                    ImgHat.Source = Cached.Item2
+                    Return
+                End If
+            End If
             Dim Bmp As New MyBitmap(Address)
             Dim Scale As Integer = Math.Max(1, CInt(Math.Floor(Bmp.Pic.Width / 64.0)))
-            ImgFace.Source = Bmp.Clip(8 * Scale, 8 * Scale, 8 * Scale, 8 * Scale)
+            Dim FaceSource As ImageSource = Bmp.Clip(8 * Scale, 8 * Scale, 8 * Scale, 8 * Scale)
+            Dim HatSource As ImageSource = Nothing
             If Bmp.Pic.Width >= 64 * Scale AndAlso Bmp.Pic.Height >= 64 * Scale Then
-                ImgHat.Source = Bmp.Clip(40 * Scale, 8 * Scale, 8 * Scale, 8 * Scale)
-            Else
-                ImgHat.Source = Nothing
+                HatSource = Bmp.Clip(40 * Scale, 8 * Scale, 8 * Scale, 8 * Scale)
+            End If
+            ImgFace.Source = FaceSource
+            ImgHat.Source = HatSource
+            If Key IsNot Nothing Then
+                SyncLock HeadCache
+                    HeadCache(Key) = Tuple.Create(FaceSource, HatSource)
+                End SyncLock
             End If
         Catch ex As Exception
             If RetryLevel = 0 AndAlso Not String.IsNullOrWhiteSpace(Original) Then

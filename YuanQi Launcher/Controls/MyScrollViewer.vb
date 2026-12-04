@@ -1,4 +1,4 @@
-﻿Public Class MyScrollViewer
+Public Class MyScrollViewer
     Inherits ScrollViewer
 
     Public Property DeltaMult As Double = 1
@@ -23,13 +23,47 @@
         AniStart(
             AaDouble(
             Sub(AnimDelta As Double)
-                RealOffset = (RealOffset + AnimDelta).Clamp(0, ExtentHeight - ActualHeight)
+                '滚动结束位置必须落在整设备像素上：账户头像这类像素画用 NearestNeighbor 采样，
+                '内容只要停在半个像素上，头像在滚动过程和停下之后都会看起来"轻轻抖一下"。
+                RealOffset = SnapToDevicePixel((RealOffset + AnimDelta).Clamp(0, ExtentHeight - ActualHeight))
                 ScrollToVerticalOffset(RealOffset)
             End Sub, Delta * DeltaMult, 300,, New AniEaseOutFluent(6)))
     End Sub
+
+    ''' <summary>把滚动偏移对齐到整设备像素（150% 缩放时 1 DIP = 1.5 像素，所以要按 DPI 取整）。</summary>
+    Private Function SnapToDevicePixel(Value As Double) As Double
+        Try
+            Dim Scale As Double = VisualTreeHelper.GetDpi(Me).DpiScaleY
+            If Scale <= 0.01 Then Return Math.Round(Value)
+            Return Math.Round(Value * Scale) / Scale
+        Catch ex As Exception
+            Return Math.Round(Value)
+        End Try
+    End Function
     Private Sub MyScrollViewer_ScrollChanged(sender As Object, e As ScrollChangedEventArgs) Handles Me.ScrollChanged
         RealOffset = VerticalOffset
+        '拖滚动条 / 键盘 / 触摸这些不经过滚轮动画的路径也把停下位置吸附到整设备像素，
+        '否则内容会长期停在半个像素上，像素画头像看起来一直是"歪的"。
+        If Not _SnappingOffset Then SnapRestOffset()
         If FrmMain IsNot Nothing AndAlso (e.VerticalChange OrElse e.ViewportHeightChange) Then FrmMain.BtnExtraBack.ShowRefresh()
+    End Sub
+
+    ''' <summary>正在做吸附回写：避免 ScrollToVerticalOffset 再次触发 ScrollChanged 形成递归。</summary>
+    Private _SnappingOffset As Boolean = False
+
+    ''' <summary>把当前滚动位置吸附到整设备像素。</summary>
+    Private Sub SnapRestOffset()
+        Try
+            If ScrollableHeight <= 0 Then Return
+            Dim Current As Double = VerticalOffset
+            Dim Snapped As Double = SnapToDevicePixel(Current)
+            If Math.Abs(Snapped - Current) <= 0.01 Then Return
+            _SnappingOffset = True
+            ScrollToVerticalOffset(Snapped)
+        Catch ex As Exception
+        Finally
+            _SnappingOffset = False
+        End Try
     End Sub
     Private Sub MyScrollViewer_IsVisibleChanged(sender As Object, e As DependencyPropertyChangedEventArgs) Handles Me.IsVisibleChanged
         FrmMain.BtnExtraBack.ShowRefresh()

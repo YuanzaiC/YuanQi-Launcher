@@ -168,6 +168,16 @@ Public Class MyCard
     ''' 是否启用高度改变动画。
     ''' </summary>
     Public Property UseAnimation As Boolean = True
+
+    ''' <summary>
+    ''' 高度变形的时长（毫秒），默认 150：快而干脆，适合绝大多数清单类卡片。
+    ''' <para/>需要更柔和的场合（例如联机页那张会在几种形态之间切换的大卡片）可以单独调大，
+    ''' 只影响这一张卡片，不会牵动其它页面。
+    ''' </summary>
+    Public Property MorphTime As Integer = 150
+
+    ''' <summary>高度变形的缓动函数。Nothing 表示沿用默认的强缓出。</summary>
+    Public Property MorphEase As AniEase = Nothing
     Private IsHeightAnimating As Boolean = False
     Private ActualUsedHeight As Double '回滚实际高度（例如 NaN）
     Private Sub MySizeChanged(sender As Object, e As SizeChangedEventArgs) Handles Me.SizeChanged
@@ -184,8 +194,10 @@ Public Class MyCard
         Dim AbsDelta = Math.Abs(Delta)
 
         If AbsDelta <= 800 Then
-            '短距离，直接使用 150ms 的缓动动画
-            AnimList.Add(AaHeight(Me, Delta, 150,, New AniEaseOutFluent(AniEasePower.ExtraStrong)))
+            '短距离：默认 150ms 强缓出；卡片单独指定了时长 / 缓动时按指定值走（可以做得更柔和）
+            Dim ShortTime As Integer = If(MorphTime > 0, MorphTime, 150)
+            Dim ShortEase As AniEase = If(MorphEase, New AniEaseOutFluent(AniEasePower.ExtraStrong))
+            AnimList.Add(AaHeight(Me, Delta, ShortTime,, ShortEase))
         Else
             Dim EaseLength As Integer, EaseTime As Integer
             Dim InitSpeed As Integer '到达缓动区前的初速度

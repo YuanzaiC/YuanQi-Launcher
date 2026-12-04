@@ -53,9 +53,11 @@ Public Class SettingService
 
     ''' <summary>
     ''' 当控件对应的设置改变时，将内容保存到设置中。
+    ''' <para/><paramref name="Force"/> 为 True 时无视动画开关强制保存：
+    ''' 用户在拖动条松手那一刻的选择必须落盘，不能因为「正在播动画」被静默丢掉。
     ''' </summary>
-    Public Shared Sub SaveSetting(sender As Object)
-        If AniControlEnabled <> 0 Then Return
+    Public Shared Sub SaveSetting(sender As Object, Optional Force As Boolean = False)
+        If Not Force AndAlso AniControlEnabled <> 0 Then Return
         If TypeOf sender IsNot ISettingControl Then Return
         Dim Key = GetKey(sender)
         If Key Is Nothing Then Return

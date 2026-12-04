@@ -534,6 +534,33 @@ NextInner:
             }
             McLaunchLog("无需登录，AccessToken 尚未过期")
             SaveMsAccount(Input.UserName, Settings.Get(Of String)("CacheMsV2OAuthRefresh"))
+            '顺手补一份「按账户」的令牌缓存：以前这里不写，于是全局缓存一过期、
+            '或者用户切到别的账户再切回来，就得整条链重走一遍（六次跨境请求）。
+            MsTokenCache.SaveToken(Input.UserName, Settings.Get(Of String)("CacheMsV2Access"),
+                                   ExpiresAt, Settings.Get(Of String)("CacheMsV2Uuid"),
+                                   Settings.Get(Of String)("CacheMsV2ProfileJson"), True)
+            RegisterMsAccount(Input.UserName, Settings.Get(Of String)("CacheMsV2OAuthRefresh"))
+            GoTo SkipLogin
+        End If
+        '按账户的令牌缓存：切换账户时走这条，只要令牌还没过期就直接复用，
+        '一次网络请求都不发（以前每次切换都要重走六次串行请求，好几秒的干等）
+        Dim CachedToken = MsTokenCache.TryGetToken(Input.UserName)
+        If MsTokenCache.IsTokenUsable(CachedToken) AndAlso Not String.IsNullOrWhiteSpace(CachedToken.Uuid) Then
+            McLaunchLog("无需登录，直接复用该账户缓存的 AccessToken")
+            ExpiresAt = CachedToken.ExpiresAt
+            '档案 JSON 缺了就用全局缓存顶上：启动参数要靠它拼，缺了会启动失败
+            Dim CachedProfile As String = CachedToken.ProfileJson
+            If String.IsNullOrWhiteSpace(CachedProfile) Then CachedProfile = Settings.Get(Of String)("CacheMsV2ProfileJson")
+            Dim CachedRefresh As String = AccountPool.GetMsRefreshToken(Input.UserName)
+            '令牌为空时传 Nothing，否则会把全局缓存里的 RefreshToken 抹成空串，下次就只能重新登录
+            ApplyMsLoginResult(Input.UserName, CachedToken.AccessToken, CachedToken.ExpiresAt,
+                               CachedToken.Uuid, CachedProfile, If(String.IsNullOrWhiteSpace(CachedRefresh), Nothing, CachedRefresh))
+            Data.Output = New McLoginResult With {
+                .Name = Input.UserName, .Type = "Microsoft",
+                .AccessToken = CachedToken.AccessToken,
+                .Uuid = CachedToken.Uuid,
+                .ClientToken = CachedToken.Uuid,
+                .ProfileJson = CachedProfile}
             RegisterMsAccount(Input.UserName, Settings.Get(Of String)("CacheMsV2OAuthRefresh"))
             GoTo SkipLogin
         End If
@@ -563,19 +590,20 @@ Relogin:
         ExpiresAt = LoginResult.ExpiresAt
         Data.Progress = 0.7
         If Data.IsCanceled Then Throw New OperationCanceledException
+        '步骤 5（拥有权校验）与步骤 6（取玩家档案）互不依赖：同时发出去，省掉一个网络来回
+        Dim ProfileTask = System.Threading.Tasks.Task.Run(Function() MsLoginStep6(LoginResult.AccessToken))
         MsLoginStep5(LoginResult.AccessToken)
         Data.Progress = 0.85
         If Data.IsCanceled Then Throw New OperationCanceledException
-        Dim Result = MsLoginStep6(LoginResult.AccessToken)
+        'GetAwaiter().GetResult() 抛的是原始异常（不是 AggregateException），与原来串行的行为一致
+        Dim Result = ProfileTask.GetAwaiter().GetResult()
         Data.Progress = 0.98
         '输出登录结果
         Settings.Set("CacheMsV2OAuthRefresh", OAuthRefreshToken)
-        Settings.Set("CacheMsV2Access", LoginResult.AccessToken)
-        Settings.Set("CacheMsV2Uuid", Result.UUID)
-        Settings.Set("CacheMsV2Name", Result.UserName)
-        Settings.Set("CacheMsV2ProfileJson", Result.ProfileJson)
-        Settings.Set("CacheMsV2Expires", LoginResult.ExpiresAt)
+        ApplyMsLoginResult(Result.UserName, LoginResult.AccessToken, LoginResult.ExpiresAt, Result.UUID, Result.ProfileJson)
         SaveMsAccount(Result.UserName, OAuthRefreshToken, Input.UserName)
+        '按账户缓存一份令牌：下次再切回这个账户就不用重走整套流程
+        MsTokenCache.SaveToken(Result.UserName, LoginResult.AccessToken, LoginResult.ExpiresAt, Result.UUID, Result.ProfileJson, True)
         Data.Output = New McLoginResult With {.AccessToken = LoginResult.AccessToken, .Name = Result.UserName, .Uuid = Result.UUID, .Type = "Microsoft", .ClientToken = Result.UUID, .ProfileJson = Result.ProfileJson}
         '账户登记只在这一处做：启动游戏、登录页、账户卡片「创建账号」三条入口最后都汇到这里，
         '所以不存在「某个入口登录成功却没入池」的情况
@@ -619,20 +647,43 @@ SkipLogin:
     End Function
 
     ''' <summary>
+    ''' 把一份有效的 Minecraft 令牌落到全局缓存设置上（启动参数、皮肤、账户卡片都读这几项）。
+    ''' </summary>
+    Private Sub ApplyMsLoginResult(UserName As String, Access As String, ExpiresAt As Long,
+                                   Uuid As String, ProfileJson As String, Optional Refresh As String = Nothing)
+        Settings.Set("CacheMsV2Access", Access)
+        Settings.Set("CacheMsV2Uuid", Uuid)
+        Settings.Set("CacheMsV2Name", UserName)
+        Settings.Set("CacheMsV2ProfileJson", ProfileJson)
+        Settings.Set("CacheMsV2Expires", ExpiresAt)
+        'RefreshToken 必须和账户对上：缓存路径下这个全局值可能还停在别的账户上
+        If Refresh IsNot Nothing Then Settings.Set("CacheMsV2OAuthRefresh", Refresh)
+    End Sub
+
+    ''' <summary>
     ''' 把微软账户写进账户池（LoginMsJson：角色名 → OAuth RefreshToken）。
     ''' <paramref name="OldName"/> 是本次登录前用的名字：玩家改名后要把旧名字清掉。
+    ''' <para/>只有「真的改名了」才删旧键：以前用 Ordinal 比较，玩家名大小写一变
+    ''' （Steve → steve）就会先删掉旧键、再写一个新键，看起来像账户被吞了又冒出一个新的。
     ''' </summary>
     Private Sub SaveMsAccount(UserName As String, RefreshToken As String, Optional OldName As String = "")
         Try
             UserName = If(UserName, "").Trim()
             If UserName = "" Then Return
-            Dim MsJson As JObject = Settings.Get(Of String)("LoginMsJson").DeserializeJson()
-            If MsJson Is Nothing Then MsJson = New JObject
-            If OldName IsNot Nothing AndAlso OldName.Trim <> "" AndAlso Not String.Equals(OldName.Trim(), UserName, StringComparison.Ordinal) Then
-                MsJson.Remove(OldName.Trim())
-            End If
-            If RefreshToken IsNot Nothing AndAlso RefreshToken.Trim <> "" Then MsJson(UserName) = RefreshToken.Trim()
-            Settings.Set("LoginMsJson", MsJson.ToString(Newtonsoft.Json.Formatting.None))
+            SyncLock AccountPool.MsJsonSync
+                Dim MsJson As JObject = Settings.Get(Of String)("LoginMsJson").DeserializeJson()
+                If MsJson Is Nothing Then MsJson = New JObject
+                Dim Old As String = If(OldName, "").Trim()
+                If Old <> "" AndAlso Not String.Equals(Old, UserName, StringComparison.OrdinalIgnoreCase) Then
+                    '大小写不同不算改名：把旧写法换成新写法，而不是删了重建
+                    For Each P As JProperty In MsJson.Properties().ToList()
+                        If String.Equals(P.Name, Old, StringComparison.OrdinalIgnoreCase) Then MsJson.Remove(P.Name)
+                    Next
+                    MsTokenCache.RenameToken(Old, UserName)
+                End If
+                If RefreshToken IsNot Nothing AndAlso RefreshToken.Trim <> "" Then MsJson(UserName) = RefreshToken.Trim()
+                Settings.Set("LoginMsJson", MsJson.ToString(Newtonsoft.Json.Formatting.None))
+            End SyncLock
         Catch ex As Exception
             Logger.Warn(ex, "保存微软账户信息失败")
         End Try
@@ -930,11 +981,13 @@ LoginFinish:
 
         Dim Result As String
         Try
+            '只用一条线程：refresh_token 是「用一次就换一个」的，同时发两条时后到的那条拿着已经作废的
+            '令牌去换，微软会把新发的那对也判掉，表现就是「刚登录完又要求重新登录」。
             Result = NetRequestByClientMultiple("https://login.live.com/oauth20_token.srf", HttpMethod.Post,
                 Content:=$"client_id={OAuthClientId}&refresh_token={StringUtils.FormUrlEscape(Code)}&grant_type=refresh_token&scope=XboxLive.signin%20offline_access",
                 ContentType:="application/x-www-form-urlencoded",
                 Headers:={{"Accept-Language", "en-US,en;q=0.5"}, {"X-Requested-With", "XMLHttpRequest"}},
-                ThreadCount:=2)
+                ThreadCount:=1)
         Catch ex As HttpRequestCodeException
             '修改错误列表时，同时检查 MyMsgLogin.xaml.vb 中的对应代码
             Dim Response = ex.Response

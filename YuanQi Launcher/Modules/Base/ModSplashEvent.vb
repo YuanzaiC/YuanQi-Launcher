@@ -12,7 +12,7 @@ Public Module ModSplashEvent
     Public Enum SpecialSplashTypes
         ''' <summary>不播放特殊动画。</summary>
         None = 0
-        ''' <summary>彩蛋动画，每次启动有 2% 概率出现。</summary>
+        ''' <summary>彩蛋动画，每次启动有 0.3% 概率出现。</summary>
         EasterEgg = 1
         ''' <summary>春节动画，春节当天及前后 3 天出现。</summary>
         SpringFestival = 2
@@ -21,9 +21,10 @@ Public Module ModSplashEvent
     End Enum
 
     ''' <summary>
-    ''' 彩蛋动画每次启动的出现概率（百分比）。
+    ''' 彩蛋动画每次启动的出现概率（千分之几）。3 = 0.3%。
+    ''' 用千分比而不是百分比：百分比只能取整数，表达不了 0.3%。
     ''' </summary>
-    Public Const EasterEggChance As Integer = 2
+    Public Const EasterEggChancePerMille As Integer = 3
     ''' <summary>
     ''' 节日动画在节日当天前后各延伸的天数。
     ''' </summary>
@@ -123,7 +124,7 @@ Public Module ModSplashEvent
 
     ''' <summary>
     ''' 决定本次启动要播放的特殊动画。
-    ''' 优先级：快捷方式强制指定 &gt; 春节 &gt; 国庆 &gt; 彩蛋（2% 概率）。
+    ''' 优先级：快捷方式强制指定 &gt; 春节 &gt; 国庆 &gt; 彩蛋（0.3% 概率）。
     ''' 若设置中关闭了特殊动画，则除强制指定外一律返回 None。
     ''' </summary>
     Public Function Resolve() As SpecialSplashTypes
@@ -140,7 +141,7 @@ Public Module ModSplashEvent
         If IsSpringFestivalWindow(Now0) Then Return SpecialSplashTypes.SpringFestival
         If IsNationalDayWindow(Now0) Then Return SpecialSplashTypes.NationalDay
         '4. 彩蛋
-        If RandomInteger(1, 100) <= EasterEggChance Then Return SpecialSplashTypes.EasterEgg
+        If RandomInteger(1, 1000) <= EasterEggChancePerMille Then Return SpecialSplashTypes.EasterEgg
         Return SpecialSplashTypes.None
     End Function
 

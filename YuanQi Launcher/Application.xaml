@@ -268,8 +268,13 @@
                                 </Grid.RowDefinitions>
                                 <Border x:Name="border" BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
                                         Cursor="IBeam" MouseLeftButtonDown="MyTextBoxBlankMouseDown">
+                                    <!-- 内容宿主必须铺满整个框，不能再只占文字那一行：
+                                         选区拖拽由 TextBox 在自己的内容宿主上处理，写成 VerticalAlignment="Center" 时
+                                         上下留白属于外层 Border，按下去会被 MyTextBoxBlankMouseDown 吃掉（e.Handled=True），
+                                         结果就是「点得进光标、却拖不出选区」，只有压着文字那一行才框得住。
+                                         文字照样垂直居中（由 VerticalContentAlignment 负责）。 -->
                                     <ScrollViewer x:Name="PART_ContentHost" Style="{StaticResource ScrollViewerNoMargin}" RenderOptions.ClearTypeHint="Enabled" BorderThickness="0"
-                                           Margin="5,0,0,0" Cursor="IBeam" VerticalAlignment="Center" />
+                                           Margin="5,0,0,0" Cursor="IBeam" />
                                     <!-- 由于未知原因，TextView 会有 2,0 的 Margin -->
                                 </Border>
                                 <Border Margin="{TemplateBinding Padding}" IsHitTestVisible="False" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" BorderThickness="0">
@@ -718,6 +723,9 @@
 
             <!-- 输入框：32px 高、4px 圆角，聚焦时出现主题浅色外环 -->
             <Style x:Key="InputBox" TargetType="TextBox">
+                <!-- 单击先把已有选区清掉（同 MyTextBox）：否则双击全选后，单击会变成「拖拽选区」，
+                     选区留在原地不落光标，下一击才清——手感就是每点一下在全选和取消全选之间跳。 -->
+                <EventSetter Event="PreviewMouseLeftButtonDown" Handler="TextBox_CollapseSelectionOnClick" />
                 <Setter Property="Height" Value="32" />
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="FontFamily" Value="Resources/#PCL English, Microsoft YaHei UI" />
@@ -734,7 +742,9 @@
                             <Border x:Name="Ring" Background="Transparent" CornerRadius="6" Padding="1.5">
                                 <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
-                                    <ScrollViewer x:Name="PART_ContentHost" Margin="8,0" VerticalAlignment="Center" />
+                                    <!-- 同 MyTextBox：内容宿主铺满整个框，否则上下留白不属于文字区，
+                                         在留白处按住拖动框选不到（只有压着文字那一行才行）。 -->
+                                    <ScrollViewer x:Name="PART_ContentHost" Margin="8,0" />
                                 </Border>
                             </Border>
                             <ControlTemplate.Triggers>

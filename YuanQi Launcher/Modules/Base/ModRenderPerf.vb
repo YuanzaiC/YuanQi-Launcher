@@ -173,10 +173,15 @@ Public Module ModRenderPerf
 
     ''' <summary>
     ''' 为一个动画组准备位图缓存，必须在动画开始之前调用。
+    ''' <para/>挂缓存本身要一次性光栅化一次（软件渲染下就是一次整块重绘），
+    ''' 所以数量必须封顶：优先缓存面积大的元素（省得多），小元素交给普通绘制，
+    ''' 否则「一帧里给几十个小控件挨个建缓存」反而会在动画起手时卡一下。
     ''' </summary>
     Public Sub PrepareAniCache(Anis As List(Of AniData), Cached As List(Of UIElement))
         If Cached Is Nothing Then Return
         If Not UseAniCache OrElse Not OnUiThread() Then Return
+        Const MaxCachePerGroup As Integer = 16
+        Const MinCacheArea As Double = 24 * 16
         Try
             '同一批动画里还有改尺寸/位置的（会触发重新布局）时不要缓存，
             '否则每帧都要重画缓存，比不缓存更慢。
@@ -192,13 +197,27 @@ Public Module ModRenderPerf
                         LayoutTargets.Add(Item.Obj)
                 End Select
             Next
-            For Each Item As AniData In Anis
+            '先挑候选（同一个元素只算一次），再按面积从大到小取前若干个
+            Dim Candidates As New List(Of KeyValuePair(Of Double, UIElement))
+            Dim Seen As New HashSet(Of UIElement)
+            For Each Item In Anis
                 If LayoutTargets.Contains(Item.Obj) Then Continue For
                 If Not IsCacheableAni(Item) Then Continue For
                 Dim Element As UIElement = CType(Item.Obj, UIElement)
-                If Cached.Contains(Element) Then Continue For
-                AttachAniCache(Element)
-                Cached.Add(Element)
+                If Not Seen.Add(Element) Then Continue For
+                Dim Fe As FrameworkElement = CType(Element, FrameworkElement)
+                Dim Area As Double = Fe.ActualWidth * Fe.ActualHeight
+                If Area < MinCacheArea Then Continue For
+                Candidates.Add(New KeyValuePair(Of Double, UIElement)(Area, Element))
+            Next
+            If Candidates.Count = 0 Then Return
+            If Candidates.Count > MaxCachePerGroup Then
+                Candidates.Sort(Function(A, B) B.Key.CompareTo(A.Key))
+                Candidates.RemoveRange(MaxCachePerGroup, Candidates.Count - MaxCachePerGroup)
+            End If
+            For Each Cand In Candidates
+                AttachAniCache(Cand.Value)
+                Cached.Add(Cand.Value)
             Next
             If Cached.Count > 0 Then Logger.Trace($"动画位图缓存：已缓存 {Cached.Count} 个元素（共 {Anis.Count} 个动画）")
         Catch ex As Exception

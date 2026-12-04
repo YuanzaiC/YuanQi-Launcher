@@ -32,8 +32,14 @@ Public Module SeedMapCache
         Return IO.Path.Combine(Paths.Base, "YQL\Cache\SeedMap")
     End Function
 
+    ''' <summary>
+    ''' 磁盘缓存格式版本。2.15.5.0 修掉了「低版本缩小后比例错乱」——
+    ''' 旧版本写下的粗层瓦片本身就是错的（纵向被压缩），必须换目录，不能让它们继续被读到。
+    ''' </summary>
+    Private Const CacheFormat As Integer = 2
+
     Private Function SaveDir(Seed As Long, Ver As Integer, DimId As Integer) As String
-        Return IO.Path.Combine(RootDir(), Seed.ToString() & "_v" & Ver.ToString() & "_d" & DimId.ToString())
+        Return IO.Path.Combine(RootDir(), Seed.ToString() & "_v" & Ver.ToString() & "_d" & DimId.ToString() & "_f" & CacheFormat.ToString())
     End Function
 
     Private Function TilePath(Seed As Long, Ver As Integer, DimId As Integer,

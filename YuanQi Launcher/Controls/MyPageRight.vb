@@ -44,8 +44,39 @@ Public Class MyPageRight
             If _PageState = value Then Return
             _PageState = value
             Logger.Trace($"页面状态切换为 {value}")
+            '进入加载环动画期间挂一个兜底：万一动画回调没送到，3 秒后把状态推进下去，
+            '否则加载环会一直转（加载器其实早就结束了）。
+            If value = PageStates.LoaderEnter Then
+                RunInUi(AddressOf StartEnterGuard)
+            Else
+                StopEnterGuard()
+            End If
         End Set
     End Property
+
+    ''' <summary>加载环进入动画的兜底计时器。</summary>
+    Private EnterGuard As Windows.Threading.DispatcherTimer = Nothing
+    Private Sub StartEnterGuard()
+        If EnterGuard Is Nothing Then
+            EnterGuard = New Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromSeconds(3)}
+            AddHandler EnterGuard.Tick,
+                Sub()
+                    EnterGuard.Stop()
+                    If PageState <> PageStates.LoaderEnter Then Return
+                    Try
+                        Logger.Warn("加载环进入动画超时，强制推进页面状态")
+                        PageOnEnterAnimationFinished()
+                    Catch ex As Exception
+                        Logger.Warn(ex, "强制推进页面状态失败")
+                    End Try
+                End Sub
+        End If
+        EnterGuard.Stop()
+        EnterGuard.Start()
+    End Sub
+    Private Sub StopEnterGuard()
+        If EnterGuard IsNot Nothing Then EnterGuard.Stop()
+    End Sub
 
 #Region "加载器"
 
@@ -83,8 +114,13 @@ Public Class MyPageRight
         If FinishedInvoke IsNot Nothing Then
             AddHandler RealLoader.PreviewFinish,
             Sub()
-                Do While PageState = MyPageRight.PageStates.PageExit OrElse PageState = MyPageRight.PageStates.ContentExit
-                    Thread.Sleep(10) '不在退出动画时执行 UI 线程操作，避免退出动画被重置
+                '不在退出动画时执行 UI 线程操作，避免退出动画被重置。
+                '以前这里是死等：万一状态机因为动画回调丢失停在退出态，加载线程会永远卡住
+                '（页面就一直是「正在获取…」）。现在最多等 4 秒，超时就照常往下走。
+                Dim WaitTick As Long = GetTimeMs()
+                Do While (PageState = MyPageRight.PageStates.PageExit OrElse PageState = MyPageRight.PageStates.ContentExit) AndAlso
+                         GetTimeMs() - WaitTick < 4000
+                    Thread.Sleep(10)
                 Loop
                 RunInUiWait(Sub() FinishedInvoke(RealLoader))
                 Thread.Sleep(20) '由于大量初始化控件会导致掉帧，延迟触发 State 改变事件
@@ -132,8 +168,11 @@ Public Class MyPageRight
         If FinishedInvoke IsNot Nothing Then
             AddHandler RealLoader.PreviewFinish,
             Sub()
-                Do While PageState = MyPageRight.PageStates.PageExit OrElse PageState = MyPageRight.PageStates.ContentExit
-                    Thread.Sleep(10) '不在退出动画时执行 UI 线程操作，避免退出动画被重置
+                '同上面那个重载：最多等 4 秒，避免状态机异常时加载线程永久卡住
+                Dim WaitTick As Long = GetTimeMs()
+                Do While (PageState = MyPageRight.PageStates.PageExit OrElse PageState = MyPageRight.PageStates.ContentExit) AndAlso
+                         GetTimeMs() - WaitTick < 4000
+                    Thread.Sleep(10)
                 Loop
                 RunInUiWait(Sub() FinishedInvoke(RealLoader))
                 Thread.Sleep(20) '由于大量初始化控件会导致掉帧，延迟触发 State 改变事件
@@ -248,11 +287,19 @@ Public Class MyPageRight
         AniStop("PageRight PageChange " & PageUuid)
         '由于动画会被强制中止，所以需要手动进行隐藏
         If PageLoader Is Nothing Then
-            Child.Visibility = Visibility.Collapsed
+            If Child IsNot Nothing Then
+                Child.Visibility = Visibility.Collapsed
+                Child.Opacity = 1 '整体淡出被打断时可能停在半透明
+            End If
         Else
             PanContent.Visibility = Visibility.Collapsed
+            PanContent.Opacity = 1
             PanLoader.Visibility = Visibility.Collapsed
-            If PanAlways IsNot Nothing Then PanAlways.Visibility = Visibility.Collapsed
+            PanLoader.Opacity = 1
+            If PanAlways IsNot Nothing Then
+                PanAlways.Visibility = Visibility.Collapsed
+                PanAlways.Opacity = 1
+            End If
         End If
     End Sub
     ''' <summary>
@@ -296,6 +343,9 @@ Public Class MyPageRight
             Case PageStates.LoaderEnter
                 PageState = PageStates.LoaderStayForce
                 AniStart(AaCode(AddressOf PageOnLoaderStayFinished, 400), "PageRight PageChange " & PageUuid)
+            Case PageStates.LoaderStayForce, PageStates.LoaderStay, PageStates.ContentStay
+                '状态已经被兜底计时器推进过去了：这是迟到的回调，忽略即可，不要抛异常
+                Logger.Trace("页面进入动画回调迟到，已忽略")
             Case Else
                 Throw New Exception("在状态为 " & PageState.ToString() & " 时触发了 PageOnEnterAnimationFinished 事件。")
         End Select
@@ -403,7 +453,14 @@ Public Class MyPageRight
             Element.Visibility = Visibility.Visible '页面均处于默认的隐藏状态
         Next
         Dim AniList As New List(Of AniData)
+        '整页淡入：下面的逐控件动画只覆盖 TextBlock / MyCard 等，普通 Border 卡片会瞬间出现，
+        '所以先让内容整体从透明淡入，外框与内容一起出现
+        For Each Element In RealElements
+            Element.Opacity = 0
+            AniList.Add(AaOpacity(Element, 1, 180, 0, New AniEaseOutFluent(AniEasePower.Weak)))
+        Next
         Dim Delay As Integer = 0
+        Dim AniIndex As Integer = 0
         '基础动画
         For Each Element In RealElements
             For Each Control As FrameworkElement In GetAllAnimControls(Element, True)
@@ -414,6 +471,10 @@ Public Class MyPageRight
             For Each Control As FrameworkElement In GetAllAnimControls(Element)
                 If TypeOf Control Is MyExtraTextButton Then
                     CType(Control, MyExtraTextButton).Show = True
+                ElseIf AniIndex >= MaxPageAnimControls Then
+                    '超出上限的控件不再逐个做动画：软件渲染下每个元素的透明度变化都是一次重绘，
+                    '控件多的页面逐帧改几十个元素就会掉帧。它们直接以最终状态出现。
+                    Control.Opacity = 1
                 Else
                     Control.Opacity = 0
                     Control.RenderTransform = New TranslateTransform(0, -16)
@@ -421,6 +482,7 @@ Public Class MyPageRight
                     AniList.Add(AaTranslateY(Control, 5, 250, Delay, New AniEaseOutFluent))
                     AniList.Add(AaTranslateY(Control, 11, 350, Delay, New AniEaseOutBack))
                     Delay += 25
+                    AniIndex += 1
                 End If
             Next
         Next
@@ -440,15 +502,24 @@ Public Class MyPageRight
         Dim RealElements = Elements.Where(Function(e) e IsNot Nothing)
         Dim AniList As New List(Of AniData)
         Dim Delay As Integer = 0
+        Dim AniIndex As Integer = 0
+        '整页淡出：让卡片外框与内容一起退场（逐控件动画只覆盖 TextBlock / MyCard）
+        For Each Element In RealElements
+            AniList.Add(AaOpacity(Element, -Element.Opacity, 130, 0, New AniEaseOutFluent(AniEasePower.Weak)))
+        Next
         For Each Element In RealElements
             For Each Control As FrameworkElement In GetAllAnimControls(Element)
                 If TypeOf Control Is MyExtraTextButton Then
                     CType(Control, MyExtraTextButton).Show = False
+                ElseIf AniIndex >= MaxPageAnimControls Then
+                    '同上：超过上限的直接留给最后的整体隐藏
+                    Control.IsHitTestVisible = False
                 Else
                     Control.IsHitTestVisible = False
                     AniList.Add(AaOpacity(Control, -1, 70, Delay))
                     AniList.Add(AaTranslateY(Control, -6, 70, Delay))
                     Delay += 15
+                    AniIndex += 1
                 End If
             Next
         Next
@@ -463,6 +534,7 @@ Public Class MyPageRight
         Sub()
             For Each Element In RealElements
                 Element.Visibility = Visibility.Collapsed
+                Element.Opacity = 1 '复位，下次进入时由整体淡入接管
             Next
             PageOnExitAnimationFinished()
         End Sub,, True))
@@ -474,11 +546,18 @@ Public Class MyPageRight
     ''' </summary>
     Public DisabledPageAnimControls As New List(Of FrameworkElement)
     ''' <summary>
+    ''' 单次页面切换最多给多少个控件做逐个淡入/位移。
+    ''' <para/>超过这个数的控件直接以最终状态出现：软件渲染下每个元素的透明度/位移变化都是
+    ''' 一次重绘，控件多的页面逐帧改几十个元素就会持续掉帧，而观感上后面那些元素早被遮住了。
+    ''' </summary>
+    Public Const MaxPageAnimControls As Integer = 40
+    ''' <summary>
     ''' 遍历获取所有需要生成动画的控件。
     ''' </summary>
     Friend Function GetAllAnimControls(Element As FrameworkElement, Optional IgnoreInvisibility As Boolean = False) As IEnumerable(Of FrameworkElement)
         Dim AllControls As New List(Of FrameworkElement)
         _GetAllAnimControls(Element, AllControls, IgnoreInvisibility)
+        If DisabledPageAnimControls.Count = 0 Then Return AllControls '绝大多数页面没有禁用项，省掉一次 LINQ 差集
         Return AllControls.Except(DisabledPageAnimControls)
     End Function
     Private Sub _GetAllAnimControls(Element As FrameworkElement, ByRef AllControls As List(Of FrameworkElement), IgnoreInvisibility As Boolean)

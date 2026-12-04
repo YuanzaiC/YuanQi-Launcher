@@ -1,4 +1,7 @@
-﻿''' <summary>
+Imports System.Windows.Controls.Primitives
+Imports System.Windows.Media.Animation
+
+''' <summary>
 ''' 工具箱 · 指令查询：上半部分是「指令台」（输入指令、按参数逐步补全，候选来自当前实例的完整 ID 表），
 ''' 下半部分是指令列表（可搜索、按分类筛选，点一条就把它的固定前缀填进指令台）。
 ''' </summary>
@@ -22,6 +25,28 @@ Public Class PageCommandQuery
     Private ReadOnly CatButtons As New List(Of Button)
     Private FilterTimer As Windows.Threading.DispatcherTimer = Nothing
 
+    '=== 卡片分批构建 ===
+    ''' <summary>首屏先建多少张：建得够铺满第一屏就行，剩下的等界面空闲再补。</summary>
+    Private Const FirstCardChunk As Integer = 12
+    ''' <summary>之后每次空闲补多少张。</summary>
+    Private Const CardChunkSize As Integer = 10
+    ''' <summary>还没做成卡片的指令（按原始顺序）。</summary>
+    Private ReadOnly PendingCards As New List(Of McCommand)
+    Private PendingCursor As Integer = 0
+    Private CardBuildQueued As Boolean = False
+    ''' <summary>这批卡片是按哪个版本建的语法：中途切版本也不会出现「一半新写法一半老写法」。</summary>
+    Private CardBuildVersionName As String = ""
+
+    Private ReadOnly Property HasPendingCards As Boolean
+        Get
+            Return PendingCursor < PendingCards.Count
+        End Get
+    End Property
+
+    '=== 画刷缓存 ===
+    ''' <summary>FindResource 会顺着资源树找，建几百张卡片时是几千次调用；这里按 key 缓存一份。</summary>
+    Private ReadOnly BrushCache As New Dictionary(Of String, Brush)
+
     '=== 指令台 ===
     Private Ctx As FillContext = Nothing
     Private Cands As New List(Of FillCandidate)
@@ -40,8 +65,13 @@ Public Class PageCommandQuery
     Private Sub PageCommandQuery_Loaded(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
         If Not IsBuilt Then
             IsBuilt = True
+            BrushCache.Clear()
+            '顺序有讲究：先把版本定下来（它决定列出哪些指令、用哪套写法），
+            '再建卡片，最后建候选池——否则池子建的时候卡片还不存在，会筛出空列表。
+            LoadVersion()
             BuildChips()
             BuildCards()
+            RebuildPool()
             AddHandler PanSearch.TextChanged, Sub() QueueFilter()
             AddHandler TxtCmd.TextChanged, Sub() QueueConsole()
             AddHandler TxtCmd.PreviewKeyDown, AddressOf TxtCmd_PreviewKeyDown
@@ -106,6 +136,138 @@ Public Class PageCommandQuery
     End Sub
 
     '===============================
+    '  目标版本（写法与可用指令都由它决定）
+    '===============================
+
+    ''' <summary>版本下拉里每个按钮对应的下标，用来做高亮。</summary>
+    Private ReadOnly VersionButtons As New List(Of Button)
+    ''' <summary>当前选中的版本在 ModCommand.VersionNames 里的下标。</summary>
+    Private VersionIndex As Integer = 0
+
+    ''' <summary>
+    ''' 初始化版本下拉。
+    ''' <para/>优先级：上次手动选的版本 → 当前实例版本 → 列表第一项。
+    ''' 用户选过就记住，下次进页面还是那个版本（指令查询是查资料的地方，
+    ''' 用户可能一直在给某个固定版本写指令，不该被实例切来切去）。
+    ''' </summary>
+    Private Sub LoadVersion()
+        BuildVersionList()
+        Dim DefaultIndex As Integer = 0
+        Try
+            Dim Saved As String = Settings.Get(Of String)("CommandTargetVersion")
+            Dim SavedIndex As Integer = ModCommand.IndexOfVersionName(Saved)
+            If SavedIndex >= 0 Then
+                DefaultIndex = SavedIndex
+            Else
+                Dim V As Version = ModCommandFill.CurrentVanilla()
+                If V IsNot Nothing Then
+                    Dim Hit As Integer = ModCommand.NearestVersionIndex(V)
+                    If Hit >= 0 Then DefaultIndex = Hit
+                End If
+            End If
+        Catch ex As Exception
+            DefaultIndex = 0
+        End Try
+        ApplyVersion(DefaultIndex, False)
+    End Sub
+
+    ''' <summary>生成版本按钮（新 → 旧，与 ModCommand.VersionNames 同序）。</summary>
+    Private Sub BuildVersionList()
+        If PanVerList Is Nothing Then Return
+        PanVerList.Children.Clear()
+        VersionButtons.Clear()
+        For I As Integer = 0 To ModCommand.VersionNames.Count - 1
+            Dim Index As Integer = I
+            Dim Btn As New Button With {
+                .Style = TryCast(FindResource("BtnGhost"), Style),
+                .Height = 30,
+                .Content = "Java 版 " & ModCommand.VersionNames(I),
+                .FontSize = 12.5,
+                .HorizontalContentAlignment = HorizontalAlignment.Left,
+                .Padding = New Thickness(10, 0, 10, 0)
+            }
+            AddHandler Btn.Click, Sub(Sender As Object, E As RoutedEventArgs) SelectVersion(Index)
+            PanVerList.Children.Add(Btn)
+            VersionButtons.Add(Btn)
+        Next
+        HighlightVersion()
+    End Sub
+
+    Private Sub HighlightVersion()
+        For I As Integer = 0 To VersionButtons.Count - 1
+            If I = VersionIndex Then
+                VersionButtons(I).FontWeight = FontWeights.SemiBold
+                VersionButtons(I).Foreground = TryCast(FindResource("ColorBrush3"), Brush)
+            Else
+                VersionButtons(I).FontWeight = FontWeights.Normal
+                VersionButtons(I).Foreground = TryCast(FindResource("BrushText1"), Brush)
+            End If
+        Next
+    End Sub
+
+    Private Sub SelectVersion(Index As Integer)
+        If Index < 0 OrElse Index >= ModCommand.VersionNames.Count Then Return
+        PopVersion.IsOpen = False
+        If Index = VersionIndex Then Return
+        ApplyVersion(Index, True)
+    End Sub
+
+    ''' <summary>
+    ''' 切到某个版本：更新标签、把目标版本交给补全引擎、重刷指令卡片与候选。
+    ''' <paramref name="Rebuild"/> 为 False 时只做初始化（页面还没建完，不重刷界面）。
+    ''' </summary>
+    Private Sub ApplyVersion(Index As Integer, Rebuild As Boolean)
+        If Index < 0 OrElse Index >= ModCommand.VersionNames.Count Then Return
+        VersionIndex = Index
+        Dim Name As String = ModCommand.VersionNames(Index)
+        Dim Ver As Version = ModCommand.ParseVersion(Name)
+        ModCommandFill.SetTargetVersion(Ver)
+        If LabVersion IsNot Nothing Then LabVersion.Text = "Java 版 " & Name
+        HighlightVersion()
+        Settings.Set("CommandTargetVersion", Name)
+        If Not Rebuild Then Return
+        '版本变了：可用的指令、语法、NBT 写法全变了，卡片和候选都要重来
+        ApplyCommandVersionFilter()
+        RefreshConsole()
+        UpdateArgHint()
+    End Sub
+
+    Private Sub BtnVersion_Click(sender As Object, e As RoutedEventArgs) Handles BtnVersion.Click
+        TogglePopup(PopVersion)
+    End Sub
+
+    '版本下拉入场：轻缩放 + 上浮淡入（与种子地图页一致）
+    Private Sub PopVersion_Opened(sender As Object, e As EventArgs) Handles PopVersion.Opened
+        If PanVersionCard Is Nothing Then Return
+        PanVersionCard.RenderTransformOrigin = New Point(0.5, 0)
+        PanVersionCard.RenderTransform = New ScaleTransform(0.96, 0.96)
+        PanVersionCard.Opacity = 0
+        AniStart({
+            AaOpacity(PanVersionCard, 1, 110),
+            AaScaleTransform(PanVersionCard, 0.04, 200, , New AniEaseOutBack(AniEasePower.Weak))
+        }, "CommandQuery VersionPop", True)
+    End Sub
+
+    ''' <summary>开关弹出菜单：已展开则收起；刚刚因为这次点击被关掉的，不再重新展开。</summary>
+    Private Sub TogglePopup(P As Popup)
+        If P Is Nothing Then Return
+        Dim T As Long = 0
+        If PopClosedTick.TryGetValue(P, T) AndAlso CLng(Environment.TickCount) - T < 250 Then Return
+        If P.IsOpen Then
+            P.IsOpen = False
+            Return
+        End If
+        P.IsOpen = True
+        PopClosedTick(P) = 0
+    End Sub
+
+    Private ReadOnly PopClosedTick As New Dictionary(Of Popup, Long)
+
+    Private Sub PopVersion_Closed(sender As Object, e As EventArgs) Handles PopVersion.Closed
+        PopClosedTick(PopVersion) = CLng(Environment.TickCount)
+    End Sub
+
+    '===============================
     '  指令台：输入与候选
     '===============================
 
@@ -162,7 +324,10 @@ Public Class PageCommandQuery
         ElseIf Ctx.Kind = FillKind.Nbt Then
             Select Case Ctx.NbtStep
                 Case NbtStep.Key
-                    Head = If(Ctx.NbtComponent, "选择要添加的组件（[] 组件写法）", "选择要添加的属性（{} 旧版写法）")
+                    Head = If(Ctx.NbtComponent,
+                              "选择要添加的组件（[] 组件写法 · 1.20.5+）",
+                              "选择要添加的属性（{} 旧版写法 · 1.20.4 及更早）") &
+                           $"　当前按 Java 版 {ModCommandFill.TargetVersionName} 补全"
                 Case NbtStep.EnchId
                     Head = "选择附魔 —— 选完还能接着选等级"
                 Case NbtStep.EnchLevel
@@ -190,40 +355,39 @@ Public Class PageCommandQuery
         LabArgHint.Text = Head
     End Sub
 
-    Private Sub RenderCandidates()
-        Dim WasOpen As Boolean = PanCand.Visibility = Visibility.Visible
-        PanCandList.Children.Clear()
-        CandRows.Clear()
-        If Cands.Count = 0 Then
-            PanCand.Visibility = Visibility.Collapsed
-            Return
-        End If
-        Dim Show As Integer = Math.Min(Cands.Count, CandLimit)
-        For I As Integer = 0 To Show - 1
-            Dim Cand As FillCandidate = Cands(I)
-            Dim Row As New Border With {.Style = TryCast(FindResource("CandRow"), Style)}
+    ''' <summary>
+    ''' 候选行控件池：行数变化时只增不减，多余的行隐藏起来复用。
+    ''' <para/>以前候选条数一变就把整个候选面板清空重建（最多 40 行 × 一套 Grid + 两个 TextBlock），
+    ''' 打字时几乎每个按键都会触发一次重建，这是指令台输入卡顿的另一半原因。
+    ''' </summary>
+    Private ReadOnly CandRowTitle As New List(Of TextBlock)
+    Private ReadOnly CandRowSub As New List(Of TextBlock)
+
+    ''' <summary>把候选行控件补齐到 <paramref name="Count"/> 行（只建一次）。</summary>
+    Private Sub EnsureCandidateRows(Count As Integer)
+        If CandRows.Count >= Count Then Return
+        For I As Integer = CandRows.Count To Count - 1
+            Dim Row As New Border With {.Style = TryCast(FindResource("CandRow"), Style), .Visibility = Visibility.Collapsed}
             Dim G As New Grid()
             G.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(1, GridUnitType.Star)})
             G.ColumnDefinitions.Add(New ColumnDefinition With {.Width = GridLength.Auto})
-            G.Children.Add(New TextBlock With {
-                .Text = Cand.Title,
+            Dim Title As New TextBlock With {
                 .FontSize = 12.5,
                 .Foreground = GetBrush("BrushText1"),
                 .TextTrimming = TextTrimming.CharacterEllipsis,
                 .VerticalAlignment = VerticalAlignment.Center
-            })
-            If Not String.IsNullOrEmpty(Cand.SubText) Then
-                Dim Sub2 As New TextBlock With {
-                    .Text = Cand.SubText,
-                    .FontSize = 11,
-                    .Foreground = GetBrush("BrushText3"),
-                    .Margin = New Thickness(14, 0, 0, 0),
-                    .TextTrimming = TextTrimming.CharacterEllipsis,
-                    .VerticalAlignment = VerticalAlignment.Center
-                }
-                Grid.SetColumn(Sub2, 1)
-                G.Children.Add(Sub2)
-            End If
+            }
+            G.Children.Add(Title)
+            Dim SubText As New TextBlock With {
+                .FontSize = 11,
+                .Foreground = GetBrush("BrushText3"),
+                .Margin = New Thickness(14, 0, 0, 0),
+                .TextTrimming = TextTrimming.CharacterEllipsis,
+                .VerticalAlignment = VerticalAlignment.Center,
+                .Visibility = Visibility.Collapsed
+            }
+            Grid.SetColumn(SubText, 1)
+            G.Children.Add(SubText)
             Row.Child = G
             Dim Idx As Integer = I
             AddHandler Row.MouseLeftButtonUp,
@@ -237,9 +401,45 @@ Public Class PageCommandQuery
                     HighlightCandidates()
                 End Sub
             CandRows.Add(Row)
+            CandRowTitle.Add(Title)
+            CandRowSub.Add(SubText)
             PanCandList.Children.Add(Row)
         Next
-        If Cands.Count > Show Then
+    End Sub
+
+    Private Sub RenderCandidates()
+        Dim WasOpen As Boolean = PanCand.Visibility = Visibility.Visible
+        If Cands.Count = 0 Then
+            For Each Row In CandRows
+                Row.Visibility = Visibility.Collapsed
+            Next
+            PanCand.Visibility = Visibility.Collapsed
+            Return
+        End If
+        Dim Show As Integer = Math.Min(Cands.Count, CandLimit)
+        EnsureCandidateRows(CandLimit)
+        '刷新文字并摆好可见行：行控件全部复用，不再随条数变化反复重建
+        For I As Integer = 0 To CandRows.Count - 1
+            Dim Row As Border = CandRows(I)
+            If I >= Show Then
+                If Row.Visibility <> Visibility.Collapsed Then Row.Visibility = Visibility.Collapsed
+                Continue For
+            End If
+            Dim Cand As FillCandidate = Cands(I)
+            If CandRowTitle(I).Text <> Cand.Title Then CandRowTitle(I).Text = Cand.Title
+            If String.IsNullOrEmpty(Cand.SubText) Then
+                CandRowSub(I).Visibility = Visibility.Collapsed
+                If CandRowSub(I).Text.Length > 0 Then CandRowSub(I).Text = ""
+            Else
+                If CandRowSub(I).Text <> Cand.SubText Then CandRowSub(I).Text = Cand.SubText
+                CandRowSub(I).Visibility = Visibility.Visible
+            End If
+            If Row.Visibility <> Visibility.Visible Then Row.Visibility = Visibility.Visible
+        Next
+        If Cands.Count >= ModCommandFill.MaxCandidateHits Then
+            '结果被引擎封顶了，说明还有很多没列出来的，提示别让用户以为只有这么多
+            LabCandHead.Text = $"候选 {Cands.Count}+ 项 · 显示前 {Show} 项，继续输入可缩小范围"
+        ElseIf Cands.Count > Show Then
             LabCandHead.Text = $"候选 {Cands.Count} 项 · 显示前 {Show} 项，继续输入可缩小范围"
         Else
             LabCandHead.Text = $"候选 {Cands.Count} 项"
@@ -262,10 +462,11 @@ Public Class PageCommandQuery
     Private Sub HighlightCandidates()
         For I As Integer = 0 To CandRows.Count - 1
             Dim Row As Border = CandRows(I)
+            If Row.Visibility <> Visibility.Visible Then Continue For
             If I = CandIndex Then
-                Row.Background = GetBrush("BrushAccentSoft")
+                If Not Row.Background Is BrushAccentSoftValue Then Row.Background = GetBrush("BrushAccentSoft")
             Else
-                Row.Background = Brushes.Transparent
+                If Not Row.Background Is Brushes.Transparent Then Row.Background = Brushes.Transparent
             End If
         Next
     End Sub
@@ -291,8 +492,8 @@ Public Class PageCommandQuery
     Private Sub ApplyCandidate(Idx As Integer)
         If Ctx Is Nothing OrElse Idx < 0 OrElse Idx >= Cands.Count Then Return
         Dim Cand As FillCandidate = Cands(Idx)
-        '「结束」「继续加条件」这类结构性候选只追加，不能覆盖已经填好的值
-        Dim NewText As String = ModCommandFill.ApplyCandidate(Ctx, Cand.Value, Cand.AppendOnly)
+        '「结束」「继续加条件」「加入 NBT 内容」这类结构性候选只追加，不能覆盖已经填好的值
+        Dim NewText As String = ModCommandFill.ApplyCandidate(Ctx, Cand.Value, Cand.AppendOnly, Cand.MergeSpaceBefore)
         SuppressConsole = True
         TxtCmd.Text = NewText
         SuppressConsole = False
@@ -329,11 +530,13 @@ Public Class PageCommandQuery
                 End Select
             End If
             If E.Key = Key.Enter Then
+                '没有候选可填时，回车表示「这条写完了」：记进最近使用
                 Dim Text As String = GetFullCommand()
                 If Text.Length > 1 Then
                     PushHistory(Text)
                     LabConsoleState.Text = "已记入最近使用"
                 End If
+                E.Handled = True
             End If
         Catch ex As Exception
             Logger.Warn(ex, "指令台按键处理失败")
@@ -359,8 +562,10 @@ Public Class PageCommandQuery
         SuppressConsole = False
         TxtCmd.Focus()
         CandIndex = 0
+        Cands.Clear()
         PanCand.Visibility = Visibility.Collapsed
-        RefreshConsole()
+        Ctx = Nothing
+        UpdateArgHint()
     End Sub
 
     ''' <summary>点指令卡片：把它的固定前缀填进指令台，并立刻给出第一个参数的候选。</summary>
@@ -407,7 +612,12 @@ Public Class PageCommandQuery
                         History.Clear()
                         For Each S In Loaded
                             If History.Count >= HistoryLimit Then Exit For
-                            If Not History.Contains(S) Then History.Add(S)
+                            '去重不区分大小写，和 PushHistory 保持一致
+                            Dim Dup As Boolean = False
+                            For Each Old In History
+                                If String.Equals(Old, S, StringComparison.OrdinalIgnoreCase) Then Dup = True : Exit For
+                            Next
+                            If Not Dup Then History.Add(S)
                         Next
                         RenderRecent()
                     End Sub)
@@ -420,22 +630,34 @@ Public Class PageCommandQuery
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 保存历史。连续快速操作（连着复制几条）会启动多个后台写线程，
+    ''' 它们可能同时写同一个文件，把 JSON 写坏；这里用一把锁串起来。
+    ''' </summary>
+    Private Shared ReadOnly HistorySaveLock As New Object
+
     Private Sub SaveHistory()
         Try
             Dim Snapshot As New List(Of String)(History)
             RunInNewThread(
             Sub()
-                Try
-                    DirectoryUtils.Create(IO.Path.GetDirectoryName(HistoryFile))
-                    Dim Arr As New JArray()
-                    For Each S In Snapshot
-                        Arr.Add(S)
-                    Next
-                    Dim Json As New JObject From {{"Commands", Arr}}
-                    FileUtils.Write(HistoryFile, Json.ToString(Newtonsoft.Json.Formatting.None))
-                Catch ex As Exception
-                    Logger.Warn(ex, "保存指令历史失败")
-                End Try
+                SyncLock HistorySaveLock
+                    Try
+                        DirectoryUtils.Create(IO.Path.GetDirectoryName(HistoryFile))
+                        Dim Arr As New JArray()
+                        For Each S In Snapshot
+                            Arr.Add(S)
+                        Next
+                        Dim Json As New JObject From {{"Commands", Arr}}
+                        '先写临时文件再替换，避免写到一半被读到半截 JSON
+                        Dim Temp As String = HistoryFile & ".tmp"
+                        FileUtils.Write(Temp, Json.ToString(Newtonsoft.Json.Formatting.None))
+                        If FileUtils.Exists(HistoryFile) Then IO.File.Delete(HistoryFile)
+                        IO.File.Move(Temp, HistoryFile)
+                    Catch ex As Exception
+                        Logger.Warn(ex, "保存指令历史失败")
+                    End Try
+                End SyncLock
             End Sub, "Command History Save")
         Catch ex As Exception
             Logger.Warn(ex, "保存指令历史失败")
@@ -444,7 +666,10 @@ Public Class PageCommandQuery
 
     Private Sub PushHistory(Text As String)
         If String.IsNullOrWhiteSpace(Text) Then Return
-        History.Remove(Text)
+        '去重时不区分大小写：/Give 和 /give 是同一条，不该各占一格
+        For I As Integer = History.Count - 1 To 0 Step -1
+            If String.Equals(History(I), Text, StringComparison.OrdinalIgnoreCase) Then History.RemoveAt(I)
+        Next
         History.Insert(0, Text)
         While History.Count > HistoryLimit
             History.RemoveAt(History.Count - 1)
@@ -545,14 +770,99 @@ Public Class PageCommandQuery
     '  指令卡片
     '===============================
 
+    ''' <summary>
+    ''' 建指令卡片。整个启动器生命周期只做一次，但分两段：
+    ''' <para/>① 先建首屏够用的一小批，页面立刻能用；
+    ''' <para/>② 剩下的在 Dispatcher 空闲优先级里每批十来张补齐。
+    ''' <para/>以前是在 Loaded 里把两百多张（每张十几个控件、还有语法胶囊和悬浮说明）
+    ''' 一次建完，进页面会明显卡住一下——这也是「工具箱点开先顿一下」的来源。
+    ''' </summary>
     Private Sub BuildCards()
+        PendingCards.Clear()
+        PendingCursor = 0
         For Each C In ModCommand.Commands
+            PendingCards.Add(C)
+        Next
+        '语法按首次建卡时的版本定下来，避免分批构建期间切版本导致写法混用
+        CardBuildVersionName = ModCommandFill.TargetVersionName
+        BuildCardChunk(FirstCardChunk)
+        '按当前版本筛出可用指令（1.13 删掉的旧指令、1.14 才有的新指令）
+        ApplyCommandVersionFilter()
+        QueuePendingCardBuild()
+    End Sub
+
+    ''' <summary>把剩下的卡片排到空闲时候补，一次补一小批，中间让渲染和动画插进来。</summary>
+    Private Sub QueuePendingCardBuild()
+        If Not HasPendingCards OrElse CardBuildQueued Then Return
+        CardBuildQueued = True
+        Dispatcher.BeginInvoke(New Action(AddressOf BuildPendingCardBatch), Windows.Threading.DispatcherPriority.Background)
+    End Sub
+
+    Private Sub BuildPendingCardBatch()
+        CardBuildQueued = False
+        If Not HasPendingCards Then Return
+        Try
+            BuildCardChunk(CardChunkSize)
+        Catch ex As Exception
+            Logger.Warn(ex, "补齐指令卡片失败")
+        End Try
+        QueuePendingCardBuild()
+    End Sub
+
+    ''' <summary>按原始顺序把下一批指令做成卡片（顺序不变，列表次序才不会乱）。</summary>
+    Private Sub BuildCardChunk(Count As Integer)
+        Dim Built As Integer = 0
+        Do While HasPendingCards AndAlso Built < Count
+            Dim C As McCommand = PendingCards(PendingCursor)
+            PendingCursor += 1
             Dim Card As Border = BuildCard(C)
+            If Card Is Nothing Then Continue Do
             CardCommand(Card) = C
             Cards.Add(Card)
             PanList.Children.Add(Card)
-        Next
+            '刚建出来就按当前筛选状态摆好，否则会先闪一下再被藏起来
+            Card.Visibility = If(CardShouldShow(C), Visibility.Visible, Visibility.Collapsed)
+            PoolAdd(Card, C)
+            Built += 1
+        Loop
     End Sub
+
+    ''' <summary>
+    ''' 版本变化后重建候选池并重刷列表。
+    ''' <para/>以前这里单独遍历一遍卡片改 Visibility，和 ApplyFilter 各管一套，
+    ''' 两处逻辑容易不一致；现在统一走候选池，版本过滤只在 RebuildPool 里做一次。
+    ''' </summary>
+    Private Sub ApplyCommandVersionFilter()
+        Try
+            '卡片还没建好时只记下版本，等 BuildCards 之后再建池
+            If Cards.Count = 0 Then Return
+            RebuildPool()
+            ApplyFilter(False)
+        Catch ex As Exception
+            Logger.Warn(ex, "按版本过滤指令卡片失败")
+        End Try
+    End Sub
+
+    ''' <summary>一条指令在当前「版本 + 分类 + 搜索词」下是否应该显示。</summary>
+    Private Function CardShouldShow(C As McCommand) As Boolean
+        If C Is Nothing Then Return False
+        If Not ModCommandFill.CommandAvailable(C) Then Return False
+        If CurCat <> CatAll AndAlso Not String.Equals(C.Category, CurCat, StringComparison.Ordinal) Then Return False
+        Return MatchCommand(C, Normalize(CurQuery))
+    End Function
+
+    ''' <summary>
+    ''' 建卡用的版本：首次构建时的快照。
+    ''' <para/>卡片是分批建的，中途切版本不能让前半段用旧写法、后半段用新写法。
+    ''' </summary>
+    Private ReadOnly Property CardBuildVersion As Version
+        Get
+            Dim V As Version = Nothing
+            If Not String.IsNullOrWhiteSpace(CardBuildVersionName) Then V = ModCommand.ParseVersion(CardBuildVersionName)
+            If V Is Nothing Then V = ModCommandFill.TargetVersion
+            Return V
+        End Get
+    End Property
 
     Private Function BuildCard(C As McCommand) As Border
         Dim Card As New Border With {.Style = TryCast(FindResource("CmdCard"), Style), .Cursor = Cursors.Hand}
@@ -584,6 +894,32 @@ Public Class PageCommandQuery
             .VerticalAlignment = VerticalAlignment.Center
         }
         PanName.Children.Add(CatTag)
+        '版本标注：让用户一眼看出这条指令从哪个版本才有
+        Dim VerText As String = ""
+        If C.SinceMajor > 0 Then
+            '三段都要显示：dialog 是 1.21.6，fetchprofile 是 1.21.9
+            VerText = If(C.SinceBuild > 0,
+                         $"{C.SinceMajor}.{C.SinceMinor}.{C.SinceBuild}+",
+                         $"{C.SinceMajor}.{C.SinceMinor}+")
+        End If
+        If VerText <> "" Then
+            Dim VerTag As New Border With {
+                .Background = GetBrush("BrushSurface2"),
+                .BorderBrush = GetBrush("BrushBorder"),
+                .BorderThickness = New Thickness(1),
+                .CornerRadius = New CornerRadius(4),
+                .Padding = New Thickness(6, 1, 6, 2),
+                .Margin = New Thickness(6, 0, 0, 0),
+                .VerticalAlignment = VerticalAlignment.Center
+            }
+            VerTag.Child = New TextBlock With {
+                .Text = VerText,
+                .FontSize = 10.5,
+                .Foreground = GetBrush("BrushText3"),
+                .VerticalAlignment = VerticalAlignment.Center
+            }
+            PanName.Children.Add(VerTag)
+        End If
         Head.Children.Add(PanName)
         Head.Children.Add(New TextBlock With {
             .Text = ModCommand.LevelText(C.Level),
@@ -594,7 +930,11 @@ Public Class PageCommandQuery
         })
         Pan.Children.Add(Head)
 
-        For Each Line In C.Syntaxes
+        '按目标版本取语法与示例：1.13 之前 give 是数字 ID 写法，不能套新语法
+        Dim Vanilla As Version = CardBuildVersion
+        Dim SyntaxLines As List(Of String) = C.SyntaxesFor(Vanilla)
+        Dim ExampleText As String = C.ExampleFor(Vanilla)
+        For Each Line In SyntaxLines
             Pan.Children.Add(BuildSyntaxLine(Line, C))
         Next
 
@@ -606,10 +946,10 @@ Public Class PageCommandQuery
             .Margin = New Thickness(0, 9, 0, 0)
         })
 
-        If Not String.IsNullOrWhiteSpace(C.Example) Then
+        If Not String.IsNullOrWhiteSpace(ExampleText) Then
             Dim Foot As New Grid With {.Margin = New Thickness(0, 8, 0, 0)}
             Foot.Children.Add(New TextBlock With {
-                .Text = "示例  " & C.Example,
+                .Text = "示例  " & ExampleText,
                 .FontFamily = MonoFont,
                 .FontSize = 11.5,
                 .Foreground = GetBrush("BrushText3"),
@@ -625,7 +965,8 @@ Public Class PageCommandQuery
                 .Cursor = Cursors.Hand
             }
             ToolTipService.SetToolTip(BtnCopy, "把示例复制到剪贴板")
-            AddHandler BtnCopy.Click, Sub() ClipboardSet(C.Example, False)
+            Dim CopyText As String = ExampleText
+            AddHandler BtnCopy.Click, Sub() ClipboardSet(CopyText, False)
             Foot.Children.Add(BtnCopy)
             Pan.Children.Add(Foot)
         End If
@@ -697,20 +1038,77 @@ Public Class PageCommandQuery
         FilterTimer.Start()
     End Sub
 
-    Private Sub ApplyFilter(Animate As Boolean)
-        Dim Q As String = Normalize(CurQuery)
-        Dim Shown As Integer = 0
-        Dim Newly As New List(Of Border)
+    ''' <summary>
+    ''' 当前版本 + 当前分类下「可能存在」的卡片，按分类再分一层。
+    ''' <para/>以前每次按键都要把全部卡片连同一整套字符串匹配跑一遍；
+    ''' 现在先在版本/分类层面筛掉不可能命中的，再对剩下的做关键词匹配。
+    ''' 切换版本或分类时重建这个索引。
+    ''' </summary>
+    Private ReadOnly PoolByCategory As New Dictionary(Of String, List(Of Border))
+    Private PoolBuilt As Boolean = False
+
+    ''' <summary>按当前版本与分类重建候选池（版本切换、分类切换、首次加载时调用）。</summary>
+    Private Sub RebuildPool()
+        PoolByCategory.Clear()
+        PoolByCategory(CatAll) = New List(Of Border)
+        For Each Cat In ModCommand.Categories
+            If Not PoolByCategory.ContainsKey(Cat) Then PoolByCategory(Cat) = New List(Of Border)
+        Next
         For Each Card In Cards
             Dim C As McCommand = Nothing
             If Not CardCommand.TryGetValue(Card, C) Then Continue For
-            Dim Hit As Boolean = MatchCommand(C, Q)
-            Dim Want As Visibility = If(Hit, Visibility.Visible, Visibility.Collapsed)
+            '版本里没有的指令直接不进池子：后面搜索就不用再判断一次
+            If Not ModCommandFill.CommandAvailable(C) Then Continue For
+            PoolAdd(Card, C)
+        Next
+        PoolBuilt = True
+    End Sub
+
+    ''' <summary>把一张卡片加进「全部」与它所属分类两个池子。</summary>
+    Private Sub PoolAdd(Card As Border, C As McCommand)
+        If Card Is Nothing OrElse C Is Nothing Then Return
+        Dim All As List(Of Border) = Nothing
+        If Not PoolByCategory.TryGetValue(CatAll, All) Then
+            All = New List(Of Border)
+            PoolByCategory(CatAll) = All
+        End If
+        All.Add(Card)
+        Dim L As List(Of Border) = Nothing
+        If PoolByCategory.TryGetValue(C.Category, L) Then L.Add(Card)
+    End Sub
+
+    Private Sub ApplyFilter(Animate As Boolean)
+        If Not PoolBuilt Then RebuildPool()
+        Dim Q As String = Normalize(CurQuery)
+        Dim Source As List(Of Border) = Nothing
+        If Not PoolByCategory.TryGetValue(CurCat, Source) Then Source = PoolByCategory(CatAll)
+        Dim Shown As Integer = 0
+        Dim Newly As New List(Of Border)
+        '先把池子里的判一遍，再把不在池子里的（版本不支持 / 别的分类）统一藏起来
+        Dim Keep As New HashSet(Of Border)
+        For Each Card In Source
+            Dim C As McCommand = Nothing
+            If Not CardCommand.TryGetValue(Card, C) Then Continue For
+            If MatchCommand(C, Q) Then
+                Keep.Add(Card)
+                Shown += 1
+            End If
+        Next
+        '还有没建出来的卡片时，空态判断不能只看已建的，否则会误报「没有找到」
+        If Shown = 0 AndAlso HasPendingCards Then
+            For I As Integer = PendingCursor To PendingCards.Count - 1
+                If CardShouldShow(PendingCards(I)) Then
+                    Shown += 1
+                    Exit For
+                End If
+            Next
+        End If
+        For Each Card In Cards
+            Dim Want As Visibility = If(Keep.Contains(Card), Visibility.Visible, Visibility.Collapsed)
             If Card.Visibility <> Want Then
                 Card.Visibility = Want
                 If Want = Visibility.Visible Then Newly.Add(Card)
             End If
-            If Hit Then Shown += 1
         Next
         If Animate AndAlso Newly.Count > 0 Then
             Dim Anims As New List(Of AniData)
@@ -741,14 +1139,34 @@ Public Class PageCommandQuery
         Return S.ToLowerInvariant()
     End Function
 
+    ''' <summary>
+    ''' 一条指令是否命中搜索词。
+    ''' <para/>分类与版本已在 RebuildPool 里筛过，这里只做关键词匹配，
+    ''' 而且只查预先拼好的 SearchBlobLower 一个串——不再逐字段遍历。
+    ''' </summary>
     Private Function MatchCommand(C As McCommand, Q As String) As Boolean
-        If CurCat <> CatAll AndAlso C.Category <> CurCat Then Return False
         If Q.Length = 0 Then Return True
+        Dim Blob As String = If(C.SearchBlobLower, "")
+        If Blob.Length > 0 AndAlso Blob.IndexOf(Q, StringComparison.Ordinal) >= 0 Then Return True
+        '拼音首字母：输入 zl 命中「指令」这类中文名
+        If C.SearchInitials IsNot Nothing AndAlso C.SearchInitials.Length > 0 Then
+            If C.SearchInitials.IndexOf(Q, StringComparison.OrdinalIgnoreCase) >= 0 Then Return True
+        End If
+        If Blob.Length = 0 Then Return MatchCommandFallback(C, Q)
+        Return False
+    End Function
+
+    ''' <summary>SearchBlob 缺失时的兜底匹配（正常不会走到）。</summary>
+    Private Function MatchCommandFallback(C As McCommand, Q As String) As Boolean
         If Contains(C.Name, Q) Then Return True
         If Contains(C.Keywords, Q) Then Return True
         If Contains(C.Description, Q) Then Return True
         If Contains(C.Category, Q) Then Return True
         If Contains(C.Example, Q) Then Return True
+        If Contains(C.LegacyExample, Q) Then Return True
+        For Each Line In C.LegacySyntaxes
+            If Contains(Line, Q) Then Return True
+        Next
         For Each Line In C.Syntaxes
             If Contains(Line, Q) Then Return True
         Next
@@ -765,7 +1183,18 @@ Public Class PageCommandQuery
     End Function
 
     Private Function GetBrush(Key As String) As Brush
-        Return TryCast(FindResource(Key), Brush)
+        Dim B As Brush = Nothing
+        If BrushCache.TryGetValue(Key, B) Then Return B
+        B = TryCast(FindResource(Key), Brush)
+        BrushCache(Key) = B
+        Return B
     End Function
+
+    ''' <summary>选中候选行的底色（避免每次高亮都查一遍资源）。</summary>
+    Private ReadOnly Property BrushAccentSoftValue As Brush
+        Get
+            Return GetBrush("BrushAccentSoft")
+        End Get
+    End Property
 
 End Class

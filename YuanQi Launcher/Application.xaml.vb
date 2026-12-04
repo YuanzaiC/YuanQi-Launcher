@@ -1,4 +1,4 @@
-﻿Imports System.Reflection
+Imports System.Reflection
 Imports System.Windows.Threading
 Imports System.Windows.Input
 
@@ -77,7 +77,106 @@ Public Class Application
             '覆写失败只影响提示延迟，不阻断启动
             Console.Error.WriteLine("ToolTipService 元数据覆写失败：" & ex.Message)
         End Try
+        Try
+            '点击按键即打断悬浮提示的计时：已经按下了，提示再冒出来纯属干扰。
+            '挂在 UIElement 的类处理器上，所有按钮（含 Popup 里动态建的）一次覆盖，不用逐个加事件。
+            EventManager.RegisterClassHandler(GetType(UIElement), UIElement.PreviewMouseDownEvent,
+                New MouseButtonEventHandler(AddressOf CancelPendingToolTip))
+        Catch ex As Exception
+            Console.Error.WriteLine("注册悬浮提示打断处理器失败：" & ex.Message)
+        End Try
     End Sub
+
+    ''' <summary>
+    ''' 鼠标按下时，把当前悬浮元素（或它最近一个带提示的祖先）的悬浮提示掐掉。
+    ''' <para/>
+    ''' 做法是把 ToolTipService.IsEnabled 关掉：这一下会停掉正在跑的计时器、并收起已经弹出来的提示。
+    ''' 等鼠标离开这个元素再打开回来——这样"按过之后还赖着不走"也不会在 1 秒后自己冒出来。
+    ''' 比自己在 MouseEnter 上另起一套计时器稳，也不会和 ToolTipService 内部状态打架。
+    ''' </summary>
+    Private Shared Sub CancelPendingToolTip(sender As Object, e As MouseButtonEventArgs)
+        Try
+            Dim Current As DependencyObject = TryCast(e.OriginalSource, DependencyObject)
+            Do While Current IsNot Nothing
+                Dim Fe As FrameworkElement = TryCast(Current, FrameworkElement)
+                If Fe IsNot Nothing AndAlso Fe.ToolTip IsNot Nothing Then
+                    If ToolTipService.GetIsEnabled(Fe) Then
+                        ToolTipService.SetIsEnabled(Fe, False)
+                        ScheduleToolTipRestore(Fe)
+                    End If
+                    Return
+                End If
+                Current = ParentOf(Current)
+            Loop
+        Catch ex As Exception
+            '提示只是装饰，出问题不影响点击本身
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 等鼠标离开被点击的元素后，把悬浮提示恢复可用。
+    ''' <para/>
+    ''' 用轮询而不是挂 MouseLeave：点击常常伴随页面切换，元素可能在没收到 MouseLeave 的情况下就被卸载，
+    ''' 那样 IsEnabled 会一直停在 False，这个按钮从此再也没有提示。轮询按 IsMouseOver 判断，
+    ''' 元素被卸载时它自然就是 False，一样能恢复。
+    ''' 另外设了轮询上限，避免极端情况下（鼠标一直按在按钮上）留一个永远在跑的计时器。
+    ''' </summary>
+    Private Shared Sub ScheduleToolTipRestore(Fe As FrameworkElement)
+        Dim Ticks As Integer = 0
+        Dim Timer As New Windows.Threading.DispatcherTimer With {.Interval = New TimeSpan(0, 0, 0, 0, 300)}
+        AddHandler Timer.Tick,
+            Sub()
+                Ticks += 1
+                Try
+                    If Fe.IsMouseOver AndAlso Ticks < 200 Then Return
+                    Timer.Stop()
+                    ToolTipService.SetIsEnabled(Fe, True)
+                Catch ex As Exception
+                    Timer.Stop()
+                End Try
+            End Sub
+        Timer.Start()
+    End Sub
+
+    ''' <summary>
+    ''' 普通 TextBox（InputBox 样式）单击时清掉已有选区，与 MyTextBox 的处理保持一致。
+    ''' <para/>WPF 默认把「在选区上按下」当成拖拽选区的起点：双击全选后单击不落光标、
+    ''' 选区还留着，要靠下一次单击才清掉，于是看起来在「全选／取消全选」之间来回跳。
+    ''' 先清掉，再让它自己按点击位置定位光标；双击（ClickCount ≥ 2，选词）不干预。
+    ''' </summary>
+    Private Sub TextBox_CollapseSelectionOnClick(sender As Object, e As MouseButtonEventArgs)
+        Dim Box As TextBox = TryCast(sender, TextBox)
+        If Box Is Nothing Then Return
+        If e.ClickCount > 1 OrElse Box.SelectionLength = 0 Then Return
+        Try
+            Dim Index As Integer = -1
+            Try
+                Index = Box.GetCharacterIndexFromPoint(e.GetPosition(Box), True)
+            Catch ex As Exception
+            End Try
+            If Index < 0 Then Index = Box.CaretIndex
+            Index = Math.Max(0, Math.Min(Index, Box.Text.Length))
+            Box.CaretIndex = Index
+            Box.Select(Index, 0)
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>取父级：可视树优先，ContentElement（Run 之类）走逻辑树。</summary>
+    Private Shared Function ParentOf(Node As DependencyObject) As DependencyObject
+        If Node Is Nothing Then Return Nothing
+        Try
+            If TypeOf Node Is Visual OrElse TypeOf Node Is System.Windows.Media.Media3D.Visual3D Then
+                Return VisualTreeHelper.GetParent(Node)
+            End If
+        Catch
+        End Try
+        Try
+            Return LogicalTreeHelper.GetParent(Node)
+        Catch
+            Return Nothing
+        End Try
+    End Function
 
     '开始
     Private Sub Application_Startup(sender As Object, e As StartupEventArgs) Handles Me.Startup

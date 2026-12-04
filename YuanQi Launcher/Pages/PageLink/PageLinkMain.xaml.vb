@@ -973,14 +973,25 @@ Public Class PageLinkMain
             Dim TimeIn As Integer = If(Fast, 170, 300)
             Dim TimeDelay As Integer = If(Fast, 20, 70)
             Dim ScaleFrom As Double = If(Fast, 0.99, 0.975)
+            '外框的变形时长跟内容的节奏对齐：返回选择页时内容淡入更快，外框也收得利索些，
+            '否则会出现「字已经出来了、框还在慢慢缩」的错位感
+            If CardMain IsNot Nothing Then CardMain.MorphTime = If(Fast, 200, 280)
             For Each Layer As FrameworkElement In New FrameworkElement() {PanSelect, PanRoom, PanDone}
                 If Layer Is Nothing OrElse Layer Is Target Then Continue For
                 If Layer.Visibility = Visibility.Visible Then
                     AniStop("Link Layer " & Layer.Name)
-                    AniStart({
-                        AaOpacity(Layer, -Layer.Opacity, TimeOut, 0, New AniEaseOutFluent),
-                        AaCode(Sub() Layer.Visibility = Visibility.Collapsed, TimeOut + 20)
-                    }, "Link Layer " & Layer.Name)
+                    If Fast Then
+                        '回退到选择层时旧层直接收起：淡出 80ms + 延后 20ms 塌陷，外框得等这 100ms
+                        '才开始缩，看着就是"已经回到选择页了，框过一会才收"。
+                        '直接隐藏后高度在点击当帧就变了，外框从第一帧起就在缩。
+                        Layer.Visibility = Visibility.Collapsed
+                        Layer.Opacity = 1
+                    Else
+                        AniStart({
+                            AaOpacity(Layer, -Layer.Opacity, TimeOut, 0, New AniEaseOutFluent),
+                            AaCode(Sub() Layer.Visibility = Visibility.Collapsed, TimeOut + 20)
+                        }, "Link Layer " & Layer.Name)
+                    End If
                 End If
             Next
             AniStop("Link Layer " & Target.Name)
@@ -1568,6 +1579,25 @@ Public Class PageLinkMain
 #Region "定时任务"
 
     '启动
+    ''' <summary>
+    ''' 卡片外框的换形态动画。
+    ''' <para/>三层（选择 / 房间 / 完成）互换时，卡片高度、宽度跨度都不小，而 MyCard 默认那套
+    ''' 150ms 强缓出是给清单卡"缩一下"用的，用在这里一下就弹完了，看着发脆。
+    ''' 这里只给这一张卡片换成更长的时长、两头都软的曲线，外框跟着内容一起"长"出来。
+    ''' </summary>
+    Private Sub ApplyCardMorphProfile() Handles Me.Loaded
+        Try
+            If CardMain Is Nothing OrElse _MorphProfileApplied Then Return
+            _MorphProfileApplied = True
+            CardMain.MorphTime = 280
+            CardMain.MorphEase = New AniEaseInout(New AniEaseInFluent(AniEasePower.Weak),
+                                                  New AniEaseOutFluent(AniEasePower.Middle), 0.35)
+        Catch ex As Exception
+            Logger.Warn(ex, "联机页卡片动画参数设置失败")
+        End Try
+    End Sub
+    Private _MorphProfileApplied As Boolean = False
+
     Private Sub StartTimerThread() Handles Me.Loaded
         Static IsTimerStarted As Boolean = False
         If IsTimerStarted Then Return

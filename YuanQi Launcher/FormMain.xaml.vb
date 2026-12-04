@@ -21,6 +21,32 @@ Public Class FormMain
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
         '统计更新日志条目
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 427 Then 'Release 2.16.0.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "内置网页工具条重做：图标键 + 细滚动条，网页显示区域更大，刷新键在加载中自动变为停止"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "修复内置网页在界面缩放或页面动画时点击位置与显示位置错位的问题（输入框看着在左边、点了却没反应）"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "修复输入框只有压在文字那一行才能按住拖动框选的问题，整块输入区都能框选"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "修复双击选中后单击不落光标、在「全选」与「取消全选」之间来回跳的问题"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "开屏图标飞行途中切换页面时，图标会跟着主页一起收下去"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "新增工具箱「炼药查询」：支持药水、喷溅药水、滞留药水、药箭与合成物五类物品的配方查询，逐步列出投入物、酿造材料与产物"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "末地种子地图改为按地表高度区分岛屿与虚空，仅对实际存在地形的区域着色"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "修复种子地图视野缩小至约 60% 及以下时，切换维度出现停滞与画面空白的问题"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "优化末地种子地图的打开、拖动与缩放性能，与主世界保持一致"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "指令查询与炼药查询的搜索框支持拼音首字母检索"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "种子地图维度切换改为滑块式选中，滑块随选中项移动，文字颜色同步过渡"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "炼药查询切换物品时，卡片高度与酿造流程逐行平滑过渡，不再出现瞬时位移"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "重做矿石分布切换矿石的左右滑动：旧内容以位图快照完整滑出，卡片不再停留于偏移位置，连续切换不再叠加残影"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "炼药查询的进入动画改为左侧清单先行入场，右侧卡片依次跟进"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "优化矿石分布切换矿石与切换维度的滑动流畅度，翻页期间不再逐帧刷新检查器"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(1, "调整工具箱左侧顺序，游戏统计移至下载之后"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(1, "修复高缩放比例屏幕下矿石分布翻页时旧内容模糊的问题，快照改为按元素实际 DPI 抓取"))
+            End If
+            If LastVersion < 425 Then 'Release 2.15.5.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "重做账户池与账户切换：切换后列表立刻刷新，当前账户直接标「使用中」，不再出现选完账户列表不动、账户像是被吞掉的情况"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "优化：切换正版账户几乎瞬时完成——仍在有效期内的登录令牌会被直接复用，快过期时再在后台悄悄续期，不再每次都要干等好几秒"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "新增：指令台 NBT 补全支持高版本 / 低版本切换（1.20.5+ 的 [] 组件写法与 {} 旧 NBT 写法），写完物品 ID 可以直接点「添加组件」继续填"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "修复：低版本种子地图缩小到一定程度后比例错乱（纵向被压缩成竖条纹），现在各级缩放的采样完全对齐"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化：正版登录的拥有权校验与玩家档案获取改为并行，登录与切换都更快"))
+            End If
             If LastVersion < 423 Then 'Release 2.15.4.2
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "新增：下载页社区资源支持微软翻译，默认关闭；名称和详情可分别设置为全部翻译、只翻译鼠标悬浮项、翻译非鼠标悬浮项或不翻译"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "优化：翻译优先处理可见资源的标题，再处理详情；等待结果时在英文内容末尾显示旋转加载图标，并加入内存与本地缓存"))
@@ -159,6 +185,27 @@ Public Class FormMain
             '3：BUG+ IMP* FEAT-
             '2：BUG* IMP-
             '1：BUG-
+            If LastVersion < 428 Then 'Snapshot 2.16.0.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "新增工具箱「炼药查询」：药水、喷溅药水、滞留药水、药箭与合成物的配方查询"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "末地种子地图改为仅对实际存在地形的区域着色，虚空不再被涂成陆地"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "修复种子地图缩小后切换维度的停滞与白屏问题"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "优化末地种子地图的打开与拖动性能，与主世界一致"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "搜索支持拼音首字母检索"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "种子地图维度切换改为滑块式选中，文字颜色同步过渡"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "炼药查询切换物品时高度与流程平滑衔接"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "重做矿石分布切换矿石的左右滑动，旧内容完整滑出，卡片不再停留于偏移位置"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "修复炼药查询切换后位移、连续点击分类卡住与九宫格空白的问题"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "优化矿石分布切换矿石与切换维度的滑动流畅度"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(1, "调整工具箱左侧顺序"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(1, "修复高缩放比例屏幕下矿石分布翻页时旧内容模糊的问题"))
+            End If
+            If LastVersion < 426 Then 'Snapshot 2.15.5.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "重做账户池与账户切换：列表实时刷新、当前账户标「使用中」，不再有账户消失"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "切换正版账户改为复用有效令牌，瞬时完成；快过期时后台续期"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "指令台 NBT 补全支持高/低版本切换（[] 组件 / {} 旧 NBT）"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "修复低版本种子地图缩小后比例错乱（纵向压缩成竖条纹）"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "正版登录的拥有权校验与档案获取并行化"))
+            End If
             If LastVersion < 424 Then 'Snapshot 2.15.4.2
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "新增：社区资源微软翻译，支持名称与详情独立模式、可见项优先、加载动画和本地缓存"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "优化：新下载或导入的版本自动选中；收藏版本不再重载页面；版本可直接打开文件夹"))
@@ -419,6 +466,16 @@ Public Class FormMain
 
     '窗口加载
     Private IsWindowLoadFinished As Boolean = False
+
+    ''' <summary>
+    ''' 窗口与启动动画是否已经收尾。更新提示等它变 True 再弹，避免和开屏动画抢镜；
+    ''' 后台线程可以安全读取（只是个 Boolean 字段）。
+    ''' </summary>
+    Public ReadOnly Property IsStartupSettled As Boolean
+        Get
+            Return IsWindowLoadFinished
+        End Get
+    End Property
     ''' <summary>本次启动是不是「全新安装后的第一次启动」——即这个程序目录以前没跑过启动器。</summary>
     Private IsFirstUseRun As Boolean = False
 
@@ -485,7 +542,8 @@ Public Class FormMain
         '加载 UI
         InitializeComponent()
         ApplyWindowAccelerationMode()
-        AddHandler Me.PreviewMouseDown, AddressOf OnSplashPreviewMouseDown
+        '开屏期间不再统一拦截鼠标按下：切页请求由 PageChangeActual 负责打断开屏，
+        '展开账户池、点日历这类页内操作要放行、让图标继续飞。
         AddHandler Me.PreviewMouseLeftButtonDown, AddressOf OnEggPreviewMouseDown
         AddHandler Me.PreviewMouseRightButtonUp, AddressOf OnWebLinkPreviewMouseRightUp
         '硬件加速模式的窗口是不透明的：Show 之后到首帧渲染之间会露出"启动器本体页面"一瞬。
@@ -860,6 +918,9 @@ Public Class FormMain
             IsRailCollapsed = False
         End Try
         RefreshRailLayout(False)
+        '种子地图页首次构建要解析一整页 XAML、建几百个控件，压在点击那一帧上就是"卡一下"。
+        '鼠标移到导航项上时先把它建好，真正点击时只剩挂载。
+        AddHandler BtnTitleSelectSeedMap.MouseEnter, Sub() PreloadSeedMapPage()
         LabTitleCrumb.Text = PageTitleText(PageCurrent)
         RefreshAccountAvatar()
         Try
@@ -1315,6 +1376,12 @@ Public Class FormMain
     ''' </summary>
     Private Sub SplashBeginFlight()
         If Not SplashIsActive Then Return
+        '页面已经在开屏期间被切走了：没有落点可飞，直接收掉开屏，别让卡片飞向一个已经不在树上的图标
+        If FrmLaunchLeft Is Nothing OrElse Not FrmLaunchLeft.IsVisible Then
+            Logger.Trace("开屏飞行前页面已切换，直接收尾")
+            SplashFinishInstant()
+            Return
+        End If
         '等主页构建完成并完成一次布局：只有量到 Hero 图标的实际尺寸才能算出落点，
         '否则会飞向错误位置（甚至原地不动）。IsArrangeValid 保证不是「刚挂载、还没排版」的中间态。
         Dim HeroImg As FrameworkElement = Nothing
@@ -1388,21 +1455,47 @@ Public Class FormMain
                 End Sub, 1, 880, 0, New AniEaseSplashGlide),
                 AaDouble(SplashBlockScale, ScaleTransform.ScaleXProperty, BlockScale - SplashBlockScale.ScaleX, 720, 0, New AniEaseOutFluent(AniEasePower.Weak)),
                 AaDouble(SplashBlockScale, ScaleTransform.ScaleYProperty, BlockScale - SplashBlockScale.ScaleY, 720, 0, New AniEaseOutFluent(AniEasePower.Weak)),
-                AaOpacity(SplashBlock, -SplashBlock.Opacity, 260, 900, New AniEaseInFluent(AniEasePower.Weak)),
-                AaOpacity(FrmLaunchLeft.ImgInstanceLogo, 1, 260, 900, New AniEaseOutFluent),
-                AaCode(
-                Sub()
-                    PanSplash.Visibility = Visibility.Collapsed
-                    SplashBlock.CacheMode = Nothing '撤掉位图缓存，恢复正常矢量渲染
-                    SplashIsActive = False
-                    Logger.Trace("启动动画完成")
-                    '开屏结束后再补背景图/标题栏/音乐等刷新：此时画面静止，短暂停顿不参与任何动画
-                    AniStart(AaCode(AddressOf DeferredHomeInitLate, 200), "Form Splash After")
-                End Sub, 1140)
+                AaCode(AddressOf SplashHandoverToHeroIcon, 880),
+                AaCode(AddressOf SplashFinishAfterHandover, 890)
             }, "Form Splash Move")
         Catch ex As Exception
             Logger.Warn(ex, "启动动画飞行阶段失败")
             SplashFinishInstant()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 飞行到位的瞬间做交接：点亮首页真实图标、把开屏卡片撤掉。
+    ''' <para/>交接点是 880ms，此刻卡片的落点与缩放都已到位（落点直接量自 ImgInstanceLogo 本身），
+    ''' 所以两者完全重合，切换没有跳变。
+    ''' <para/>在此之前是「卡片再淡出 200ms、真实图标同时淡入」，那 200ms 里卡片仍悬在半空；
+    ''' 此时切页面，首页整体缩小退场而卡片不动，就会出现割裂。
+    ''' 交接之后屏幕上只剩首页自己的图标，首页怎么缩、怎么移、怎么淡，它都跟着走。
+    ''' </summary>
+    Private Sub SplashHandoverToHeroIcon()
+        Try
+            If FrmLaunchLeft IsNot Nothing AndAlso FrmLaunchLeft.ImgInstanceLogo IsNot Nothing Then
+                FrmLaunchLeft.ImgInstanceLogo.Opacity = 1
+            End If
+            If SplashBlock IsNot Nothing Then SplashBlock.Opacity = 0
+        Catch ex As Exception
+            Logger.Warn(ex, "开屏交接失败")
+        End Try
+    End Sub
+
+    ''' <summary>交接完成后收掉开屏覆盖层，并补上被推迟的界面刷新。</summary>
+    Private Sub SplashFinishAfterHandover()
+        Try
+            If PanSplash IsNot Nothing Then PanSplash.Visibility = Visibility.Collapsed
+            If SplashBlock IsNot Nothing Then SplashBlock.CacheMode = Nothing '撤掉位图缓存，恢复正常矢量渲染
+            SplashIsActive = False
+            '交接完成后就不再有「飞行中的卡片」了：此后切页面不需要再收它
+            SplashFlightStarted = False
+            Logger.Trace("启动动画完成")
+            '开屏结束后再补背景图/标题栏/音乐等刷新：此时画面静止，短暂停顿不参与任何动画
+            AniStart(AaCode(AddressOf DeferredHomeInitLate, 200), "Form Splash After")
+        Catch ex As Exception
+            Logger.Warn(ex, "开屏收尾失败")
         End Try
     End Sub
 
@@ -1434,11 +1527,37 @@ Public Class FormMain
             AniStop("Form Plain Reveal Prep")
             Dim NeedFade As Boolean = SplashBlock IsNot Nothing AndAlso SplashBlock.Opacity > 0.01
             If NeedFade Then
-                AniStart({
-                    AaOpacity(SplashBlock, -SplashBlock.Opacity, 130, , New AniEaseInFluent),
-                    AaOpacity(RectSplashWhite, -RectSplashWhite.Opacity, 170, , New AniEaseInFluent),
-                    AaCode(AddressOf EndSplashAbort, 180, True)
-                }, "Form Splash Abort", True)
+                '打断时让卡片「跟着首页一起退场」：不是给它补一个原地缩小的动画，
+                '而是把卡片当成首页里的一层——每帧把它摆到首页坐标系里该在的位置上。
+                '
+                '原因：SplashBlock 在 PanSplash 里，是窗口级覆盖层、与 PanMain 平级，
+                '首页退场（MyPageLeft.TriggerHideAnimation 把整页缩到 0.95 再淡出）时它完全不受影响。
+                '首页那次退场同时包含缩放、位移和淡出，缩放中心还是左页中心而不是图标中心，
+                '所以任何"照着写一遍"的固定动画都对不齐；只有逐帧跟着首页自己的变换才跟得住。
+                '跟随细节见 StartSplashFollowHome。
+                Dim CanFollow As Boolean = SplashBlock IsNot Nothing AndAlso FrmLaunchLeft IsNot Nothing AndAlso SplashFlightStarted
+
+                Dim Anims As New List(Of AniData)
+                If CanFollow Then
+                    '跟随期间卡片不再自己做位移/缩放/透明度：全部由首页决定，
+                    '否则两套动画会互相打架（卡片的旧飞行值还在继续累加）。
+                    '用合成器逐帧回调而不是限时动画：首页退场的实际时长不确定，
+                    '限时动画一结束就跟丢，卡片会停在半路。
+                    StartSplashFollowHome()
+                    '白底（以及节日底色）照常快速淡出，把下面的新页面露出来
+                    Anims.Add(AaOpacity(RectSplashWhite, -RectSplashWhite.Opacity, 170, , New AniEaseInFluent))
+                    Anims.Add(AaOpacity(RectSplashNational, -RectSplashNational.Opacity, 170, , New AniEaseInFluent))
+                    Anims.Add(AaOpacity(RectSplashTexture, -RectSplashTexture.Opacity, 170, , New AniEaseInFluent))
+                    '收尾给到 260ms：首页退场是 110ms 缩放 + 80ms 淡出，留足余量，
+                    '免得卡片在首页还没收完时就被硬切掉。
+                    Anims.Add(AaCode(AddressOf EndSplashAbort, 260, True))
+                Else
+                    '拿不到真实图标（异常兜底）：退回简单淡出
+                    Anims.Add(AaOpacity(SplashBlock, -SplashBlock.Opacity, 130, , New AniEaseInFluent))
+                    Anims.Add(AaOpacity(RectSplashWhite, -RectSplashWhite.Opacity, 170, , New AniEaseInFluent))
+                    Anims.Add(AaCode(AddressOf EndSplashAbort, 180, True))
+                End If
+                AniStart(Anims.ToArray(), "Form Splash Abort", True)
             Else
                 EndSplashAbort()
             End If
@@ -1449,19 +1568,211 @@ Public Class FormMain
         End Try
     End Sub
 
+    '===============================
+    '  开屏被打断：卡片跟着首页一起退场
+    '===============================
+
+    ''' <summary>是否正在让开屏卡片跟随首页退场。</summary>
+    Private SplashFollowing As Boolean = False
+    ''' <summary>跟随起始时间（GetTimeMs）。</summary>
+    Private SplashFollowStartTick As Long = 0
+    ''' <summary>打断瞬间卡片的缩放、透明度与中心（窗口坐标）。</summary>
+    Private SplashFollowStartScale As Double = 1
+    Private SplashFollowStartOpacity As Double = 1
+    Private SplashFollowStartCenter As Point
+    ''' <summary>打断瞬间首页的缩放：卡片缩放换算到「首页局部坐标」要除它。</summary>
+    Private SplashFollowStartPageScale As Double = 1
+    ''' <summary>卡片中心在首页局部坐标里的锚点（打断瞬间）与首页真实图标的锚点（终点）。</summary>
+    Private SplashFollowAnchor As Point
+    Private SplashFollowHeroAnchor As Point
+    Private SplashFollowHasAnchor As Boolean = False
+    Private SplashFollowHasHero As Boolean = False
+    ''' <summary>首页真实图标在首页局部坐标里的缩放比：卡片滑到位时的尺寸。</summary>
+    Private SplashFollowHeroScale As Double = 0
+    ''' <summary>卡片透明度只减不增：页面被换掉后新页面是不透明的，不能把卡片又点亮。</summary>
+    Private SplashFollowLastOpacity As Double = 1
+    ''' <summary>锚点滑到首页图标位置的时长（与首页退场约 110ms 同量级）。</summary>
+    Private Const SplashFollowAnchorMs As Double = 150
+    ''' <summary>跟随兜底时长：超过就交给打断收尾，避免异常时卡片一直挂着。</summary>
+    Private Const SplashFollowMaxMs As Double = 420
+
     ''' <summary>
-    ''' 开屏图标还在飞的时候，用户按到任何按钮都算"他要开始操作了"：
-    ''' 立刻淡出收掉开屏，不要继续霸着屏幕。滚轮不算（那是想滚动看内容）。
+    ''' 挂上合成器逐帧回调，让卡片跟着首页一起退场（缩放 + 位移 + 淡出，缺一不可）。
+    ''' <para/>做法：把卡片当成首页里的一层——记下打断瞬间「卡片中心」在首页局部坐标里的锚点，
+    ''' 之后每帧都用首页自己的变换（TransformToAncestor）把它映射回窗口坐标。
+    ''' 于是首页怎么缩、怎么平移、祖先层怎么动，卡片都跟着一起动；透明度直接取首页的可见度。
+    ''' <para/>另外锚点会朝首页真实图标（ImgInstanceLogo）的位置滑过去，尺寸也一起插值：
+    ''' 打断瞬间还在半空的图标会继续"飞回家"，而不是原地缩掉，也不会有瞬移。
     ''' </summary>
-    Private Sub OnSplashPreviewMouseDown(Sender As Object, E As MouseButtonEventArgs)
+    Private Sub StartSplashFollowHome()
+        If SplashFollowing Then Return
         Try
-            If Not SplashIsActive OrElse Not SplashFlightStarted Then Return
-            '按到哪儿都算"要开始用了"：启动器自己的按钮是画出来的，不是 ButtonBase，
-            '所以不能靠控件类型判断，直接看有没有按下鼠标。滚轮不触发这个事件，滚动仍然只跟随。
-            AbortSplashFlight("鼠标点击")
+            If SplashBlock Is Nothing OrElse SplashBlockScale Is Nothing OrElse SplashBlockPos Is Nothing Then Return
+            If FrmLaunchLeft Is Nothing OrElse PanForm Is Nothing Then Return
+            If FrmLaunchLeft.ActualWidth <= 0.5 OrElse FrmLaunchLeft.ActualHeight <= 0.5 Then Return
+
+            SplashFollowStartTick = GetTimeMs()
+            SplashFollowStartScale = If(SplashBlockScale.ScaleX > 0.001, SplashBlockScale.ScaleX, 1)
+            SplashFollowStartOpacity = SplashBlock.Opacity
+            SplashFollowLastOpacity = SplashFollowStartOpacity
+            SplashFollowStartCenter = SplashBlock.TransformToAncestor(PanForm).Transform(
+                New Point(SplashBlock.ActualWidth / 2, SplashBlock.ActualHeight / 2))
+            SplashFollowStartPageScale = SplashFollowPageScale()
+
+            '卡片中心 → 首页局部坐标：这张"车票"决定卡片在页面里坐在哪个位置
+            SplashFollowHasAnchor = False
+            Dim ToPage As GeneralTransform = PanForm.TransformToDescendant(FrmLaunchLeft)
+            If ToPage IsNot Nothing Then
+                SplashFollowAnchor = ToPage.Transform(SplashFollowStartCenter)
+                SplashFollowHasAnchor = True
+            End If
+
+            '首页真实图标的锚点与尺寸：卡片最后滑到这里、缩到这个大小
+            SplashFollowHasHero = False
+            SplashFollowHeroScale = 0
+            Try
+                Dim HeroIcon = FrmLaunchLeft.ImgInstanceLogo
+                If HeroIcon IsNot Nothing AndAlso HeroIcon.IsArrangeValid AndAlso HeroIcon.ActualWidth > 0.5 AndAlso ToPage IsNot Nothing Then
+                    SplashFollowHeroAnchor = ToPage.Transform(HeroIcon.TransformToAncestor(PanForm).Transform(
+                        New Point(HeroIcon.ActualWidth / 2, HeroIcon.ActualHeight / 2)))
+                    Dim BaseW As Double = SplashBlock.Width
+                    If Double.IsNaN(BaseW) OrElse BaseW <= 0.5 Then BaseW = 104
+                    SplashFollowHeroScale = HeroIcon.ActualWidth / BaseW
+                    SplashFollowHasHero = True
+                End If
+            Catch ex As Exception
+            End Try
+
+            SplashFollowing = True
+            AddHandler System.Windows.Media.CompositionTarget.Rendering, AddressOf SplashFollowHomeFrame
+        Catch ex As Exception
+            SplashFollowing = False
+            Logger.Warn(ex, "启动开屏跟随失败")
+        End Try
+    End Sub
+
+    ''' <summary>摘掉逐帧跟随。</summary>
+    Private Sub StopSplashFollowHero()
+        If Not SplashFollowing Then Return
+        SplashFollowing = False
+        Try
+            RemoveHandler System.Windows.Media.CompositionTarget.Rendering, AddressOf SplashFollowHomeFrame
         Catch ex As Exception
         End Try
     End Sub
+
+    Private Sub SplashFollowHomeFrame(sender As Object, e As EventArgs)
+        If Not SplashFollowing Then Return
+        Try
+            If SplashBlock Is Nothing Then
+                StopSplashFollowHero()
+                Return
+            End If
+            '首页已经被换掉、或跟随超时：跟随到此为止（此刻卡片基本已经看不见了，收尾交给 EndSplashAbort）
+            If FrmLaunchLeft Is Nothing OrElse Not FrmLaunchLeft.IsVisible OrElse
+               GetTimeMs() - SplashFollowStartTick > SplashFollowMaxMs Then
+                StopSplashFollowHero()
+                Return
+            End If
+            SplashFollowHomeStep()
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 逐帧把卡片摆到「首页坐标系里它该在的位置」：锚点在首页局部坐标里从打断位置滑到图标位置，
+    ''' 每帧再用首页当前的变换映射回窗口坐标，所以卡片会跟着首页一起缩小、一起平移、一起淡出。
+    ''' </summary>
+    Private Sub SplashFollowHomeStep()
+        Try
+            If SplashBlock Is Nothing OrElse SplashBlockScale Is Nothing OrElse SplashBlockPos Is Nothing Then Return
+            If FrmLaunchLeft Is Nothing OrElse PanForm Is Nothing Then Return
+
+            Dim PageToForm As GeneralTransform = FrmLaunchLeft.TransformToAncestor(PanForm)
+            If PageToForm Is Nothing Then Return
+
+            '首页当前的缩放与可见度
+            Dim PageScaleNow As Double = SplashFollowPageScale(PageToForm)
+            Dim Elapsed As Double = GetTimeMs() - SplashFollowStartTick
+
+            '锚点进度：0 → 1（缓出，先快后慢，像接着飞完最后一段）
+            Dim K As Double = 0
+            If SplashFollowHasHero Then K = New AniEaseOutFluent(AniEasePower.Middle).GetValue((Elapsed / SplashFollowAnchorMs).Clamp(0, 1))
+
+            '目标中心
+            Dim TargetCenter As Point
+            If SplashFollowHasAnchor Then
+                Dim Anchor As New Point(
+                    SplashFollowAnchor.X + (SplashFollowHeroAnchor.X - SplashFollowAnchor.X) * K,
+                    SplashFollowAnchor.Y + (SplashFollowHeroAnchor.Y - SplashFollowAnchor.Y) * K)
+                TargetCenter = PageToForm.Transform(Anchor)
+            Else
+                '兜底：拿不到卡片在页面里的锚点时，绕首页中心按同一比例缩放（方向至少是对的）
+                Dim Pivot As Point = PageToForm.Transform(New Point(FrmLaunchLeft.ActualWidth / 2, FrmLaunchLeft.ActualHeight / 2))
+                TargetCenter = New Point(Pivot.X + (SplashFollowStartCenter.X - Pivot.X) * PageScaleNow,
+                                         Pivot.Y + (SplashFollowStartCenter.Y - Pivot.Y) * PageScaleNow)
+            End If
+
+            '目标缩放：打断时的尺寸 ↔ 首页图标尺寸，再乘上首页当前的缩放
+            Dim LocalScale As Double = SplashFollowStartScale / Math.Max(0.05, SplashFollowStartPageScale)
+            If SplashFollowHasHero AndAlso SplashFollowHeroScale > 0.01 Then
+                LocalScale = LocalScale + (SplashFollowHeroScale - LocalScale) * K
+            End If
+            Dim TargetScale As Double = Math.Max(0.02, LocalScale * PageScaleNow)
+
+            '先改缩放（绕卡片中心，中心不动），再按中心差值补位移
+            SplashBlockScale.ScaleX = TargetScale
+            SplashBlockScale.ScaleY = TargetScale
+
+            Dim NowCenter As Point = SplashBlock.TransformToAncestor(PanForm).Transform(
+                New Point(SplashBlock.ActualWidth / 2, SplashBlock.ActualHeight / 2))
+            SplashBlockPos.X += TargetCenter.X - NowCenter.X
+            SplashBlockPos.Y += TargetCenter.Y - NowCenter.Y
+
+            '透明度：首页淡出多少，卡片就淡多少；页面迟迟不淡（例如点了当前页）时自己收尾
+            Dim SelfFade As Double = 1
+            If Elapsed > 150 Then SelfFade = (1 - (Elapsed - 150) / 100).Clamp(0, 1)
+            Dim Op As Double = SplashFollowStartOpacity * SplashFollowPageFade() * SelfFade
+            If Op > SplashFollowLastOpacity Then Op = SplashFollowLastOpacity
+            SplashFollowLastOpacity = Math.Max(0, Op)
+            SplashBlock.Opacity = SplashFollowLastOpacity
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>首页当前的缩放系数（首页局部 → 窗口 的映射长度比）。</summary>
+    Private Function SplashFollowPageScale(Optional PageToForm As GeneralTransform = Nothing) As Double
+        Try
+            If FrmLaunchLeft Is Nothing OrElse PanForm Is Nothing Then Return 1
+            If PageToForm Is Nothing Then PageToForm = FrmLaunchLeft.TransformToAncestor(PanForm)
+            If PageToForm Is Nothing Then Return 1
+            Dim A As Point = PageToForm.Transform(New Point(0, 0))
+            Dim B As Point = PageToForm.Transform(New Point(10, 0))
+            Dim Len As Double = Math.Sqrt((B.X - A.X) ^ 2 + (B.Y - A.Y) ^ 2)
+            If Len <= 0.05 Then Return 1
+            Return Len / 10
+        Catch ex As Exception
+            Return 1
+        End Try
+    End Function
+
+    ''' <summary>首页整体的可见度：首页自身与祖先层（PanMainLeft、PanMain…）透明度的乘积。</summary>
+    Private Function SplashFollowPageFade() As Double
+        Dim Fade As Double = 1
+        Try
+            Dim Cur As DependencyObject = FrmLaunchLeft
+            Do While Cur IsNot Nothing
+                If Cur Is PanForm Then Exit Do
+                Dim Fe = TryCast(Cur, FrameworkElement)
+                If Fe IsNot Nothing Then Fade *= Fe.Opacity.Clamp(0, 1)
+                Dim V = TryCast(Cur, Visual)
+                If V Is Nothing Then Exit Do
+                Cur = VisualTreeHelper.GetParent(V)
+            Loop
+        Catch ex As Exception
+        End Try
+        Return Fade.Clamp(0, 1)
+    End Function
 
     Private Sub EndSplashAbort()
         Try
@@ -1521,11 +1832,32 @@ Public Class FormMain
             SplashFlightStarted = False
             SplashIconSwapTick = 0
             SplashAborting = False
+            StopSplashFollowHero()
             StopSplashSettleWatch()
             StopSplashWatchdog()
             If PanSplash IsNot Nothing Then PanSplash.Visibility = Visibility.Collapsed
             If RectSplashTexture IsNot Nothing Then RectSplashTexture.Visibility = Visibility.Collapsed
             If SplashBlock IsNot Nothing Then SplashBlock.CacheMode = Nothing
+            '打断飞行时卡片会跟着首页一起缩到 0.95，这里必须复位成初始的 0.9 并清掉位移，
+            '否则同一进程内再次播放开屏（或异常兜底后）会带着上次的缩放和偏移出场。
+            If SplashBlockScale IsNot Nothing Then
+                SplashBlockScale.ScaleX = 0.9
+                SplashBlockScale.ScaleY = 0.9
+            End If
+            If SplashBlockPos IsNot Nothing Then
+                SplashBlockPos.X = 0
+                SplashBlockPos.Y = 0
+            End If
+            If SplashBlock IsNot Nothing Then
+                '飞行前会把投影摘掉（位图缓存会把阴影裁成硬边方形），这里恢复回来
+                If SplashBlock.Effect Is Nothing Then
+                    SplashBlock.Effect = New System.Windows.Media.Effects.DropShadowEffect With {
+                        .Color = Colors.Black, .BlurRadius = 14, .ShadowDepth = 2,
+                        .Direction = 270, .Opacity = 0.13,
+                        .RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance}
+                End If
+                SplashBlock.Opacity = 0
+            End If
             SplashIsActive = False
             LabTitleLogo.Opacity = 1
             PanTitle.Opacity = 1
@@ -1634,7 +1966,7 @@ Public Class FormMain
     '以下三个方法由 StartSplashAnimation 调用，触发规则见 ModSplashEvent：
     '  · 春节：春节当天及前后 3 天
     '  · 国庆：10 月 1 日及前后 3 天
-    '  · 彩蛋：每次启动 2% 概率
+    '  · 彩蛋：每次启动 0.3% 概率
     '  · 快捷方式参数 -spring / -national / -egg 可强制触发
     '
     '约定：返回 True 表示本次动画已由该方法接管（后续自行负责收尾，例如调用 SplashFinishInstant）；
@@ -2198,8 +2530,12 @@ Public Class FormMain
     '移动
     Private Sub FormDragMove(sender As Object, e As MouseButtonEventArgs) Handles PanTitle.MouseLeftButtonDown, PanMsg.MouseLeftButtonDown
         On Error Resume Next
+        '只有真正点在标题栏上才允许双击最大化 / 还原。
+        '弹窗遮罩 PanMsg 覆盖整个窗口，对话框里的标题文字、白边都不属于可交互控件，
+        '以前双击它们会冒泡到这里，把整个启动器最大化 / 最小化——看起来就是"双击 UI 触发了最大化"。
+        Dim OnTitleBar As Boolean = Object.ReferenceEquals(sender, PanTitle)
         If e.ClickCount = 2 Then
-            '双击标题栏 / 弹窗空白处最大化、还原；点在按钮等控件上时不应触发
+            If Not OnTitleBar Then Return
             If IsInteractiveSource(e.OriginalSource) Then Return
             ToggleMaximize()
             Return
@@ -2236,6 +2572,9 @@ Public Class FormMain
     ''' <summary>记住窗口位置（最小化时 Left/Top 会变成 -32000，不保存）。</summary>
     ''' <summary>最小化时让种子地图释放缓存、停止后台刷新；还原时重新加载。</summary>
     Private Sub FormMain_StateChanged(sender As Object, e As EventArgs) Handles Me.StateChanged
+        '最小化 / 还原时把浮层一起收掉或恢复：提示气泡和浮动返回键是独立窗口，
+        '主窗口最小化以后它们还挂在屏幕上，会一直浮在游戏窗口前面。
+        SyncOverlayPopups()
         Try
             If FrmSeedMapMain Is Nothing Then Return
             If WindowState = WindowState.Minimized Then
@@ -2609,14 +2948,85 @@ Public Class FormMain
         RepositionHintPopup()
     End Sub
 
+    ''' <summary>布局完成时兜底校准浮层位置：还原动画 / 换显示器这类场景 LocationChanged 拿不到。</summary>
+    Private Sub FrmMain_LayoutUpdated(sender As Object, e As EventArgs) Handles Me.LayoutUpdated
+        RefreshPopupAnchor()
+    End Sub
+
     Private Sub FrmMain_SizeChanged(sender As Object, e As SizeChangedEventArgs) Handles Me.SizeChanged
-        RepositionHintPopup()
+        '窗口尺寸变化时 PanForm 的 ActualHeight 要等这一轮布局才更新，
+        '立刻算会用到旧高度（放大 / 还原时气泡差一截），所以延到渲染优先级再定位一次。
+        Dispatcher.BeginInvoke(New Action(AddressOf RepositionHintPopup), Windows.Threading.DispatcherPriority.Render)
     End Sub
 
     Private Sub RepositionHintPopup()
-        RepositionPopup(PopHint)
-        RepositionPopup(PopFloatingBack)
+        '提示气泡贴在内容区左下角：96 = 左侧留白，内容区高度 - 224（24 底边距 + 200 气泡容器高）
+        Dim HintY As Double = Math.Max(0, PanForm.ActualHeight - 224)
+        PlacePopupOnContent(PopHint, 96, HintY)
         RepositionFloatingBack()
+    End Sub
+
+    ''' <summary>上一次用到的窗口位置 / 内容区尺寸，用来判断"要不要重新定位浮层"。</summary>
+    Private _PopupAnchorX As Double = Double.NaN
+    Private _PopupAnchorY As Double = Double.NaN
+    Private _PopupAnchorW As Double = 0
+    Private _PopupAnchorH As Double = 0
+
+    ''' <summary>
+    ''' 每次布局完成都检查一次窗口位置和内容区尺寸。
+    ''' 窗口被拖动 / 缩放 / 最大化 / 从最小化还原 / 换显示器之后都可能变，
+    ''' 光靠 LocationChanged 有时候拿不到（例如还原动画期间），这里按几何变化兜底，
+    ''' 只有真的变了才重新定位，平时一次布局就一次浮点比较。
+    ''' 比较用的是 WPF 自己的 DIP 值（Left / Top / ActualWidth / ActualHeight），
+    ''' 不做任何屏幕坐标换算，避免 DPI 带来的误差。
+    ''' </summary>
+    Private Sub RefreshPopupAnchor()
+        Try
+            If PanForm Is Nothing OrElse Not PanForm.IsVisible Then Return
+            If (PopHint Is Nothing OrElse Not PopHint.IsOpen) AndAlso
+               (PopFloatingBack Is Nothing OrElse Not PopFloatingBack.IsOpen) Then Return
+            Dim L As Double = Me.Left
+            Dim T As Double = Me.Top
+            Dim W As Double = PanForm.ActualWidth
+            Dim H As Double = PanForm.ActualHeight
+            If W < 200 OrElse H < 240 Then Return
+            If Math.Abs(L - _PopupAnchorX) < 0.01 AndAlso Math.Abs(T - _PopupAnchorY) < 0.01 AndAlso
+               Math.Abs(W - _PopupAnchorW) < 0.01 AndAlso Math.Abs(H - _PopupAnchorH) < 0.01 Then Return
+            _PopupAnchorX = L : _PopupAnchorY = T : _PopupAnchorW = W : _PopupAnchorH = H
+            RepositionHintPopup()
+        Catch
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 把 Popup 贴到内容区的指定位置（内容区左上角为原点，单位 DIP）。
+    ''' <para/>
+    ''' 这里用 <c>PlacementMode.Relative</c> 相对 PlacementTarget 定位，**完全不碰屏幕坐标**：
+    ''' 之前用 Absolute + PointToScreen 自己算屏幕坐标，两个坑都会把气泡甩到启动器外面：
+    ''' 一是 150% 缩放下 Absolute 的 HorizontalOffset / VerticalOffset 会被当成设备像素，
+    ''' 算出来的值直接偏左上；二是布局还没稳定时内容区高度是 0，算出的 Y 会变成负数，
+    ''' 气泡就跑到窗口上方去了。
+    ''' <para/>
+    ''' 另外单纯改偏移量不足以让 WPF 重算位置（值没变它认为不用动），
+    ''' 所以顺手把 Placement 切一轮强制重算——两次赋值都在同一个同步块里，
+    ''' 中间状态不会被渲染，看不到闪烁。
+    ''' </summary>
+    Private Sub PlacePopupOnContent(P As System.Windows.Controls.Primitives.Popup, X As Double, Y As Double)
+        Try
+            If P Is Nothing OrElse PanForm Is Nothing Then Return
+            '布局还没稳定（宽高为 0 或明显偏小）时不要定位：
+            '这时算出来的 Y 是负数，气泡会直接出现在窗口外面。等下一次布局后
+            'RefreshPopupAnchor 发现几何变了会再调一次。
+            If PanForm.ActualWidth < 200 OrElse PanForm.ActualHeight < 240 Then Return
+            P.PlacementTarget = PanForm
+            P.HorizontalOffset = X
+            P.VerticalOffset = Y
+            '强制 Popup 重算一次位置（相对定位，跟着目标走，不需要任何屏幕坐标换算）
+            P.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+            P.Placement = System.Windows.Controls.Primitives.PlacementMode.Relative
+        Catch
+            '定位失败就保持原位置，不要把异常冒到布局回调里
+        End Try
     End Sub
 
     ''' <summary>
@@ -2635,7 +3045,6 @@ Public Class FormMain
             If PanExtraButtons IsNot Nothing AndAlso PanExtraButtons.Visibility = Visibility.Visible Then
                 ExtraHeight = PanExtraButtons.ActualHeight + PanExtraButtons.Margin.Bottom
             End If
-            PopFloatingBack.HorizontalOffset = Math.Max(0, PanForm.ActualWidth - ButtonSize - EdgeMargin)
             '有附加按钮时贴近那一列的上沿（只留 ExtraGap）；没有时才按基础下边距贴底
             Dim BottomMargin As Double
             If ExtraHeight > 0 Then
@@ -2643,7 +3052,9 @@ Public Class FormMain
             Else
                 BottomMargin = BaseBottomMargin
             End If
-            PopFloatingBack.VerticalOffset = -(ButtonSize + BottomMargin)
+            PlacePopupOnContent(PopFloatingBack,
+                                Math.Max(0, PanForm.ActualWidth - ButtonSize - EdgeMargin),
+                                Math.Max(0, PanForm.ActualHeight - ButtonSize - BottomMargin))
         Catch ex As Exception
         End Try
     End Sub
@@ -2690,11 +3101,11 @@ Public Class FormMain
     Private Sub SyncOverlayPopups()
         Try
             Dim Active As Boolean = IsActive AndAlso WindowState <> WindowState.Minimized AndAlso Visibility = Visibility.Visible AndAlso Not IsSleeping
+            '先把坐标算好、再打开：反过来的话 Popup 会先用上一次的旧坐标显示一帧，
+            '看起来就是气泡跑到启动器外面去了，动一下窗口才回位。
+            RepositionHintPopup()
             If PopHint IsNot Nothing Then PopHint.IsOpen = Active
-            If PopFloatingBack IsNot Nothing Then
-                RepositionFloatingBack()
-                PopFloatingBack.IsOpen = Active AndAlso _FloatingBackWanted
-            End If
+            If PopFloatingBack IsNot Nothing Then PopFloatingBack.IsOpen = Active AndAlso _FloatingBackWanted
         Catch ex As Exception
             Logger.Warn(ex, "同步浮层弹窗状态失败")
         End Try
@@ -2709,28 +3120,11 @@ Public Class FormMain
     End Sub
 
     Private Sub UpdateHintOffset()
-        Try
-            If PopHint Is Nothing Then Return
-            '96 = 左侧导航栏 72 + 内容区留白 24；-224 = 底部留白 24 + 气泡容器高度 200
-            PopHint.HorizontalOffset = 96
-            PopHint.VerticalOffset = -224
-        Catch
-        End Try
+        '气泡位置统一由 RepositionHintPopup / PlacePopupOnContent 按内容区实时计算，
+        '这里保留入口，避免调用点散落。
+        RepositionHintPopup()
     End Sub
 
-    Private Sub RepositionPopup(P As System.Windows.Controls.Primitives.Popup)
-        Try
-            If P Is Nothing OrElse Not P.IsOpen Then Return
-            'Popup 会把屏幕坐标缓存起来：横纵都要动一下，窗口移动/缩放后才会重新计算
-            Dim OffsetX = P.HorizontalOffset
-            Dim OffsetY = P.VerticalOffset
-            P.HorizontalOffset = OffsetX + 0.001
-            P.VerticalOffset = OffsetY + 0.001
-            P.HorizontalOffset = OffsetX
-            P.VerticalOffset = OffsetY
-        Catch
-        End Try
-    End Sub
     Private Sub BtnRailToggle_Click() Handles BtnRailToggle.Click
         IsRailCollapsed = Not IsRailCollapsed
         RefreshRailLayout(True)
@@ -3396,6 +3790,18 @@ Public Class FormMain
             Catch ex As Exception
                 Logger.Warn(ex, "处理鼠标侧键失败")
             End Try
+        ElseIf msg = &H112 Then 'WM_SYSCOMMAND：任务栏点击最小化窗口时由系统发出还原请求
+            Dim Cmd As Integer = wParam.ToInt32() And &HFFF0
+            If Cmd = &HF020 Then 'SC_MINIMIZE
+                Logger.Info("窗口最小化")
+            ElseIf Cmd = &HF120 Then 'SC_RESTORE
+                '分层 + 无边框窗口在还原时偶尔会把这次请求丢掉，
+                '表现就是"点一次任务栏没反应、要再点一次才出来"。
+                '这里不指望 WPF 自己处理，默认处理之后再补一次 Win32 级别的还原。
+                ScheduleRestoreIfStillMinimized("SC_RESTORE")
+            End If
+        ElseIf msg = &H6 Then 'WM_ACTIVATE：窗口被激活却仍是最小化，也是同一种"还原请求被吞"
+            If (wParam.ToInt32() And &HFFFF) <> 0 Then ScheduleRestoreIfStillMinimized("WM_ACTIVATE")
         ElseIf msg = 400 * 16 + 2 Then
             Logger.Info($"收到置顶信息：{hwnd.ToInt64}")
             '窗口尚未加载完成时也要把可见性与窗口状态修好，否则会出现「点了一次没反应」
@@ -3406,6 +3812,29 @@ Public Class FormMain
     End Function
 
     '窗口隐藏与置顶
+    ''' <summary>
+    ''' 任务栏点击还原时，系统发出的 SC_RESTORE / WM_ACTIVATE 有可能被"样式重建"打断而丢掉，
+    ''' 表现就是点一次没反应、要再点一次才出来。这里等默认处理跑完再看一眼：
+    ''' 如果窗口还停在最小化，就自己补一次 Win32 还原。窗口已经出来的话什么都不做。
+    ''' </summary>
+    Private Sub ScheduleRestoreIfStillMinimized(Reason As String)
+        Try
+            Dispatcher.BeginInvoke(New Action(
+                Sub()
+                    Try
+                        If WindowState <> WindowState.Minimized Then Return
+                        Logger.Info($"窗口还原请求（{Reason}）没有生效，补一次 Win32 还原")
+                        RestoreWindowNative(New Interop.WindowInteropHelper(Me).Handle)
+                        WindowState = WindowState.Normal
+                        Activate()
+                    Catch ex As Exception
+                        Logger.Warn(ex, "补还原窗口失败")
+                    End Try
+                End Sub), Windows.Threading.DispatcherPriority.Background)
+        Catch ex As Exception
+        End Try
+    End Sub
+
     Private _Hidden As Boolean = False
     Public Property Hidden As Boolean
         Get
@@ -3423,14 +3852,18 @@ Public Class FormMain
             Else
                 '取消隐藏
                 If Left < -2000 Then Left += 10000
-                ShowWindowToTop()
+                '游戏还在跑的时候只把窗口显示出来，不抢前台：
+                '抢前台会让启动器直接盖到游戏窗口上（"游戏画面出来之后启动器突然挡在前面"）。
+                ShowWindowToTop(StealForeground:=Not ModWatcher.HasRunningMinecraft)
             End If
         End Set
     End Property
     ''' <summary>
     ''' 把当前窗口拖到最前面。
+    ''' <paramref name="StealForeground"/> 为 False 时只把窗口显示出来，不抢前台、也不做置顶抖动——
+    ''' 游戏正在跑的时候抢前台会把启动器盖到游戏窗口上。
     ''' </summary>
-    Public Sub ShowWindowToTop()
+    Public Sub ShowWindowToTop(Optional StealForeground As Boolean = True)
         RunInUi(
         Sub()
             Try
@@ -3440,22 +3873,44 @@ Public Class FormMain
                 Visibility = Visibility.Visible
                 ShowInTaskbar = True
                 WindowState = WindowState.Normal
-                '用 Win32 置顶再取消：WPF 里连续写 Topmost = True / False 会被合并，
-                '偶尔留下永久置顶，表现就是启动器一直盖着游戏窗口
                 Dim Hwnd As IntPtr = New Interop.WindowInteropHelper(Me).Handle
-                '系统级还原（最小化时只改 WindowState 有时不会真正出现），再置顶 + 抢前台
-                RestoreWindowNative(Hwnd)
-                SetWindowTopmost(Hwnd, True) '偶尔 SetForegroundWindow 失效
-                SetWindowTopmost(Hwnd, False)
-                SetForegroundWindow(Hwnd)
-                Activate()
-                Focus()
+                '系统级还原（最小化时只改 WindowState 有时不会真正出现）
+                RestoreWindowNative(Hwnd, Activate:=StealForeground)
+                If StealForeground Then
+                    Logger.Info($"把启动器提到最前（游戏运行中={ModWatcher.HasRunningMinecraft}，调用 {ShowWindowCaller()}）")
+                    '用 Win32 置顶再取消：WPF 里连续写 Topmost = True / False 会被合并，
+                    '偶尔留下永久置顶，表现就是启动器一直盖着游戏窗口
+                    SetWindowTopmost(Hwnd, True) '偶尔 SetForegroundWindow 失效
+                    SetWindowTopmost(Hwnd, False)
+                    SetForegroundWindow(Hwnd)
+                    Activate()
+                    Focus()
+                End If
                 Logger.Trace($"窗口已置顶，位置：({Left}, {Top}), {Width} x {Height}")
             Catch ex As Exception
                 Logger.Warn(ex, "窗口置顶失败")
             End Try
         End Sub)
     End Sub
+
+    ''' <summary>记录一次「把启动器提到最前」是谁触发的，便于定位"启动器忽然盖住游戏"。</summary>
+    Private Function ShowWindowCaller() As String
+        Try
+            Dim St As New Diagnostics.StackTrace(2, False)
+            Dim Parts As New List(Of String)
+            For i As Integer = 0 To Math.Min(3, St.FrameCount - 1)
+                Dim F As Diagnostics.StackFrame = St.GetFrame(i)
+                If F Is Nothing Then Continue For
+                Dim M As Reflection.MethodBase = F.GetMethod()
+                If M Is Nothing Then Continue For
+                Dim TypeName As String = If(M.DeclaringType Is Nothing, "?", M.DeclaringType.Name)
+                Parts.Add(TypeName & "." & M.Name)
+            Next
+            Return String.Join(" ← ", Parts)
+        Catch ex As Exception
+            Return "?"
+        End Try
+    End Function
 
     ''' <summary>确保窗口不在最上层：启动游戏后把前台让给游戏窗口。</summary>
     Public Sub ClearWindowTopmost()
@@ -3563,6 +4018,7 @@ Public Class FormMain
         OtherGameStats = 4
         OtherCommandQuery = 5
         OtherDownload = 6
+        OtherBrewingGuide = 7
         InstanceOverall = 0
         InstanceSetup = 1
         InstanceModify = 2
@@ -4283,8 +4739,9 @@ Public Class FormMain
     ''' 切换现有页面的实际方法。
     ''' </summary>
     Private Sub PageChangeActual(Stack As PageStackData, Optional SubType As PageSubType = -1)
-        '保险：开屏图标正在飞行时切换页面（用户点了导航/版本选择等），落点已失效，
-        '先把飞行中的卡片淡出收掉，避免它悬在屏幕上或把 SplashIsActive 卡住
+        '一切切页请求（导航栏、存档行、版本卡片……）都要打断开屏图标的飞行：
+        '先把飞行中的卡片淡出收掉，避免它悬在屏幕上或把 SplashIsActive 卡住，
+        '然后照常切过去。不切页的页内操作（展开账户池、点日历）不经过这里，图标照常继续飞。
         If SplashFlightStarted Then AbortSplashFlight("切换页面")
         If PageCurrent = Stack AndAlso (PageCurrentSub = SubType OrElse SubType = -1) Then Return
         If Stack.Page = PageType.InstanceSetup AndAlso PageInstanceLeft.Instance IsNot Nothing AndAlso McInstanceLock.IsLocked(PageInstanceLeft.Instance) Then
@@ -4359,9 +4816,14 @@ Public Class FormMain
                     If FrmLinkMain Is Nothing Then FrmLinkMain = New PageLinkMain
                     PageChangeAnim(New MyPageLeft, FrmLinkMain)
                 Case PageType.SeedMap '种子地图
-                    If FrmSeedMapMain Is Nothing Then FrmSeedMapMain = New PageSeedMap
+                    Dim SwSeedMap As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+                    If FrmSeedMapMain Is Nothing Then
+                        FrmSeedMapMain = New PageSeedMap
+                        Logger.Info($"种子地图页面构建：{SwSeedMap.ElapsedMilliseconds} ms")
+                    End If
                     BeginSeedMapEntryTransition(FrmSeedMapMain)
                     PageChangeAnim(New MyPageLeft, FrmSeedMapMain)
+                    Logger.Info($"种子地图入场：上一页 {PageLast.Page}，调用 {SeedMapEntryCaller()}，构建 {SwSeedMap.ElapsedMilliseconds} ms")
                 Case PageType.Setup '设置
                     If FrmSetupLeft Is Nothing Then FrmSetupLeft = New PageSetupLeft
                     PageChangeAnim(FrmSetupLeft, FrmSetupLeft.PageGet(SubType))
@@ -4430,6 +4892,45 @@ Public Class FormMain
     ''' <summary>是否为占满内容区、进入时需要折叠导航栏的全幅页面（网页 / 种子地图）。</summary>
     Private Function IsFullBleedPage(Page As PageType) As Boolean
         Return Page = PageType.Web OrElse Page = PageType.SeedMap
+    End Function
+
+    ''' <summary>
+    ''' 鼠标悬浮在「种子地图」导航项上时先把这个页面建好（只建，不挂载、不生成地图）。
+    ''' 这样点击时省掉「解析整页 XAML + 建几百个控件」的那一次开销，也不用再让出一帧。
+    ''' </summary>
+    Private Sub PreloadSeedMapPage()
+        If FrmSeedMapMain IsNot Nothing Then Return
+        If Not IsLoaded Then Return
+        Try
+            Dim Sw As Diagnostics.Stopwatch = Diagnostics.Stopwatch.StartNew()
+            FrmSeedMapMain = New PageSeedMap
+            Logger.Info($"种子地图页面预构建（悬浮预热）：{Sw.ElapsedMilliseconds} ms")
+        Catch ex As Exception
+            FrmSeedMapMain = Nothing
+            Logger.Warn(ex, "预构建种子地图页面失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 记录一次种子地图入场是谁触发的。这个页面入场代价高，一旦被反复触发就会表现为卡顿，
+    ''' 所以在日志里直接带上调用链，定位时不用猜。
+    ''' </summary>
+    Private Function SeedMapEntryCaller() As String
+        Try
+            Dim St As New Diagnostics.StackTrace(2, False)
+            Dim Parts As New List(Of String)
+            For i As Integer = 0 To Math.Min(3, St.FrameCount - 1)
+                Dim F As Diagnostics.StackFrame = St.GetFrame(i)
+                If F Is Nothing Then Continue For
+                Dim M As Reflection.MethodBase = F.GetMethod()
+                If M Is Nothing Then Continue For
+                Dim TypeName As String = If(M.DeclaringType Is Nothing, "?", M.DeclaringType.Name)
+                Parts.Add(TypeName & "." & M.Name)
+            Next
+            Return String.Join(" ← ", Parts)
+        Catch ex As Exception
+            Return "?"
+        End Try
     End Function
 
     ''' <summary>

@@ -19,6 +19,107 @@ Public Class McCommand
     Public Property Example As String = ""
     ''' <summary>额外搜索关键词（别名等）。</summary>
     Public Property Keywords As String = ""
+    ''' <summary>
+    ''' 预先拼好的「全部可搜索文本」，搜索时只查这一个串。
+    ''' <para/>以前每次按键都要遍历 Name / Keywords / Description / Category / Example /
+    ''' LegacyExample / 每条语法 / 每个参数名和说明，一个字符一个字符地 IndexOf，
+    ''' 几百条指令 × 十几次调用，每敲一个键都要跑一遍。现在只查一个串。
+    ''' </summary>
+    Public Property SearchBlob As String = ""
+    ''' <summary>SearchBlob 的小写版本（搜索统一按小写比较，避免每次 ToLower）。</summary>
+    Public Property SearchBlobLower As String = ""
+    ''' <summary>名称 / 分类的拼音首字母，用于 zl → 指令 这类拼音搜索。</summary>
+    Public Property SearchInitials As String = ""
+    ''' <summary>
+    ''' 这条指令从哪个版本开始存在。
+    ''' <para/>三段都要能表达：1.21.6 的 dialog、1.21.9 的 fetchprofile，
+    ''' 只记到 minor 会把它们错算成 1.21 就有。
+    ''' </summary>
+    Public Property SinceMajor As Integer = 0
+    Public Property SinceMinor As Integer = 0
+    Public Property SinceBuild As Integer = 0
+    ''' <summary>
+    ''' 这条指令在某版本之前被移除（例如 1.13 删掉了一大批旧指令）。0 表示仍在。
+    ''' </summary>
+    Public Property UntilMajor As Integer = 0
+    Public Property UntilMinor As Integer = 0
+    Public Property UntilBuild As Integer = 0
+    ''' <summary>
+    ''' 旧版（1.13 之前）的语法行；有值时低版本实例优先用这套。
+    ''' <para/>1.13 是「扁平化」分水岭：物品/方块从数字 ID 改成带命名空间的字符串，
+    ''' give、setblock 这些指令的写法完全不同，不能一套语法套所有版本。
+    ''' </summary>
+    Public Property LegacySyntaxes As New List(Of String)
+    ''' <summary>旧版示例。</summary>
+    Public Property LegacyExample As String = ""
+
+    ''' <summary>
+    ''' 拼出搜索用的文本块（由 BuildCommands 结束时统一调用一次）。
+    ''' 改完指令表后必须重算，否则搜索不到新内容。
+    ''' </summary>
+    Public Sub RebuildSearchBlob()
+        Dim Sb As New Text.StringBuilder()
+        Sb.Append(Name).Append(vbLf)
+        Sb.Append(Category).Append(vbLf)
+        Sb.Append(Description).Append(vbLf)
+        Sb.Append(Keywords).Append(vbLf)
+        Sb.Append(Example).Append(vbLf)
+        Sb.Append(LegacyExample).Append(vbLf)
+        For Each Line In Syntaxes
+            Sb.Append(Line).Append(vbLf)
+        Next
+        For Each Line In LegacySyntaxes
+            Sb.Append(Line).Append(vbLf)
+        Next
+        For Each A As KeyValuePair(Of String, String) In Args
+            Sb.Append(A.Key).Append(vbLf)
+            Sb.Append(A.Value).Append(vbLf)
+        Next
+        SearchBlob = Sb.ToString()
+        SearchBlobLower = SearchBlob.ToLowerInvariant()
+        SearchInitials = (ModPinyin.Initials(Name) & " " & ModPinyin.Initials(Category)).Trim()
+    End Sub
+
+    ''' <summary>当前实例能不能用这条指令（取不到版本时一律当作能用）。</summary>
+    Public Function AvailableIn(Vanilla As Version) As Boolean
+        If Vanilla Is Nothing Then Return True
+        If SinceMajor > 0 Then
+            If CompareVer(Vanilla, SinceMajor, SinceMinor, SinceBuild) < 0 Then Return False
+        End If
+        If UntilMajor > 0 Then
+            If CompareVer(Vanilla, UntilMajor, UntilMinor, UntilBuild) >= 0 Then Return False
+        End If
+        Return True
+    End Function
+
+    ''' <summary>把「主.次.三段」和 Version 比大小：小于返回 -1，相等 0，大于 1。</summary>
+    Private Shared Function CompareVer(V As Version, Major As Integer, Minor As Integer, Build As Integer) As Integer
+        If V.Major <> Major Then Return If(V.Major < Major, -1, 1)
+        If V.Minor <> Minor Then Return If(V.Minor < Minor, -1, 1)
+        If V.Build <> Build Then Return If(V.Build < Build, -1, 1)
+        Return 0
+    End Function
+
+    ''' <summary>
+    ''' 按版本取该用的语法行：1.13 之前有旧写法就用旧写法。
+    ''' <para/>注意不能写 <c>Vanilla.Major &lt; 13</c>：<c>Version</c> 把 "1.21" 解析成
+    ''' Major=1 / Minor=21，所以对 1.x 全线这个条件都成立，会把新语法也当成旧写法。
+    ''' 必须按「主.次」整体比较。
+    ''' </summary>
+    Public Function SyntaxesFor(Vanilla As Version) As List(Of String)
+        If LegacySyntaxes Is Nothing OrElse LegacySyntaxes.Count = 0 Then Return Syntaxes
+        If Vanilla Is Nothing Then Return Syntaxes
+        '1.13 之前用旧写法
+        If CompareVer(Vanilla, 1, 13, 0) < 0 Then Return LegacySyntaxes
+        Return Syntaxes
+    End Function
+
+    ''' <summary>按版本取示例。</summary>
+    Public Function ExampleFor(Vanilla As Version) As String
+        If LegacyExample = "" OrElse Vanilla Is Nothing Then Return Example
+        If CompareVer(Vanilla, 1, 13, 0) < 0 Then Return LegacyExample
+        Return Example
+    End Function
 
 End Class
 
@@ -32,6 +133,65 @@ Public Module ModCommand
 
     ''' <summary>所有出现过的分类（保持表内顺序）。</summary>
     Public ReadOnly Categories As List(Of String) = GetCategories()
+
+    ''' <summary>
+    ''' 指令查询页可选的目标版本（新 → 旧）。
+    ''' <para/>只列「指令写法真的变过」的版本，不是所有 MC 版本：1.13 扁平化、
+    ''' 1.14 loot、1.17 item、1.20.5 物品组件、1.21.2 拆分 tool/food ——
+    ''' 这些才是分水岭，中间的补丁版写法完全一样，列出来只会让列表变长。
+    ''' <para/>26.x 是 2026 年起的新版本号规则（与种子地图页保持一致）。
+    ''' </summary>
+    Public ReadOnly VersionNames As New List(Of String) From {
+        "26.4", "26.3", "26.2", "26.1", "26.0",
+        "1.21.9", "1.21.6", "1.21.5", "1.21.4", "1.21.2", "1.21", "1.20.5", "1.20",
+        "1.19", "1.18", "1.17", "1.16", "1.15", "1.14", "1.13", "1.12",
+        "1.11", "1.10", "1.9", "1.8", "1.7", "1.6", "1.5", "1.4", "1.3", "1.2", "1.1", "1.0"}
+
+    ''' <summary>把 "1.20.5" 这样的显示名解析成可比较的 Version；失败返回 Nothing。</summary>
+    Public Function ParseVersion(Name As String) As Version
+        If String.IsNullOrWhiteSpace(Name) Then Return Nothing
+        Dim Text As String = Name.Trim()
+        If Text.StartsWith("Java", StringComparison.OrdinalIgnoreCase) Then Text = Text.Substring(4).Trim()
+        If Text.StartsWith("版", StringComparison.Ordinal) Then Text = Text.Substring(1).Trim()
+        Dim Parts() As String = Text.Split("."c)
+        If Parts.Length < 2 Then Return Nothing
+        Dim Major As Integer, Minor As Integer
+        If Not Integer.TryParse(Parts(0), Major) Then Return Nothing
+        If Not Integer.TryParse(Parts(1), Minor) Then Return Nothing
+        Dim Build As Integer = 0
+        If Parts.Length >= 3 Then Integer.TryParse(Parts(2), Build)
+        Return New Version(Major, Minor, Build)
+    End Function
+
+    ''' <summary>按显示名找下标，找不到返回 -1。</summary>
+    Public Function IndexOfVersionName(Name As String) As Integer
+        For I As Integer = 0 To VersionNames.Count - 1
+            If String.Equals(VersionNames(I), Name, StringComparison.OrdinalIgnoreCase) Then Return I
+        Next
+        Return -1
+    End Function
+
+    ''' <summary>
+    ''' 找一个和给定版本最接近的列表项下标：优先「不大于它的最新一项」。
+    ''' 实例是 1.20.1 时定位到 1.20；实例是 1.21.4 时定位到 1.21.4；
+    ''' 实例比列表里最新的还新（例如 26.9）时用第一项。
+    ''' <para/>解析不出数字的（快照 25w14a 之类）返回 0，落到最新写法上——
+    ''' 快照基本都在跟最新版，比落回 1.0 合理得多。
+    ''' </summary>
+    Public Function NearestVersionIndex(Target As Version) As Integer
+        If VersionNames.Count = 0 Then Return -1
+        If Target Is Nothing Then Return 0
+        Dim Parsed As Integer = 0
+        For I As Integer = 0 To VersionNames.Count - 1
+            Dim V As Version = ParseVersion(VersionNames(I))
+            If V Is Nothing Then Continue For
+            Parsed += 1
+            If V <= Target Then Return I
+        Next
+        If Parsed = 0 Then Return 0
+        '比列表里最旧的还旧：用最后一项
+        Return VersionNames.Count - 1
+    End Function
 
     Private Function GetCategories() As List(Of String)
         Dim Out As New List(Of String) From {"全部"}
@@ -81,6 +241,28 @@ Public Module ModCommand
         Return C
     End Function
 
+    ''' <summary>
+    ''' 给一条指令补上版本信息与旧版语法。
+    ''' <para/><paramref name="SinceMajor"/>/<paramref name="SinceMinor"/>/<paramref name="SinceBuild"/>
+    ''' 表示从哪个版本起存在；<paramref name="LegacySyntax"/> 是 1.13 之前那套写法（数字 ID 时代）。
+    ''' </summary>
+    Private Sub Ver(C As McCommand, SinceMajor As Integer, SinceMinor As Integer,
+                    Optional SinceBuild As Integer = 0,
+                    Optional UntilMajor As Integer = 0, Optional UntilMinor As Integer = 0,
+                    Optional LegacySyntax As String() = Nothing, Optional LegacyExample As String = "")
+        C.SinceMajor = SinceMajor
+        C.SinceMinor = SinceMinor
+        C.SinceBuild = SinceBuild
+        C.UntilMajor = UntilMajor
+        C.UntilMinor = UntilMinor
+        If LegacySyntax IsNot Nothing Then
+            For Each Line In LegacySyntax
+                C.LegacySyntaxes.Add(Line)
+            Next
+        End If
+        C.LegacyExample = LegacyExample
+    End Sub
+
     Private Function BuildCommands() As List(Of McCommand)
         Dim L As New List(Of McCommand)
 
@@ -92,6 +274,10 @@ Public Module ModCommand
                    "物品", "物品 ID，例如 minecraft:diamond_sword、minecraft:apple，后面可以跟 NBT 数据。",
                    "数量", "要给予的数量，省略时为 1。"},
                   "/give @s minecraft:diamond 64"))
+        '1.13 之前是数字 ID + 损伤值的老写法
+        Ver(L(L.Count - 1), 0, 0,
+            LegacySyntax:={"/give {目标玩家} {物品数字ID} {数量} {损伤值} {NBT}"},
+            LegacyExample:="/give @s 264 64 0 {display:{Name:""钻石""}}")
 
         L.Add(Cmd("clear", "物品", 2, "清空玩家背包，或只清掉指定物品。",
                   {"/clear {目标玩家} {物品} {最大数量}"},
@@ -99,6 +285,9 @@ Public Module ModCommand
                    "物品", "只清理这一种物品，省略时清空整个背包。",
                    "最大数量", "最多清理多少个，省略时全部清掉。"},
                   "/clear @s minecraft:stone"))
+        Ver(L(L.Count - 1), 0, 0,
+            LegacySyntax:={"/clear {目标玩家} {物品数字ID} {最大数量}"},
+            LegacyExample:="/clear @s 1 10")
 
         L.Add(Cmd("enchant", "物品", 2, "给手持物品附加附魔。",
                   {"/enchant {目标玩家} {附魔} {等级}"},
@@ -106,26 +295,39 @@ Public Module ModCommand
                    "附魔", "附魔 ID，例如 sharpness 锋利、protection 保护、mending 经验修补。",
                    "等级", "附魔等级，不能超过该附魔自身的上限。"},
                   "/enchant @s minecraft:sharpness 5"))
+        Ver(L(L.Count - 1), 0, 0,
+            LegacySyntax:={"/enchant {目标玩家} {附魔数字ID} {等级}"},
+            LegacyExample:="/enchant @s 16 5")
 
         L.Add(Cmd("item", "物品", 2, "替换或修改容器方块、实体背包里的物品（1.17+）。",
-                  {"/item replace {目标容器} {槽位} {物品} {数量}"},
-                  {"目标容器", "目标容器，例如 block 100 64 0 container.0，或 entity @s armor.head。",
-                   "槽位", "容器中的槽位名，例如 container.0 ~ container.26、weapon.mainhand。",
+                  {"/item replace block {x} {y} {z} {槽位} with {物品} {数量}",
+                   "/item replace entity {目标} {槽位} with {物品} {数量}"},
+                  {"x", "方块容器的 X 坐标，可用 ~ 表示相对位置。",
+                   "y", "方块容器的 Y 坐标。",
+                   "z", "方块容器的 Z 坐标。",
+                   "目标", "拥有背包的实体，通常写 @s。",
+                   "槽位", "容器中的槽位名，例如 container.0 ~ container.26、weapon.mainhand、armor.head。",
                    "物品", "要放入的物品 ID。",
-                   "数量", "放入的数量。"},
+                   "数量", "放入的数量，省略时为 1。"},
                   "/item replace entity @s weapon.mainhand with minecraft:netherite_sword"))
+        '1.17 才加入
+        Ver(L(L.Count - 1), 1, 17)
 
         L.Add(Cmd("loot", "物品", 2, "把战利品表抽出来的结果给玩家、放进容器或丢在地上。",
                   {"/loot give {目标玩家} loot {战利品表}"},
                   {"目标玩家", "接收物品的玩家。",
                    "战利品表", "战利品表 ID，例如 minecraft:chests/simple_dungeon。"},
                   "/loot give @s loot minecraft:chests/simple_dungeon"))
+        '1.14 才加入
+        Ver(L(L.Count - 1), 1, 14)
 
         L.Add(Cmd("recipe", "物品", 2, "给予或收回玩家的合成配方。",
                   {"/recipe give {目标玩家} {配方}"},
                   {"目标玩家", "目标玩家，@a 表示所有玩家。",
                    "配方", "配方 ID，或 * 表示全部配方。"},
                   "/recipe give @s *"))
+        '1.12 才加入
+        Ver(L(L.Count - 1), 1, 12)
 
         '================ 玩家 ================
 
@@ -160,6 +362,8 @@ Public Module ModCommand
                   {"/spectate {目标}"},
                   {"目标", "要观察的实体，省略时退出观察。"},
                   "/spectate Steve"))
+        '1.15 才加入
+        Ver(L(L.Count - 1), 1, 15)
 
         L.Add(Cmd("xp", "玩家", 2, "给予、设置或查询经验值与等级。",
                   {"/xp add {目标玩家} {数量}", "/xp set {目标玩家} {数量}", "/xp query {目标玩家} {查询项}"},
@@ -352,12 +556,33 @@ Public Module ModCommand
                    "方块", "要判断的方块 ID。"},
                   "/execute as @a at @s run summon minecraft:lightning_bolt ~ ~ ~"))
 
-        L.Add(Cmd("data", "数据", 2, "读取、合并或修改方块、实体、存储中的 NBT 数据。",
+        L.Add(Cmd("data", "数据", 2, "读取、合并或修改方块、实体、存储中的 NBT 数据（1.13+）。",
                   {"/data get {目标} {路径}", "/data merge {目标} {NBT数据}"},
                   {"目标", "block 坐标 / entity 选择器 / storage 命名空间:名称。",
                    "路径", "NBT 路径，例如 Pos、Inventory[0]。",
                    "NBT数据", "要写入的 NBT 复合标签。"},
                   "/data get entity @s Inventory"))
+        '1.13 才把 entitydata / blockdata / tileentitydata 合并成 data
+        Ver(L(L.Count - 1), 1, 13)
+
+        '—— 1.13 之前的老指令：被 data 取代，只在旧版本里存在 ——
+        L.Add(Cmd("entitydata", "数据", 2, "修改实体的 NBT 数据（1.13 前；之后改用 /data）。",
+                  {"/entitydata {目标} {NBT数据}"},
+                  {"目标", "要修改的实体，用选择器指定。",
+                   "NBT数据", "要合并进去的 NBT，例如 {NoAI:1b}。"},
+                  "/entitydata @e[type=zombie,limit=1] {NoAI:1b}"))
+        '1.13 起被移除
+        Ver(L(L.Count - 1), 1, 8, UntilMajor:=1, UntilMinor:=13)
+
+        L.Add(Cmd("blockdata", "数据", 2, "修改方块实体的 NBT 数据（1.13 前；之后改用 /data）。",
+                  {"/blockdata {x} {y} {z} {NBT数据}"},
+                  {"x", "方块 X 坐标。",
+                   "y", "方块 Y 坐标。",
+                   "z", "方块 Z 坐标。",
+                   "NBT数据", "要合并进去的 NBT，例如 {Lock:""""}。"},
+                  "/blockdata 100 64 0 {Lock:""""}"))
+        '1.13 起被移除
+        Ver(L(L.Count - 1), 1, 8, UntilMajor:=1, UntilMinor:=13)
 
         L.Add(Cmd("function", "数据", 2, "运行数据包中的函数。",
                   {"/function {函数名}"},
@@ -523,12 +748,55 @@ Public Module ModCommand
                   {"最小值", "随机范围的下界。",
                    "最大值", "随机范围的上界。"},
                   "/random value 1..100"))
+        '1.20.2 才加入
+        Ver(L(L.Count - 1), 1, 20, 2)
 
         L.Add(Cmd("setidletimeout", "其他", 3, "设置挂机多久后踢出玩家。",
                   {"/setidletimeout {分钟}"},
                   {"分钟", "允许的挂机分钟数，0 表示从不踢出。"},
                   "/setidletimeout 30"))
 
+        '================ 新版本（1.21.5 / 26.x） ================
+
+        L.Add(Cmd("dialog", "其他", 2, "向玩家弹出一个对话框（1.21.6+）。",
+                  {"/dialog show {目标玩家} {对话框}"},
+                  {"目标玩家", "接收对话框的玩家，@a 表示所有玩家。",
+                   "对话框", "对话框 ID，例如 minecraft:server_links；也可以直接写内联的对话框定义。"},
+                  "/dialog show @s minecraft:server_links"))
+        '对话框是 1.21.6 引入的
+        Ver(L(L.Count - 1), 1, 21, 6)
+
+        L.Add(Cmd("waypoint", "其他", 2, "管理定位栏上的路径点（1.21.6+）。",
+                  {"/waypoint modify {目标玩家} color {颜色}", "/waypoint list"},
+                  {"目标玩家", "路径点所属的玩家。",
+                   "颜色", "路径点颜色，例如 red、blue、#FF8800。"},
+                  "/waypoint modify @s color red"))
+        Ver(L(L.Count - 1), 1, 21, 6)
+
+        L.Add(Cmd("fetchprofile", "其他", 2, "按名称或 UUID 拉取玩家档案（1.21.9+）。",
+                  {"/fetchprofile name {玩家名}", "/fetchprofile id {UUID}"},
+                  {"玩家名", "要查询的玩家名。",
+                   "UUID", "要查询的玩家 UUID。"},
+                  "/fetchprofile name Notch"))
+        Ver(L(L.Count - 1), 1, 21, 9)
+
+        L.Add(Cmd("swing", "其他", 2, "让实体播放挥手动画（1.21.5+）。",
+                  {"/swing {目标}"},
+                  {"目标", "要挥手的目标，可以用选择器。"},
+                  "/swing @a"))
+        Ver(L(L.Count - 1), 1, 21, 5)
+
+        L.Add(Cmd("rotate", "其他", 2, "旋转实体朝向（1.21.2+）。",
+                  {"/rotate {目标} {角度}"},
+                  {"目标", "要旋转的实体，可以用选择器。",
+                   "角度", "朝向角度，写法同 tp 的朝向参数。"},
+                  "/rotate @s ~ 0"))
+        Ver(L(L.Count - 1), 1, 21, 2)
+
+        '建完就把搜索文本拼好：以后每次按键只查这一个串，不再逐字段遍历
+        For Each C In L
+            C.RebuildSearchBlob()
+        Next
         Return L
     End Function
 

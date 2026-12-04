@@ -10,25 +10,47 @@ Public Module ModAnimation
 
     ''' <summary>
     ''' 动画速度。最大为 200。
+    ''' <para/>帧循环里每帧都会读它，所以按 0.5 秒缓存一次；设置项改了之后最多半秒生效。
     ''' </summary>
     Public ReadOnly Property AniSpeed As Double
         Get
+            Dim Now As Long = GetTimeMs()
+            If SpeedCache > 0 AndAlso Now - SpeedCacheTick < 500 Then Return SpeedCache
             Dim Setting As Integer = Settings.Get(Of Integer)("SystemDebugAnim")
-            Return If(Setting >= 30, 200, (Setting * 0.1 + 0.1).Clamp(0.1, 3))
+            SpeedCache = If(Setting >= 30, 200, (Setting * 0.1 + 0.1).Clamp(0.1, 3))
+            SpeedCacheTick = Now
+            Return SpeedCache
         End Get
     End Property
+    Private SpeedCache As Double = -1
+    Private SpeedCacheTick As Long = 0
     ''' <summary>
-    ''' 动画组列表。
+    ''' 动画组列表（按组名查）。
     ''' </summary>
     Public AniGroups As New Dictionary(Of String, AniGroupEntry)
+    ''' <summary>
+    ''' 帧循环实际遍历的表：存的是**动画组对象本身**，不是组名。
+    ''' <para/>以前每帧读 Dictionary.Values（每次新建一个 List）再用 ElementAt 找下标；
+    ''' 现在按下标遍历这张表，帧内不再产生集合分配。
+    ''' <para/>按对象而不是按名字存，是为了「同名动画被新动画顶掉」时能安全共存：
+    ''' 旧组就地打上结束标记继续留在表里（它可能正在被当前循环遍历），
+    ''' 新组作为另一个对象另占一格，刻尾统一收掉已结束的。
+    ''' </summary>
+    Private ReadOnly AniGroupList As New List(Of AniGroupEntry)
+    ''' <summary>正在动画刻内（此时不允许直接改集合，改成打标记，刻尾统一收尾）。</summary>
+    Private InAniTick As Boolean = False
     Public Class AniGroupEntry
         Public Data As List(Of AniData)
         Public StartTick As Long
         Public Uuid As Integer = GetUuid()
+        ''' <summary>组名（刻尾回收时要按名字核对字典）。</summary>
+        Public Name As String = ""
         ''' <summary>
         ''' 本组动画期间挂了位图缓存的元素，结束时逐个撤销（见 ModRenderPerf）。
         ''' </summary>
         Public CachedElements As New List(Of UIElement)
+        ''' <summary>本组已经跑完（或已被停止），等动画刻收尾时移除。</summary>
+        Public Finished As Boolean = False
     End Class
     ''' <summary>
     ''' 上一次记刻的时间。
@@ -756,6 +778,12 @@ Public Module ModAnimation
     ''' <param name="AniGroup">由 Aa 开头的函数初始化的 AniData 对象集合。</param>
     ''' <param name="Name">动画组的名称。如果重复会直接停止同名动画组。</param>
     Public Sub AniStart(AniGroup As IList, Optional Name As String = "", Optional RefreshTime As Boolean = False)
+        '动画组集合只在 UI 线程改（帧循环也在 UI 线程遍历它）；
+        '确实在后台线程调用时投递过去，避免和帧循环撞在一起。
+        If ShouldMarshalToUi() Then
+            RunInUi(Sub() AniStart(AniGroup, Name, RefreshTime))
+            Return
+        End If
         If RefreshTime Then AniLastTick = GetTimeMs() '避免处理动画时已经造成了极大的延迟，导致动画突然结束
         '添加到正在执行的动画组
         Dim AllAnis = New List(Of AniData)
@@ -770,11 +798,21 @@ Public Module ModAnimation
         If Name = "" Then
             Name = NewEntry.Uuid
         Else
-            AniStop(Name)
+            '同名动画被顶掉：旧组就地停跑（自己的动画数据一个都不动，正在遍历它的循环仍然安全），
+            '新组另占一格；旧组在刻尾统一收掉。绝不能在这里替换旧组的 Data——
+            '旧组的 AaCode 回调往往就是在这次 AniStart 里触发的（页面切换、加载环状态机都是这种写法），
+            '换了列表会让正在进行的遍历写到新列表上，把新动画的条目删掉（表现为控件永远停在透明）。
+            Dim Existing As AniGroupEntry = Nothing
+            If AniGroups.TryGetValue(Name, Existing) AndAlso Existing IsNot Nothing Then
+                ModRenderPerf.ReleaseAniCache(Existing.CachedElements) '旧组挂的位图缓存先还回去
+                Existing.Finished = True
+            End If
         End If
+        NewEntry.Name = Name
         '分层窗口只能软件渲染：动画期间把被搬运的元素缓存成位图，帧内就只剩合成
         ModRenderPerf.PrepareAniCache(AllAnis, NewEntry.CachedElements)
-        AniGroups.Add(Name, NewEntry)
+        AniGroups(Name) = NewEntry
+        AniGroupList.Add(NewEntry)
         '新动画：若帧钩子因空闲被摘掉了，这里重新挂上（RunInUi 在 UI 线程时是同步执行的）
         RunInUi(AddressOf EnsureAniRenderHook)
     End Sub
@@ -789,17 +827,41 @@ Public Module ModAnimation
     ''' </summary>
     ''' <param name="name">需要停止的动画组的名称。</param>
     Public Sub AniStop(Name As String)
+        If ShouldMarshalToUi() Then
+            RunInUi(Sub() AniStop(Name))
+            Return
+        End If
         Dim Entry As AniGroupEntry = Nothing
         If AniGroups.TryGetValue(Name, Entry) AndAlso Entry IsNot Nothing Then
             ModRenderPerf.ReleaseAniCache(Entry.CachedElements)
+            Entry.Finished = True
+            '不在动画刻里时可以立刻从字典和遍历表里摘掉，没动画时也不会留一个空壳
+            If Not InAniTick Then
+                AniGroups.Remove(Name)
+                AniGroupList.Remove(Entry)
+            End If
         End If
-        AniGroups.Remove(Name)
+        '动画刻里改集合会让遍历错位（AaCode 里 AniStop 是常见操作），统一交给刻尾收尾
     End Sub
+    ''' <summary>
+    ''' 当前是否确实不在 UI 线程上（只有能确认在后台线程时才返回 True）。
+    ''' <para/>拿不到 Application 的启动早期按「不投递」处理，保持原有行为。
+    ''' </summary>
+    Private Function ShouldMarshalToUi() As Boolean
+        Try
+            Dim App = System.Windows.Application.Current
+            If App Is Nothing Then Return False
+            Return Not App.Dispatcher.CheckAccess()
+        Catch ex As Exception
+            Return False
+        End Try
+    End Function
     ''' <summary>
     ''' 获取动画是否正在进行中。
     ''' </summary>
     Public Function AniIsRun(Name As String) As Boolean
-        Return AniGroups.ContainsKey(Name)
+        Dim Entry As AniGroupEntry = Nothing
+        Return AniGroups.TryGetValue(Name, Entry) AndAlso Entry IsNot Nothing AndAlso Not Entry.Finished
     End Function
 
 #End Region
@@ -863,6 +925,10 @@ Public Module ModAnimation
     ''' <summary>每个呈现帧推进一次动画。</summary>
     Private Sub AniRenderTick(sender As Object, e As EventArgs)
         Try
+            If AniGroupList.Count = 0 Then
+                ReleaseAniRenderHook() '空闲：停止逐帧唤醒
+                Return
+            End If
             Dim Now As Long = GetTimeMs()
             Dim DeltaTime As Long = (Now - AniLastTick).Clamp(0, 100000)
             If DeltaTime < 3 Then Return
@@ -880,7 +946,7 @@ Public Module ModAnimation
             AniCount = 0
             ModRenderPerf.NotifyFrame(DeltaTime) '按真实帧间隔判断是否在掉帧，必要时降低特效开销
             AniTimer(DeltaTime * AniSpeed)
-            If AniGroups.Count = 0 Then ReleaseAniRenderHook() '空闲：停止逐帧唤醒
+            If AniGroupList.Count = 0 Then ReleaseAniRenderHook() '空闲：停止逐帧唤醒
         Catch ex As Exception
             Logger.Error(ex, "动画帧执行失败", LogBehavior.AlertThenCrash)
         End Try
@@ -888,17 +954,30 @@ Public Module ModAnimation
 
     ''' <summary>
     ''' 动画定时器事件。
+    ''' <para/>遍历 AniGroupList（存的是组对象），帧内不改集合：跑完/被停止的组只打标记，
+    ''' 刻尾一次性移除。这样刻内 AaCode 里调用 AniStop / AniStart（页面切换、加载环状态机
+    ''' 都是这种写法）不会让遍历错位，也不会碰到别的组的数据。
     ''' </summary>
     Public Sub AniTimer(DeltaTick As Double)
+        InAniTick = True
         Try
 
-            Dim i As Integer = -1
+            Dim i As Integer = 0
             '循环每个动画组
-            Do While i + 1 < AniGroups.Count
-                i += 1
-                '初始化
-                Dim Entry As AniGroupEntry = AniGroups.Values(i)
-                If Entry.StartTick > AniLastTick Then Continue Do '跳过本刻之后开始的动画
+            Do While i < AniGroupList.Count
+                Dim Entry As AniGroupEntry = AniGroupList(i)
+                If Entry Is Nothing Then
+                    AniGroupList.RemoveAt(i)
+                    Continue Do
+                End If
+                If Entry.Finished Then
+                    i += 1
+                    Continue Do '本刻内已被停止 / 已被同名新组顶掉，等收尾统一移除
+                End If
+                If Entry.StartTick > AniLastTick Then
+                    i += 1
+                    Continue Do '跳过本刻之后开始的动画
+                End If
                 Dim CanRemoveAfter = True '是否应该去除“之后”标记
                 Dim ii = 0
 
@@ -921,7 +1000,7 @@ Public Module ModAnimation
                             If Anim.TypeMain = AniType.Color AndAlso Not Anim.Obj(2) = "" Then Anim.Obj(0).SetResourceReference(Anim.Obj(1), Anim.Obj(2))
                             '删除
                             Entry.Data.RemoveAt(ii)
-                            GoTo NextAni
+                            Continue Do
                         End If
                         Entry.Data(ii) = Anim
                     Else '之后
@@ -931,35 +1010,47 @@ Public Module ModAnimation
                             Anim.IsAfter = False
                             Entry.Data(ii) = Anim
                             '重新循环该动画
-                            GoTo NextAni
+                            Continue Do
                         Else
                             '不能去除该“之后”标记，结束该动画组
                             Exit Do
                         End If
                     End If
                     ii += 1
-NextAni:
                 Loop
 
-                '如果当前动画组都执行完毕则删除
-                If Not Entry.Data.Any() Then
-                    '为了避免新添加的动画影响顺序，不能 RemoveAt(i)
-                    '为了允许动画在执行中添加同名动画组，不能按名字移除
-                    For Current = 0 To AniGroups.Count - 1
-                        If AniGroups.ElementAt(Current).Value.Uuid = Entry.Uuid Then
-                            '动画结束：撤掉本组挂上的位图缓存，恢复矢量绘制与 ClearType
-                            ModRenderPerf.ReleaseAniCache(Entry.CachedElements)
-                            AniGroups.Remove(AniGroups.ElementAt(Current).Key)
-                            Exit For
-                        End If
-                    Next
-                    i -= 1
-                End If
+                '如果当前动画组都执行完毕则打上结束标记（刻尾统一移除）
+                If Entry.Data.Count = 0 Then Entry.Finished = True
+                i += 1
             Loop
+
+            '收尾：清掉本刻结束的、本刻内被停止的、以及被同名新组顶掉的旧组
+            If AniGroupList.Count > 0 Then SweepFinishedGroups()
 
         Catch ex As Exception
             Logger.Error(ex, "动画刻执行失败", LogBehavior.Toast)
+        Finally
+            InAniTick = False
         End Try
+    End Sub
+
+    ''' <summary>把已经结束的动画组清掉（倒序遍历，删除不影响下标）。</summary>
+    Private Sub SweepFinishedGroups()
+        Dim i As Integer = AniGroupList.Count - 1
+        Do While i >= 0
+            Dim Entry As AniGroupEntry = AniGroupList(i)
+            If Entry Is Nothing Then
+                AniGroupList.RemoveAt(i)
+            ElseIf Entry.Finished Then
+                '动画结束：撤掉本组挂上的位图缓存，恢复矢量绘制与 ClearType
+                ModRenderPerf.ReleaseAniCache(Entry.CachedElements)
+                AniGroupList.RemoveAt(i)
+                '字典里如果还指向这个旧组就一并清掉；已经被同名新组顶替的不能动
+                Dim Current As AniGroupEntry = Nothing
+                If AniGroups.TryGetValue(Entry.Name, Current) AndAlso Object.ReferenceEquals(Current, Entry) Then AniGroups.Remove(Entry.Name)
+            End If
+            i -= 1
+        Loop
     End Sub
 
     ''' <summary>

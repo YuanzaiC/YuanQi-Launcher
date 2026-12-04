@@ -1,4 +1,4 @@
-<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+﻿<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
@@ -491,6 +491,10 @@
       <DependentUpon>PageOreGuide.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="Pages\PageOther\PageBrewingGuide.xaml.vb">
+      <DependentUpon>PageBrewingGuide.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="Pages\PageSetup\PageSetupLeft.xaml.vb">
       <DependentUpon>PageSetupLeft.xaml</DependentUpon>
     </Compile>
@@ -801,6 +805,10 @@
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
+    <Page Include="Pages\PageOther\PageBrewingGuide.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
     <Page Include="Pages\PageOther\PageColorText.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
@@ -902,6 +910,7 @@
     <Compile Include="Modules\ModGuide.vb" />
     <Compile Include="Modules\ModHiddenSetup.vb" />
     <Compile Include="Modules\Minecraft\MsLoginFlow.vb" />
+    <Compile Include="Modules\Minecraft\MsTokenCache.vb" />
     <Compile Include="Modules\ModSeedMap.vb" />
     <Compile Include="Modules\Base\ModBase.vb" />
     <Compile Include="Modules\Base\ModPinyin.vb" />
@@ -950,6 +959,11 @@
     <Resource Include="Images\SplashMinecraft.png" />
     <Resource Include="Images\YQL.png" />
     <Resource Include="Images\AuthorAvatar.jpg" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 炼药查询：药水贴图与材料图标 -->
+    <Resource Include="Images\Potions\**\*.png" />
+    <Resource Include="Images\PotionItems\*.png" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Images\SeedMap\village.png" />
