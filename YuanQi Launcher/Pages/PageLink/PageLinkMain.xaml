@@ -6,10 +6,48 @@
              mc:Ignorable="d" x:Class="PageLinkMain"
              d:DesignWidth="800" d:DesignHeight="800">
     <Grid x:Name="PanContent">
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="26,24,0,0">
-            <TextBlock Text="联机" Style="{StaticResource PageTitle}" />
-            <TextBlock Text="局域网与远程联机" Style="{StaticResource PageSub}" />
-        </StackPanel>
+        <!-- 切换器：两行页名 + 一根贯穿的强调竖条 + 副标题。
+             结构（全部固定坐标，无 StackPanel、无 Auto 列之外的动态测量）：
+               · 竖条  独立在两行左侧，切换时从上行的中线滑到下行的中线（只动 TranslateTransform.Y）
+               · 行一  联机 / 当前页名 —— 22 号，行盒 30 高，垂直居中
+               · 行二  另一个页名 —— 15 号，从 42 起，行盒 26 高，垂直居中
+               · 副标题 跟在标题行右侧，与标题同高、垂直居中，颜色淡一档
+             选中态互换时只改：竖条 Y、两行字号、两行颜色、副标题文字。
+             文字永远在自己的行盒里垂直居中，字号插值不会牵动任何邻居；没有换字就没有空帧。 -->
+        <Grid x:Name="PanSwitcher" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="26,20,0,0">
+
+            <!-- 副标题：横贯标题行右侧，先声明避免被文字盖住 -->
+            <Grid x:Name="PanSubtitleSlot" Height="30" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="84,0,0,0">
+                <TextBlock x:Name="LabSubtitle" Text="局域网与远程联机" FontSize="11.5"
+                           VerticalAlignment="Center" HorizontalAlignment="Left"
+                           Foreground="{DynamicResource ColorBrushGray4}" />
+            </Grid>
+
+            <!-- 竖条：-10 压在文字左侧，Y 在两行中线之间滑动 -->
+            <Border x:Name="BarTabMark" Width="3" Height="17" CornerRadius="1.5" IsHitTestVisible="False"
+                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-10,0,0,0"
+                    Background="{DynamicResource ColorBrush3}">
+                <Border.RenderTransform>
+                    <TranslateTransform Y="7.5" />
+                </Border.RenderTransform>
+            </Border>
+
+            <!-- 行一：当前页名 -->
+            <Border x:Name="TabTop" Background="Transparent" Cursor="Hand" MinWidth="78" Height="30"
+                    HorizontalAlignment="Left" VerticalAlignment="Top">
+                <TextBlock x:Name="LabTabTop" Text="联机" FontSize="22" FontWeight="SemiBold"
+                           HorizontalAlignment="Left" VerticalAlignment="Center"
+                           Foreground="{DynamicResource BrushText1}" />
+            </Border>
+
+            <!-- 行二：另一个页名 -->
+            <Border x:Name="TabBottom" Background="Transparent" Cursor="Hand" Height="26"
+                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,42,0,0">
+                <TextBlock x:Name="LabTabBottom" Text="文件传输" FontSize="15" FontWeight="Normal"
+                           HorizontalAlignment="Left" VerticalAlignment="Center"
+                           Foreground="{DynamicResource BrushText3}" />
+            </Border>
+        </Grid>
 
         <!-- 同一张卡片，内部三个层随状态互换 -->
         <local:MyCard x:Name="CardMain" HorizontalAlignment="Center" VerticalAlignment="Center" Width="640">
@@ -231,6 +269,119 @@
                         <local:MyButton x:Name="BtnFinishExit" Text="退出" Padding="26,9" MinWidth="118" HorizontalAlignment="Right" />
                     </Grid>
                 </Grid>
+                <!-- ④ 文件传输：与联机选择层同构 —— 主操作大块 + 描边次块内嵌输入 -->
+                <Grid x:Name="PanTransfer" Visibility="Collapsed" VerticalAlignment="Center">
+                    <StackPanel>
+
+                        <!-- 主操作：传输文件（强调底块） -->
+                        <Border x:Name="PanSendBlock" Height="92" Cursor="Hand" CornerRadius="14"
+                                Background="{DynamicResource BrushAccentSoft}" Padding="22,0">
+                            <Grid>
+                                <Grid x:Name="PanSendIdle">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="1*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Path Width="28" Height="28" Stretch="Uniform" VerticalAlignment="Center"
+                                          Fill="{DynamicResource ColorBrush3}"
+                                          Data="M554 333V853h-85V333l-228 228-60-60L512 170l331 331-60 60L554 333z" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="16,0,10,0">
+                                        <TextBlock Text="传输文件" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource ColorBrush1}" />
+                                        <!-- 状态副标题：选择内容 / 打包中 / 等待对方输码，就在这块卡片上 -->
+                                        <TextBlock x:Name="LabSendDesc" Text="我是发送方" FontSize="13" Margin="0,5,0,0"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Foreground="{StaticResource ColorBrushGray3}" />
+                                    </StackPanel>
+                                    <Path Grid.Column="2" Width="7" Height="12" Stretch="Uniform" VerticalAlignment="Center"
+                                          Stroke="{DynamicResource ColorBrush3}" StrokeThickness="2"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          Data="M0,0 L6,6 L0,12" />
+                                </Grid>
+
+                                <!-- 发送中：原位换成码，块高度不变 -->
+                                <Grid x:Name="PanSendActive" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="让对方在「接受文件」里输入这个码" FontSize="12"
+                                                   Foreground="{StaticResource ColorBrushGray3}" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <TextBlock x:Name="LabSendCode" Text="0000" FontSize="32" FontWeight="Bold"
+                                                       Foreground="{DynamicResource ColorBrush3}" />
+                                            <TextBlock x:Name="LabSendFile" Text="" FontSize="12" Margin="14,0,0,3"
+                                                       VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis"
+                                                       Foreground="{StaticResource ColorBrushGray4}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <local:MyButton Grid.Column="1" x:Name="BtnSendStop" Text="停止发送"
+                                                    Padding="26,8" MinWidth="104" VerticalAlignment="Center" />
+                                </Grid>
+                            </Grid>
+                        </Border>
+
+                        <!-- 次操作：接受文件（描边块 + 内嵌输入，与「加入房间」同构） -->
+                        <Border x:Name="PanRecvBlock" Margin="0,14,0,0" CornerRadius="14" Padding="22,18"
+                                Background="{StaticResource BrushSurface}" BorderBrush="{StaticResource BrushBorder}" BorderThickness="1">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"
+                                          Fill="{StaticResource ColorBrushGray3}"
+                                          Data="M554 691V171h-85V691L241 463l-60 60L512 854l331-331-60-60L554 691z" />
+                                    <TextBlock Text="接受文件" FontSize="19" FontWeight="SemiBold" Margin="13,0,0,0"
+                                               VerticalAlignment="Center" Foreground="{StaticResource ColorBrush1}" />
+                                    <!-- 状态副标题：接收方状态就在这块卡片上（查找/进度/结果） -->
+                                    <TextBlock x:Name="LabRecvDesc" Text="我是接收方" FontSize="13" Margin="11,2,0,0"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               Foreground="{StaticResource ColorBrushGray4}" />
+                                </StackPanel>
+                                <Grid x:Name="PanRecvInput" Margin="0,14,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <local:MyTextBox x:Name="TextRecvCode" Height="36" HintText="输入对方的四位数字码" MaxLength="4" />
+                                    <local:MyButton Grid.Column="1" x:Name="BtnRecvStart" Text="接收" Padding="26,8" MinWidth="104"
+                                                    Margin="10,0,0,0" ColorType="Highlight" />
+                                </Grid>
+                                <!-- 接收中：输入行收起，换成进度条 + 取消键 -->
+                                <Grid x:Name="PanRecvBar" Margin="0,14,0,0" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Height="4" CornerRadius="2" VerticalAlignment="Center"
+                                            Background="{StaticResource BrushBorder}">
+                                        <Border x:Name="RecvBarFill" CornerRadius="2" HorizontalAlignment="Left" Width="0"
+                                                Background="{DynamicResource ColorBrush3}" />
+                                    </Border>
+                                    <local:MyButton Grid.Column="1" x:Name="BtnRecvCancel" Text="取消" Padding="26,8" MinWidth="104"
+                                                    Margin="10,0,0,0" />
+                                </Grid>
+
+                                <!-- 完成：进度条走满，右侧亮出「完成」键，点它才回输码 -->
+                                <Grid x:Name="PanRecvDone" Margin="0,14,0,0" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Height="4" CornerRadius="2" VerticalAlignment="Center"
+                                            Background="{StaticResource BrushBorder}">
+                                        <Border x:Name="RecvBarDoneFill" CornerRadius="2" HorizontalAlignment="Stretch"
+                                                Background="{DynamicResource ColorBrush3}" />
+                                    </Border>
+                                    <local:MyButton Grid.Column="1" x:Name="BtnRecvDone" Text="完成" Padding="26,8" MinWidth="104"
+                                                    Margin="10,0,0,0" ColorType="Highlight" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 切换快照层保留作以后扩展用：当前两页切换走层间淡入，快照层不参与 -->
+                <Canvas x:Name="PanSwapSnap" ClipToBounds="True" IsHitTestVisible="False" Panel.ZIndex="50" />
             </Grid>
         </local:MyCard>
 

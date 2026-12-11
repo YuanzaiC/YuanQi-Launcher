@@ -36,6 +36,56 @@ Friend Module ModSecret
             Return DefaultOAuthClientId
         End Get
     End Property
+
+    ''' <summary>
+    ''' 检查一个客户端 ID 是否长得对：微软的应用程序(客户端) ID 是 GUID，
+    ''' 也就是 8-4-4-4-12 位十六进制、用连字符分开，一共 36 个字符。
+    ''' <para/>只在本地判形状，不发请求：填错了当场说清楚，别等走到登录页才收到一串英文报错。
+    ''' </summary>
+    ''' <param name="Reason">不合法时给出具体哪里不对，直接可以拿去提示用户。</param>
+    Public Function CheckClientIdFormat(ClientId As String, ByRef Reason As String) As Boolean
+        Reason = ""
+        Dim Text As String = If(ClientId, "").Trim()
+        If Text = "" Then
+            Reason = "还没有填写客户端 ID"
+            Return False
+        End If
+        If Text.Contains(" ") OrElse Text.Contains(vbTab) Then
+            Reason = "客户端 ID 里不能有空格"
+            Return False
+        End If
+        If Text.Contains("：") OrElse Text.Contains(":") Then
+            Reason = "客户端 ID 里不需要冒号，请只填写 ID 本身"
+            Return False
+        End If
+        '常见误填：把「客户端密码」当成 ID 粘进来，密码里通常有 ~ 或 . 之类的字符
+        If Text.Contains("~") OrElse Text.Contains("_") OrElse Text.Contains(".") Then
+            Reason = "看起来像客户端密码，这里只填「应用程序(客户端) ID」"
+            Return False
+        End If
+        If Text.Length <> 36 Then
+            Reason = $"客户端 ID 应该是 36 位，当前是 {Text.Length} 位"
+            Return False
+        End If
+        Dim Parts As String() = Text.Split("-"c)
+        If Parts.Length <> 5 OrElse
+           Parts(0).Length <> 8 OrElse Parts(1).Length <> 4 OrElse
+           Parts(2).Length <> 4 OrElse Parts(3).Length <> 4 OrElse Parts(4).Length <> 12 Then
+            Reason = "客户端 ID 的格式应为 xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+            Return False
+        End If
+        For Each C As Char In Text
+            If C = "-"c Then Continue For
+            Dim IsHex As Boolean = (C >= "0"c AndAlso C <= "9"c) OrElse
+                                   (C >= "a"c AndAlso C <= "f"c) OrElse
+                                   (C >= "A"c AndAlso C <= "F"c)
+            If Not IsHex Then
+                Reason = "客户端 ID 只能是 0-9 与 a-f 的十六进制字符"
+                Return False
+            End If
+        Next
+        Return True
+    End Function
     'CurseForge API Key
     ''' <summary>CurseForge 的 API Key：优先隐藏入口保存的加密凭据，其次设置页手工值，再次环境变量，最后为空。</summary>
     Public ReadOnly Property CurseForgeAPIKey As String

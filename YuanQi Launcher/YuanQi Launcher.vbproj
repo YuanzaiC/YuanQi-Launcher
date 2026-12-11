@@ -1,4 +1,4 @@
-﻿<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
   <PropertyGroup>
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
@@ -253,6 +253,8 @@
     </Content>
     <Compile Include="Controls\MyNavItem.vb" />
     <Compile Include="Controls\MySkinHead.vb" />
+    <Compile Include="Controls\MySkinModel3D.vb" />
+    <Compile Include="Controls\MySkinCapeDialog.vb" />
     <Compile Include="Controls\MyExtraTextButton.xaml.vb">
       <DependentUpon>MyExtraTextButton.xaml</DependentUpon>
     </Compile>
@@ -296,6 +298,8 @@
     <Compile Include="Modules\ModEvent.vb" />
     <Compile Include="Modules\CacheManager.vb" />
     <Compile Include="Modules\ModTools.vb" />
+    <Compile Include="Modules\ModDropImport.vb" />
+    <Compile Include="Modules\ModLanTransfer.vb" />
     <Compile Include="Modules\AccountPool.vb" />
     <Compile Include="Modules\AccountSkin.vb" />
     <Compile Include="Modules\InstanceIdentity.vb" />
@@ -428,6 +432,7 @@
     <Compile Include="Modules\Minecraft\ModDownload.vb" />
     <Compile Include="Modules\Minecraft\ModLaunch.vb" />
     <Compile Include="Modules\Minecraft\ModMinecraft.vb" />
+    <Compile Include="Modules\Minecraft\ModSkinApi.vb" />
     <Compile Include="Pages\PageOther\PageOtherTest.xaml.vb" />
     <Compile Include="Pages\PageLaunch\MySkin.xaml.vb">
       <DependentUpon>MySkin.xaml</DependentUpon>

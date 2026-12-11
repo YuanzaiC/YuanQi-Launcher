@@ -21,6 +21,35 @@ Public Class FormMain
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
         '统计更新日志条目
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 429 Then 'Release 2.16.2.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "下载来源新增「模板 / 自定义」：模板里选国内或全球环境一步配好，自定义保留逐项设置，切回来会记住上次的组合"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "版本下载不再卡住或掉到十几 KB：修复了几处会让连接一直挂着的判断，慢连接现在会及时断开重连"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "加载器（Forge / Fabric / NeoForge）支持库明显变快：以前等于一直在从官方源慢慢下"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "下载快结束时不再卡在最后几个文件干耗：剩余文件不多时会多开几条连接，把空出来的带宽用上"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "下载不再因为小文件写盘出错而反复重来，文件大小与校验也能对上了"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "切到 Forge 时版本列表不再多等：直接读镜像的列表，和 Fabric、NeoForge 一样快"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "设置 → 系统 → 下载速度新增两项：慢速重连的速度与时长，可自行调整判定松紧"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "任务卡片的暂停键换成醒目的双竖条，暂停、重试、关闭排成一行，关闭键改红色避免误点"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "修复游玩日历里玩得多的日期选中框看不见"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "修复文件传输收完没有「完成」键、选中 NeoForge 时点 OptiFine 条目报错退出"))
+            End If
+            If LastVersion < 428 Then 'Release 2.16.1.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "联机页右下角新增悬浮球：点开是文件传输，可在同一局域网内直接互传文件与文件夹"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "切换器的两个名称改为固定位置，不再换字闪烁，左侧强调色竖条指示当前页面"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "新增皮肤管理入口设置：可选独立按键或点头像打开，按键可按账户类型分别显示"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "从头像打开皮肤管理时，浮层原地展开，头像随浮层淡入淡出"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "发送时生成四位数字码，对方输码即可接收，两台电脑不必装任何额外软件"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "主页支持拖入导入：把存档、资源包、光影包或模组拖进来，自动装到当前版本的对应位置"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "主页账户卡片新增皮肤与披风管理，能看角色、传皮肤、换披风，正版账户可改、其他账户只看"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "一次可以拖入多个；装着各种内容的文件夹会自动拆开，存档、资源包、光影各归各位"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "导入在后台进行，任务栏能看到正在处理哪一项，导入完可以一键撤回"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "角色模型可以拖着转，披风有厚度和角度，转到背面就能看见，不用进游戏确认"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "内置网页的四颗工具键整块都能点，不再只有图标描边能按"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "点了停止加载就真的停住，不会再自己转起来"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "上传皮肤时可以选粗手臂或细手臂，每个账户分别记住"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "删除存档不再卡住界面，大存档也照常响应"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "微软登录的客户端 ID 填错会当场提示具体问题，不用等到登录页报错"))
+            End If
             If LastVersion < 427 Then 'Release 2.16.0.0
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "内置网页工具条重做：图标键 + 细滚动条，网页显示区域更大，刷新键在加载中自动变为停止"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "修复内置网页在界面缩放或页面动画时点击位置与显示位置错位的问题（输入框看着在左边、点了却没反应）"))
@@ -185,6 +214,27 @@ Public Class FormMain
             '3：BUG+ IMP* FEAT-
             '2：BUG* IMP-
             '1：BUG-
+            If LastVersion < 430 Then 'Snapshot 2.16.2.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "下载来源可选模板或自定义，模板选国内或全球环境即可一步配好"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "版本下载不再卡住或掉到十几 KB，加载器支持库也明显变快"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "下载快结束时不再干耗在最后几个文件上"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "小文件下载不再反复重来，文件大小与校验能对上"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "Forge 版本列表和 Fabric、NeoForge 一样快"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "设置里可调慢速重连的速度与时长"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "暂停键换成醒目的双竖条，三颗键排成一行，关闭键改红色"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "修复日历选中框看不见、文件传输没有「完成」键、通知瞬移与 OptiFine 条目报错"))
+            End If
+            If LastVersion < 429 Then 'Snapshot 2.16.1.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "联机页右下角新增悬浮球，点开可局域网直传文件与文件夹，四位码配对"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "切换器的两个名称不再互换文字，改用强调色竖条指示当前页"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "皮肤管理入口可选独立按键或点头像打开，按键可按账户类型显示"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "主页支持拖入存档、资源包、光影包与模组，自动装到当前版本"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "账户卡片新增皮肤与披风管理，能看角色、传皮肤、换披风"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "拖入支持多个与混合文件夹，导入在后台跑，完成后可撤回"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "内置网页工具键整块可点，停止加载后不再自动重试"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "皮肤可选手臂粗细，按账户记住"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "微软登录客户端 ID 填错当场提示"))
+            End If
             If LastVersion < 428 Then 'Snapshot 2.16.0.0
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "新增工具箱「炼药查询」：药水、喷溅药水、滞留药水、药箭与合成物的配方查询"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "末地种子地图改为仅对实际存在地形的区域着色，虚空不再被涂成陆地"))
@@ -2884,7 +2934,10 @@ Public Class FormMain
             BtnRailToggle.ToolTip = If(IsRailCollapsed, "展开导航", "收起导航")
         End If
         PanHint.Margin = New Thickness(0)
-        PopHint.HorizontalOffset = RailWidth + 16
+        '气泡位置统一交给 RepositionHintPopup / ApplyRailWidth 处理：
+        '以前这里直接写 HorizontalOffset = RailWidth + 16，与另一处写死的 96 互相打架，
+        '折叠时谁后执行谁说了算，画面上就是气泡来回跳。
+        If PopHint IsNot Nothing AndAlso PopHint.IsOpen Then RepositionHintPopup()
     End Sub
     Private Sub RefreshRailLayout(animate As Boolean)
         Dim NewWidth As Double = RailWidth
@@ -2899,6 +2952,9 @@ Public Class FormMain
                     Sub()
                         _RailAnimating = False
                         FinishSeedMapLayoutTransition()
+                        '动画收尾再对一次：逐帧跟随的最后一帧可能差一点，
+                        '这里按最终宽度重新贴合，保证气泡和内容区严丝合缝
+                        If PopHint IsNot Nothing AndAlso PopHint.IsOpen Then RepositionHintPopup()
                     End Sub, 340, True)
             }, "FrmMain Rail", True)
             ApplyRailWidth(PanNavRail.ActualWidth)
@@ -2918,6 +2974,11 @@ Public Class FormMain
         PanMain.Margin = New Thickness(RailW, 0, 0, 0)
         PanMain.Width = ContentWidth
         '启动页宽度由左列（1*）随此处逐帧跟随，无需再赋值给页面
+        '消息气泡也要跟着导航栏走：它挂在 Popup 上，不会自动跟随内容区边距，
+        '不在这里逐帧更新的话，折叠 / 展开导航栏时气泡会停在旧位置，再突然跳过去。
+        If PopHint IsNot Nothing AndAlso PopHint.IsOpen Then
+            PlacePopupOnContent(PopHint, RailW + HintContentPadding, Math.Max(0, PanForm.ActualHeight - 224))
+        End If
     End Sub
 
     ''' <summary>
@@ -2960,11 +3021,27 @@ Public Class FormMain
     End Sub
 
     Private Sub RepositionHintPopup()
-        '提示气泡贴在内容区左下角：96 = 左侧留白，内容区高度 - 224（24 底边距 + 200 气泡容器高）
+        '提示气泡贴在内容区左下角：X 跟着导航栏宽度走（不能写死），
+        'Y = 内容区高度 - 224（24 底边距 + 200 气泡容器高）。
+        '以前 X 固定 96，收起导航栏时内容区整体左移、气泡却还停在原位，看着就是"瞬移"。
         Dim HintY As Double = Math.Max(0, PanForm.ActualHeight - 224)
-        PlacePopupOnContent(PopHint, 96, HintY)
+        PlacePopupOnContent(PopHint, HintLeftOffset, HintY)
         RepositionFloatingBack()
     End Sub
+
+    ''' <summary>
+    ''' 提示气泡左边距：导航栏宽度 + 内容区左侧留白。
+    ''' <para/>导航栏展开 72、收起 48，气泡必须跟着走，否则折叠时会与内容区错位。
+    ''' </summary>
+    Private ReadOnly Property HintLeftOffset As Double
+        Get
+            Dim Rail As Double = If(PanNavRail IsNot Nothing AndAlso PanNavRail.ActualWidth > 1, PanNavRail.ActualWidth, RailWidth)
+            Return Rail + HintContentPadding
+        End Get
+    End Property
+
+    ''' <summary>气泡与内容区左边缘之间的距离。</summary>
+    Private Const HintContentPadding As Double = 24
 
     ''' <summary>上一次用到的窗口位置 / 内容区尺寸，用来判断"要不要重新定位浮层"。</summary>
     Private _PopupAnchorX As Double = Double.NaN
@@ -3448,6 +3525,8 @@ Public Class FormMain
                 Dim Overlay As Object = PanPopup.Children(0)
                 If TypeOf Overlay Is MySaveListDialog Then
                     CType(Overlay, MySaveListDialog).CloseDialog()
+                ElseIf TypeOf Overlay Is MySkinCapeDialog Then
+                    CType(Overlay, MySkinCapeDialog).CloseDialog()
                 Else
                     ClearOverlay()
                 End If

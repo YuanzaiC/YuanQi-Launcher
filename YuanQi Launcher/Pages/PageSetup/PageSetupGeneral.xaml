@@ -31,6 +31,32 @@
                     <local:MyCheckBox Text="自动设置为中文" Height="22" Margin="0,6,0,0" x:Name="CheckHelpChinese" local:SettingService.Key="ToolHelpChinese"
                                       ToolTip="帮助页面自动切换为中文。" />
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,6">
+                        <TextBlock Text="皮肤管理入口" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{StaticResource ColorBrushGray2}" />
+                        <local:MyComboBox x:Name="ComboSkinEntry" local:SettingService.Key="UiSkinEntry"
+                                          Width="330" Height="32" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                          ToolTip="控制主页账户卡片上皮肤与披风管理入口的展示方式。">
+                            <local:MyComboBoxItem Content="不显示" local:SettingService.Value="0" IsSelected="True" />
+                            <local:MyComboBoxItem Content="独立按键" local:SettingService.Value="1" />
+                            <local:MyComboBoxItem Content="头像" local:SettingService.Value="2" />
+                        </local:MyComboBox>
+                    </StackPanel>
+                    <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="1,0,0,12"
+                        Text="不显示：主页不提供皮肤与披风管理入口，需要时可在启动页的皮肤设置里更改。&#xa;独立按键：账户卡片右侧显示一颗皮肤按键，点击即打开皮肤与披风管理。&#xa;头像：隐藏独立按键，点击账户卡片上的头像打开皮肤与披风管理，卡片其余区域仍用于切换账号。" />
+                    <!-- 独立按键显示在哪些账户：多选，只在「独立按键」时出现 -->
+                    <StackPanel x:Name="PanSkinEntryTypes" Margin="1,0,0,0" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBlock Text="独立按键显示的账户" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{StaticResource ColorBrushGray2}" />
+                            <local:MyCheckBox Text="微软" Height="22" Margin="0,0,14,0" x:Name="CheckSkinEntryMs" local:SettingService.Key="UiSkinEntryMs"
+                                              ToolTip="微软正版账户：皮肤与披风完全可改。" />
+                            <local:MyCheckBox Text="离线" Height="22" Margin="0,0,14,0" x:Name="CheckSkinEntryLegacy" local:SettingService.Key="UiSkinEntryLegacy"
+                                              ToolTip="离线账户：可预览与上传本地皮肤。" />
+                            <local:MyCheckBox Text="第三方登录" Height="22" x:Name="CheckSkinEntryThird" local:SettingService.Key="UiSkinEntryThird"
+                                              ToolTip="Authlib-Injector 与统一登录账户：皮肤与披风归各自服务器管理，可预览与切换。" />
+                        </StackPanel>
+                        <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="1,0,0,12"
+                            Text="勾选哪些账户类型，独立按键就只在当前账户属于该类型时显示；全部取消勾选时等于不显示。" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                         <TextBlock Text="网页打开手势" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{StaticResource ColorBrushGray2}" />
                         <local:MyComboBox x:Name="ComboWebClickGesture" local:SettingService.Key="UiWebClickGesture"
                                           Width="330" Height="32" VerticalAlignment="Center" HorizontalAlignment="Left"

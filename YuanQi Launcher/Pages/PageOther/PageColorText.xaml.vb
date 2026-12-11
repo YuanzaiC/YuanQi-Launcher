@@ -211,6 +211,36 @@ Public Class PageColorText
         TextColorInput.CaretIndex = Math.Min(pos + code.Length, TextColorInput.Text.Length)
     End Sub
 
+    ''' <summary>是不是颜色码字符（0-9 a-f 与重置用的 r）。</summary>
+    Private Shared Function IsColorCodeChar(c As Char) As Boolean
+        Dim lower As Char = Char.ToLowerInvariant(c)
+        Return (lower >= "0"c AndAlso lower <= "9"c) OrElse
+               (lower >= "a"c AndAlso lower <= "f"c) OrElse
+               lower = "r"c
+    End Function
+
+    ''' <summary>
+    ''' 插入颜色码。光标前正好压着一个颜色码时直接把它换掉，而不是再插一个。
+    ''' <para/>连续点几次颜色，输入框里就不会堆成 §c§e§a 一串——只有最后一个生效，
+    ''' 前面那些全是噪声，还容易看错当前用的是哪个颜色。
+    ''' </summary>
+    Private Sub InsertColorCode(code As String)
+        Try
+            Dim text = TextColorInput.Text
+            Dim pos = Math.Min(TextColorInput.CaretIndex, text.Length)
+            If pos >= 2 AndAlso text(pos - 2) = "§"c AndAlso IsColorCodeChar(text(pos - 1)) Then
+                ApplyChange(Sub()
+                                TextColorInput.Text = text.Remove(pos - 2, 2).Insert(pos - 2, code)
+                                TextColorInput.CaretIndex = pos
+                            End Sub)
+                Return
+            End If
+            ApplyChange(Sub() InsertAtCaret(code))
+        Catch ex As Exception
+            Logger.Warn(ex, "插入颜色码失败")
+        End Try
+    End Sub
+
     ''' <summary>样式码切换：作用于选中文字（含撤销重建），否则作用于光标处。</summary>
     Private Sub ToggleStyle(code As Char)
         Try
@@ -242,7 +272,47 @@ Public Class PageColorText
         End Try
     End Sub
 
-    ''' <summary>应用颜色：作用于选中文字（剥离旧色并恢复后续状态），否则插入到光标处。</summary>
+    ''' <summary>
+    ''' 只去掉颜色码，保留样式码（粗体、斜体等）。
+    ''' <para/>给选中文字上色时用它：以前走的是 StripColorCodes，会把样式一并剥掉，
+    ''' 「给一段粗体换个颜色」就变成了「连粗体也没了」。
+    ''' </summary>
+    Private Shared Function StripOnlyColors(s As String) As String
+        If String.IsNullOrEmpty(s) Then Return ""
+        Dim sb As New Text.StringBuilder()
+        Dim i As Integer = 0
+        While i < s.Length
+            If s(i) = "§"c AndAlso i + 1 < s.Length Then
+                Dim c As Char = Char.ToLowerInvariant(s(i + 1))
+                If c = "x"c Then
+                    '§x 渐变：后面跟 6 组「§ + 十六进制」，整段跳过
+                    Dim skip As Integer = 2
+                    Dim j As Integer = i + 2
+                    Dim pairs As Integer = 0
+                    While pairs < 6 AndAlso j + 1 < s.Length AndAlso s(j) = "§"c
+                        skip += 2
+                        j += 2
+                        pairs += 1
+                    End While
+                    i += skip
+                    Continue While
+                End If
+                If IsColorCodeChar(c) Then
+                    i += 2
+                    Continue While
+                End If
+                '样式码原样留下
+                sb.Append(s(i)).Append(s(i + 1))
+                i += 2
+                Continue While
+            End If
+            sb.Append(s(i))
+            i += 1
+        End While
+        Return sb.ToString()
+    End Function
+
+    ''' <summary>应用颜色：作用于选中文字（只换颜色、保留样式并恢复后续状态），否则插入到光标处。</summary>
     Private Sub ApplyColorToTarget(color As Color)
         Try
             Dim raw = TextColorInput.Text
@@ -251,14 +321,14 @@ Public Class PageColorText
                 Dim state = McColorText.GetStateAt(raw, s)
                 Dim sel = raw.Substring(s, l)
                 Dim sb As New Text.StringBuilder()
-                sb.Append(McColorText.ColorCodeFor(color)).Append(McColorText.StripColorCodes(sel))
+                sb.Append(McColorText.ColorCodeFor(color)).Append(StripOnlyColors(sel))
                 If s + l < raw.Length Then sb.Append(McColorText.ResumeCodes(state))
                 ApplyChange(Sub()
                                 TextColorInput.SelectedText = sb.ToString()
                                 TextColorInput.SelectionLength = 0
                             End Sub)
             Else
-                ApplyChange(Sub() InsertAtCaret(McColorText.ColorCodeFor(color)))
+                InsertColorCode(McColorText.ColorCodeFor(color))
             End If
         Catch ex As Exception
             Logger.Warn(ex, "应用颜色失败")

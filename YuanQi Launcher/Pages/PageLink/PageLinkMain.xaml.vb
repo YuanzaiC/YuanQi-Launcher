@@ -90,13 +90,27 @@ Public Class PageLinkMain
 
     '页面动画兼容
     Private Sub UpdatePanelVisibility() Handles Me.PageEnter
+        '进页面不播切换动画：上一轮的残留先收干净，再一次性落位
+        Try
+            AniStop("Link Swap")
+            FinishSwapRun()
+        Catch ex As Exception
+        End Try
+        SetTabEmphasis(Not _TransferMode, False)
+        SetSubtitleDirect(_TransferMode)
+        SetFooterVisible(Not _TransferMode, False)
+        '停在文件传输页时离开再回来，仍回这一页：两页的状态彼此独立
+        If _TransferMode Then
+            PlaceLayer(PanTransfer)
+            Return
+        End If
         Select Case LinkState
             Case LinkStates.Waiting
-                FrmLinkMain.ShowLayer(FrmLinkMain.PanSelect)
+                PlaceLayer(PanSelect)
             Case LinkStates.Loading, LinkStates.Failed
-                FrmLinkMain.ShowLayer(FrmLinkMain.PanRoom)
+                PlaceLayer(PanRoom)
             Case LinkStates.Finished
-                FrmLinkMain.ShowLayer(FrmLinkMain.PanDone)
+                PlaceLayer(PanDone)
         End Select
     End Sub
 
@@ -965,18 +979,19 @@ Public Class PageLinkMain
     ''' <summary>
     ''' 在同一张卡片里换内容：旧层淡出+微缩，新层微缩到正常大小并淡入，卡片外框完全不动。
     ''' </summary>
-    Public Sub ShowLayer(Target As FrameworkElement, Optional Fast As Boolean = False)
+    Public Sub ShowLayer(Target As FrameworkElement, Optional Fast As Boolean = False, Optional ScaleFrom As Double = -1)
         Try
             If Target Is Nothing Then Return
             '返回选择界面时用更短的时长：卡片需要缩回较小高度，慢了会显得拖沓
             Dim TimeOut As Integer = If(Fast, 80, 150)
             Dim TimeIn As Integer = If(Fast, 170, 300)
             Dim TimeDelay As Integer = If(Fast, 20, 70)
-            Dim ScaleFrom As Double = If(Fast, 0.99, 0.975)
+            '默认缩放决定「看得出在变形」的程度：四层（选择 / 连接中 / 已连接 / 文件传输）统一用同一档
+            Dim FromScale As Double = If(ScaleFrom > 0, ScaleFrom, If(Fast, 0.97, 0.94))
             '外框的变形时长跟内容的节奏对齐：返回选择页时内容淡入更快，外框也收得利索些，
             '否则会出现「字已经出来了、框还在慢慢缩」的错位感
-            If CardMain IsNot Nothing Then CardMain.MorphTime = If(Fast, 200, 280)
-            For Each Layer As FrameworkElement In New FrameworkElement() {PanSelect, PanRoom, PanDone}
+            If CardMain IsNot Nothing Then CardMain.MorphTime = If(Fast, 200, 300)
+            For Each Layer As FrameworkElement In New FrameworkElement() {PanSelect, PanRoom, PanDone, PanTransfer}
                 If Layer Is Nothing OrElse Layer Is Target Then Continue For
                 If Layer.Visibility = Visibility.Visible Then
                     AniStop("Link Layer " & Layer.Name)
@@ -997,11 +1012,11 @@ Public Class PageLinkMain
             AniStop("Link Layer " & Target.Name)
             Target.Visibility = Visibility.Visible
             Target.RenderTransformOrigin = New Point(0.5, 0.5)
-            Target.RenderTransform = New ScaleTransform(ScaleFrom, ScaleFrom)
+            Target.RenderTransform = New ScaleTransform(FromScale, FromScale)
             Target.Opacity = 0
             AniStart({
                 AaOpacity(Target, 1, TimeIn, TimeDelay, New AniEaseOutFluent),
-                AaScaleTransform(Target, 1 - ScaleFrom, TimeIn + 30, TimeDelay, New AniEaseOutFluent(AniEasePower.Middle))
+                AaScaleTransform(Target, 1 - FromScale, TimeIn + 30, TimeDelay, New AniEaseOutFluent(AniEasePower.Middle))
             }, "Link Layer " & Target.Name)
         Catch ex As Exception
             Logger.Warn(ex, "切换联机界面层失败")
@@ -1701,5 +1716,804 @@ Public Class PageLinkMain
     End Sub
 
 #End Region
+
+#Region "文件传输"
+
+    ''' <summary>当前是不是停在「文件传输」那一页。</summary>
+    Private _TransferMode As Boolean = False
+    ''' <summary>正在发送的会话；Nothing 表示没在发送。</summary>
+    Private _SendSession As ModLanTransfer.TransferSession = Nothing
+    ''' <summary>接收是否正在跑（防重复点）。</summary>
+    Private _RecvRunning As Boolean = False
+    ''' <summary>接收是否被要求中断。</summary>
+    Private _RecvCancel As Boolean = False
+    ''' <summary>最近一次接收进度，用于布局还没算好时补画进度条。</summary>
+    Private _RecvProgress As Double = 0
+    ''' <summary>当前接收任务（取消走任务栏也需要它）。</summary>
+    Private _RecvLoader As LoaderBase = Nothing
+
+    '点标题切换页面：点哪个就切到哪个
+    Private Sub TabTop_MouseLeftButtonUp(sender As Object, e As MouseButtonEventArgs) Handles TabTop.MouseLeftButtonUp
+        If _TransferMode Then SlideSwapTo(False)
+    End Sub
+    Private Sub TabBottom_MouseLeftButtonUp(sender As Object, e As MouseButtonEventArgs) Handles TabBottom.MouseLeftButtonUp
+        If Not _TransferMode Then SlideSwapTo(True)
+    End Sub
+
+    '===============================
+    '  切换器
+    '===============================
+    '一上一下两行页名，选中行的左侧亮一根强调竖条；未选中那行压暗、缩小一号。
+    '切换只动三样：竖条位移、两行颜色、两行字号——全部插值，没有换字，没有空帧。
+    '字号动画打在 TextBlock.FontSize 上（布局动画，不会被位图缓存接走，文字全程清晰），
+    '两行文字都垂直居中在各自固定高度的行盒里，字号变化不会带歪任何别的元素。
+
+    ''' <summary>竖条在两行的落点（相对切换器顶部）：标题行中线 / 第二行中线。</summary>
+    Private Const TabMarkTop As Double = 7.5
+    Private Const TabMarkBottom As Double = 49.5
+
+    Private Function EnsureMarkTranslate() As TranslateTransform
+        Dim T As TranslateTransform = TryCast(BarTabMark.RenderTransform, TranslateTransform)
+        If T Is Nothing Then
+            T = New TranslateTransform(0, 0)
+            BarTabMark.RenderTransform = T
+        End If
+        Return T
+    End Function
+
+    ''' <summary>
+    ''' 切换器选中态：当前页的那一行是 22 号主标题色并带竖条，另一行是 15 号次要色。
+    ''' <para/>文案永远不换，只把字号、颜色、字重与竖条位置插值过去；没有换字就没有空字帧。
+    ''' 竖条比颜色先半拍到位（220ms vs 160ms），焦点先落、文字随后跟上，次序感就是这样来的。
+    ''' </summary>
+    Private Sub SetTabEmphasis(LinkSelected As Boolean, Animate As Boolean)
+        Try
+            AniStop("Link Tab")
+            If LabTabTop Is Nothing OrElse LabTabBottom Is Nothing OrElse BarTabMark Is Nothing Then Return
+            Dim TopSize As Double = If(LinkSelected, 22.0, 15.0)
+            Dim BottomSize As Double = If(LinkSelected, 15.0, 22.0)
+            Dim MarkY As Double = If(LinkSelected, TabMarkTop, TabMarkBottom)
+            '颜色：选中的行是主标题黑，未选中的是次要灰。
+            '注意下行与上行相反：LinkSelected=True 表示联机被选中，下行是未选中态。
+            Dim TopBrush As String = If(LinkSelected, "BrushText1", "BrushText3")
+            Dim BottomBrush As String = If(LinkSelected, "BrushText3", "BrushText1")
+            '字重不可插值，直接赋值：和字号动画同帧改掉，看不出跳变
+            LabTabTop.FontWeight = If(LinkSelected, FontWeights.SemiBold, FontWeights.Normal)
+            LabTabBottom.FontWeight = If(LinkSelected, FontWeights.Normal, FontWeights.SemiBold)
+
+            If Not Animate OrElse AniControlEnabled <> 0 OrElse Not IsLoaded Then
+                LabTabTop.FontSize = TopSize
+                LabTabBottom.FontSize = BottomSize
+                LabTabTop.SetResourceReference(TextBlock.ForegroundProperty, TopBrush)
+                LabTabBottom.SetResourceReference(TextBlock.ForegroundProperty, BottomBrush)
+                EnsureMarkTranslate().Y = MarkY
+                Return
+            End If
+
+            Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Middle)
+            '竖条先走（焦点先落到目标行），两行字号与颜色随后同帧跟上
+            AniStart({
+                AaTranslateY(BarTabMark, MarkY - EnsureMarkTranslate().Y, 220, 0, New AniEaseOutFluent(AniEasePower.Strong)),
+                AaDouble(LabTabTop, TextBlock.FontSizeProperty, TopSize - LabTabTop.FontSize, 180, 30, Ease),
+                AaDouble(LabTabBottom, TextBlock.FontSizeProperty, BottomSize - LabTabBottom.FontSize, 180, 30, Ease),
+                AaColor(LabTabTop, TextBlock.ForegroundProperty, TopBrush, 160, 30, Ease),
+                AaColor(LabTabBottom, TextBlock.ForegroundProperty, BottomBrush, 160, 30, Ease)
+            }, "Link Tab")
+        Catch ex As Exception
+            Logger.Warn(ex, "切换器选中态失败")
+        End Try
+    End Sub
+
+    Private Function SubtitleText(InTransfer As Boolean) As String
+        Return If(InTransfer, "局域网内直接传，不经过服务器", "局域网与远程联机")
+    End Function
+
+    ''' <summary>副标题一次性落定（进页面时用，不播动画）。</summary>
+    Private Sub SetSubtitleDirect(InTransfer As Boolean)
+        Try
+            If LabSubtitle Is Nothing Then Return
+            AniStop("Link Tab Sub")
+            LabSubtitle.Text = SubtitleText(InTransfer)
+            LabSubtitle.Opacity = 1
+            LabSubtitle.RenderTransform = New TranslateTransform(0, 0)
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>副标题换字：旧字淡出上移 → 换字 → 新字从下方淡入。</summary>
+    Private Sub SwapSubtitleText(InTransfer As Boolean)
+        Try
+            If LabSubtitle Is Nothing Then Return
+            AniStop("Link Tab Sub")
+            Dim NewText As String = SubtitleText(InTransfer)
+            Dim Move As TranslateTransform = TryCast(LabSubtitle.RenderTransform, TranslateTransform)
+            If Move Is Nothing Then
+                Move = New TranslateTransform(0, 0)
+                LabSubtitle.RenderTransform = Move
+            End If
+            If LabSubtitle.Text = NewText Then
+                LabSubtitle.Opacity = 1
+                Move.Y = 0
+                Return
+            End If
+            If Not IsLoaded OrElse AniControlEnabled <> 0 Then
+                LabSubtitle.Text = NewText
+                LabSubtitle.Opacity = 1
+                Move.Y = 0
+                Return
+            End If
+            '上一轮被打断时可能停在半透明，先归位，免得这轮从 0.4 开始
+            If Math.Abs(LabSubtitle.Opacity - 1) > 0.05 Then LabSubtitle.Opacity = 1
+            Move.Y = 0
+            Dim EaseOut As AniEase = New AniEaseOutFluent
+            AniStart({
+                AaOpacity(LabSubtitle, -0.92, 90, 0, EaseOut),
+                AaTranslateY(LabSubtitle, -3, 90, 0, EaseOut),
+                AaCode(
+                    Sub()
+                        Try
+                            LabSubtitle.Text = NewText
+                            LabSubtitle.Opacity = 0.08
+                            LabSubtitle.RenderTransform = New TranslateTransform(0, 4)
+                        Catch ex As Exception
+                        End Try
+                    End Sub, 0, True),
+                AaOpacity(LabSubtitle, 0.92, 130, 0, EaseOut),
+                AaTranslateY(LabSubtitle, -4, 160, 0, New AniEaseOutFluent(AniEasePower.Middle))
+            }, "Link Tab Sub")
+        Catch ex As Exception
+            Logger.Warn(ex, "切换副标题失败")
+        End Try
+    End Sub
+
+    '===============================
+    '  两页之间的切换
+    '===============================
+
+    ''' <summary>一轮切换的收尾信息。Nothing 表示没有在切。</summary>
+    Private Class SwapRun
+        Public Host As Canvas
+        Public Snaps As New List(Of FrameworkElement)
+        Public Movers As New List(Of FrameworkElement)
+        Public Deadline As Long
+    End Class
+
+    Private _SwapRun As SwapRun = Nothing
+    ''' <summary>切换期间被临时隐去的旧层：收尾时必须把它恢复成"可显示"，否则下次状态切换会找不到它。</summary>
+    Private _SwapHiddenLayer As FrameworkElement = Nothing
+
+    ''' <summary>兜底计时器：动画被外部掐断时 AaCode 不执行，靠它强制收尾，否则会残留快照与位移。</summary>
+    Private ReadOnly SwapGuard As New System.Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(120)}
+    Private _SwapGuardHooked As Boolean = False
+
+    ''' <summary>当前显示着的层（选择 / 连接中 / 已连接 / 文件传输）。</summary>
+    Private Function VisibleLayer() As FrameworkElement
+        For Each Layer As FrameworkElement In New FrameworkElement() {PanSelect, PanRoom, PanDone, PanTransfer}
+            If Layer IsNot Nothing AndAlso Layer.Visibility = Visibility.Visible Then Return Layer
+        Next
+        Return Nothing
+    End Function
+
+    ''' <summary>当前模式该显示哪一层。</summary>
+    Private Function TargetLayer() As FrameworkElement
+        If _TransferMode Then Return PanTransfer
+        Select Case LinkState
+            Case LinkStates.Loading, LinkStates.Failed
+                Return PanRoom
+            Case LinkStates.Finished
+                Return PanDone
+            Case Else
+                Return PanSelect
+        End Select
+    End Function
+
+    ''' <summary>参与错峰入场的块：主操作块 → 次操作块；其余层整体当一个块。</summary>
+    Private Function SwapBlocks(Layer As FrameworkElement) As List(Of FrameworkElement)
+        Dim Result As New List(Of FrameworkElement)
+        If Layer Is Nothing Then Return Result
+        If Layer Is PanSelect Then
+            If PanSelectCreate IsNot Nothing Then Result.Add(PanSelectCreate)
+            If PanSelectJoin IsNot Nothing Then Result.Add(PanSelectJoin)
+        ElseIf Layer Is PanTransfer Then
+            If PanSendBlock IsNot Nothing Then Result.Add(PanSendBlock)
+            If PanRecvBlock IsNot Nothing Then Result.Add(PanRecvBlock)
+        Else
+            Result.Add(Layer)
+        End If
+        Return Result
+    End Function
+
+    ''' <summary>
+    ''' 单块层内部的三个层级：头部（图标与标题）、正文（描述 / 歌词 / 邀请码）、底部操作。
+    ''' <para/>按层的根面板直接子元素逐档分配，不依赖具体控件名，层里换了排版也不影响。
+    ''' </summary>
+    Private Function SplitLayerBlocks(Layer As FrameworkElement) As List(Of FrameworkElement)
+        Dim Result As New List(Of FrameworkElement)
+        If Layer Is Nothing Then Return Result
+        Try
+            Dim Root As Panel = TryCast(VisualTreeHelper.GetChild(Layer, 0), Panel)
+            If Root Is Nothing OrElse Root.Children.Count = 0 Then
+                Result.Add(Layer)
+                Return Result
+            End If
+            For Index As Integer = 0 To Root.Children.Count - 1
+                Dim Child As FrameworkElement = TryCast(Root.Children(Index), FrameworkElement)
+                If Child IsNot Nothing Then Result.Add(Child)
+            Next
+            If Result.Count = 0 Then Result.Add(Layer)
+        Catch ex As Exception
+            Result.Clear()
+            Result.Add(Layer)
+        End Try
+        Return Result
+    End Function
+
+    ''' <summary>
+    ''' 页脚（陶瓦联机说明）只对联机页有意义：切到文件传输页时淡出，切回来淡入。
+    ''' <para/>注意 PanAlways 的 Opacity 本身在 XAML 里就设成了 0.5，这里按它自己的基准值算增量，
+    ''' 不能写死 1，否则页脚会悄悄变浓。
+    ''' </summary>
+    Private Const FooterBaseOpacity As Double = 0.5
+
+    Private Sub SetFooterVisible(Visible As Boolean, Animate As Boolean)
+        Try
+            If PanAlways Is Nothing Then Return
+            AniStop("Link Footer")
+            Dim Target As Double = If(Visible, FooterBaseOpacity, 0)
+            If Not Animate OrElse AniControlEnabled <> 0 OrElse Not IsLoaded Then
+                PanAlways.Opacity = Target
+                PanAlways.IsHitTestVisible = Visible
+                Return
+            End If
+            PanAlways.IsHitTestVisible = False
+            AniStart({
+                AaOpacity(PanAlways, Target - PanAlways.Opacity, If(Visible, 200, 130), If(Visible, 60, 0), New AniEaseOutFluent),
+                AaCode(Sub() PanAlways.IsHitTestVisible = Visible, 0, True)
+            }, "Link Footer")
+        Catch ex As Exception
+            Logger.Warn(ex, "切换页脚显示失败")
+        End Try
+    End Sub
+
+    Private Function EnsureTranslateX(Element As FrameworkElement) As TranslateTransform
+        Dim T As TranslateTransform = TryCast(Element.RenderTransform, TranslateTransform)
+        If T Is Nothing Then
+            T = New TranslateTransform(0, 0)
+            Element.RenderTransform = T
+        End If
+        Return T
+    End Function
+
+    ''' <summary>
+    ''' 在同一张卡片里无动画落位到目标层：只改可见性与位移，不播缩放淡入。
+    ''' <para/>跨页切换要自己掌控节奏，不能被 ShowLayer 那套交叉淡化插一脚。
+    ''' </summary>
+    Private Sub PlaceLayer(Target As FrameworkElement)
+        Try
+            If Target Is Nothing Then Return
+            For Each Layer As FrameworkElement In New FrameworkElement() {PanSelect, PanRoom, PanDone, PanTransfer}
+                If Layer Is Nothing OrElse Layer Is Target Then Continue For
+                If Layer.Visibility = Visibility.Visible Then
+                    AniStop("Link Layer " & Layer.Name)
+                    Layer.Visibility = Visibility.Collapsed
+                    Layer.Opacity = 1
+                    Layer.RenderTransform = New TranslateTransform(0, 0)
+                End If
+            Next
+            AniStop("Link Layer " & Target.Name)
+            Target.Visibility = Visibility.Visible
+            Target.Opacity = 1
+            Target.RenderTransform = New TranslateTransform(0, 0)
+        Catch ex As Exception
+            Logger.Warn(ex, "切换联机页面层失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 把一层冻结成真像素快照放到底部叠层。
+    ''' <para/>必须用 RenderTargetBitmap：VisualBrush 是"活的"，源控件一变它跟着变，滑出去的就不是旧内容了。
+    ''' </summary>
+    Private Function FreezeLayerSnapshot(Source As FrameworkElement, Host As Canvas) As FrameworkElement
+        Try
+            If Source Is Nothing OrElse Host Is Nothing Then Return Nothing
+            Dim W As Double = Source.ActualWidth
+            Dim H As Double = Source.ActualHeight
+            If W < 1 OrElse H < 1 Then Return Nothing
+            Dim Dpi As DpiScale
+            Try
+                Dpi = VisualTreeHelper.GetDpi(Source)
+            Catch
+                Dpi = New DpiScale(1, 1)
+            End Try
+            Dim ScaleX As Double = If(Dpi.DpiScaleX > 0.1, Dpi.DpiScaleX, 1)
+            Dim ScaleY As Double = If(Dpi.DpiScaleY > 0.1, Dpi.DpiScaleY, 1)
+            Dim Bmp As New RenderTargetBitmap(CInt(Math.Ceiling(W * ScaleX)), CInt(Math.Ceiling(H * ScaleY)),
+                                              96 * ScaleX, 96 * ScaleY, PixelFormats.Pbgra32)
+            '开着位图缓存时抓进来的是"缓存过的位图"，尺寸与清晰度都可能对不上：临时关掉再抓，抓完还原
+            Dim OldCache = Source.CacheMode
+            Try
+                Source.CacheMode = Nothing
+                Source.InvalidateVisual()
+                Source.UpdateLayout()
+                Bmp.Render(Source)
+            Finally
+                Source.CacheMode = OldCache
+            End Try
+            Bmp.Freeze()
+            Dim Snap As New Border With {
+                .Width = W, .Height = H,
+                .HorizontalAlignment = HorizontalAlignment.Left,
+                .VerticalAlignment = VerticalAlignment.Top,
+                .IsHitTestVisible = False,
+                .RenderTransform = New TranslateTransform(0, 0),
+                .Background = New ImageBrush(Bmp) With {
+                    .Stretch = Stretch.UniformToFill,
+                    .AlignmentX = AlignmentX.Left,
+                    .AlignmentY = AlignmentY.Top}}
+            Dim Ref As FrameworkElement = TryCast(Host.Parent, FrameworkElement)
+            Dim Pos As New Point(0, 0)
+            If Ref IsNot Nothing Then
+                Try
+                    Pos = Source.TransformToAncestor(Ref).Transform(New Point(0, 0))
+                Catch
+                    Pos = New Point(0, 0)
+                End Try
+            End If
+            Canvas.SetLeft(Snap, Pos.X)
+            Canvas.SetTop(Snap, Pos.Y)
+            Panel.SetZIndex(Snap, 500)
+            Host.Children.Add(Snap)
+            Return Snap
+        Catch ex As Exception
+            Logger.Warn(ex, "创建联机页切换快照失败")
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>一轮切换的收尾：撤快照、位移归零、恢复命中测试与卡片变形参数。</summary>
+    Private Sub FinishSwapRun()
+        Try
+            Dim Run As SwapRun = _SwapRun
+            _SwapRun = Nothing
+            '旧层是切换期间被隐去的"名义可见层"：恢复成 Clipped。
+            'Collapsed 的层在面板切换时会被自动改成 Visible，只在收尾这一刻还原才不会让它悄悄多出来。
+            If _SwapHiddenLayer IsNot Nothing Then
+                AniStop("Link Layer " & _SwapHiddenLayer.Name)
+                _SwapHiddenLayer.Visibility = Visibility.Collapsed
+                _SwapHiddenLayer.Opacity = 1
+                _SwapHiddenLayer.RenderTransform = New TranslateTransform(0, 0)
+                _SwapHiddenLayer = Nothing
+            End If
+            If Run Is Nothing Then Return
+            For Each Sn As FrameworkElement In Run.Snaps
+                Try
+                    If Run.Host IsNot Nothing AndAlso Sn IsNot Nothing Then Run.Host.Children.Remove(Sn)
+                Catch ex As Exception
+                End Try
+            Next
+            Run.Snaps.Clear()
+            For Each M As FrameworkElement In Run.Movers
+                If M Is Nothing Then Continue For
+                Dim T As TranslateTransform = TryCast(M.RenderTransform, TranslateTransform)
+                If T IsNot Nothing Then T.X = 0
+                M.Opacity = 1
+            Next
+            If CardMain IsNot Nothing Then
+                CardMain.IsHitTestVisible = True
+                CardMain.MorphTime = 280
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "收尾联机页切换失败")
+        End Try
+    End Sub
+
+    Private Sub ArmSwapGuard()
+        Try
+            If Not _SwapGuardHooked Then
+                _SwapGuardHooked = True
+                AddHandler SwapGuard.Tick, AddressOf SwapGuardTick
+            End If
+            If Not SwapGuard.IsEnabled Then SwapGuard.Start()
+        Catch ex As Exception
+            Logger.Warn(ex, "启动切换兜底计时器失败")
+        End Try
+    End Sub
+
+    Private Sub SwapGuardTick()
+        Try
+            If _SwapRun Is Nothing Then
+                SwapGuard.Stop()
+                Return
+            End If
+            If GetTimeMs() < _SwapRun.Deadline Then Return
+            AniStop("Link Swap")
+            FinishSwapRun()
+            SwapGuard.Stop()
+        Catch ex As Exception
+            SwapGuard.Stop()
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 联机页 ⇄ 文件传输页。
+    ''' <para/>旧页冻结成位图滑出去；新页分主块、次块、附属三层从同一侧跟进，位移距离按层级递减形成视差；
+    ''' 卡片高度交给 MyCard 自己的变形同步收尾。全程只动合成变换，不逐帧重排。
+    ''' </summary>
+    ''' <summary>
+    ''' 联机页 ⇄ 文件传输页。
+    ''' <para/>切换器只动选中态；卡片内部仍用 ShowLayer 那套层间过渡，卡片外框照旧不动。
+    ''' </summary>
+    Private Sub SlideSwapTo(InTransfer As Boolean)
+        Try
+            If _TransferMode = InTransfer Then Return
+            _TransferMode = InTransfer
+            SetTabEmphasis(Not InTransfer, True)
+            SetFooterVisible(Not InTransfer, True)
+            SwapSubtitleText(InTransfer)
+            Dim Target As FrameworkElement = TargetLayer()
+            If Target Is Nothing Then Return
+            If VisibleLayer() Is Target Then Return
+            ShowLayer(Target)
+        Catch ex As Exception
+            Logger.Warn(ex, "切换联机页面失败")
+            _TransferMode = InTransfer
+            Try
+                PlaceLayer(TargetLayer())
+            Catch ex2 As Exception
+            End Try
+        End Try
+    End Sub
+
+
+
+    ''' <summary>发送方的状态写在发送卡片自己的副标题上（LabSendDesc）。</summary>
+    Private Sub SetSendStatus(Text As String)
+        Try
+            If LabSendDesc Is Nothing Then Return
+            LabSendDesc.Text = If(Text, "")
+        Catch ex As Exception
+            Logger.Warn(ex, "更新发送状态文字失败")
+        End Try
+    End Sub
+
+#End Region
+
+#Region "发送"
+
+    Private Sub PanSendBlock_MouseLeftButtonUp(sender As Object, e As MouseButtonEventArgs) Handles PanSendBlock.MouseLeftButtonUp
+        Try
+            '发送中这块整体只是个状态展示，不再响应选新内容；
+            '停止键在 PanSendActive 里且 e.Handled，到这里说明点的是块的非按钮区域
+            If _SendSession IsNot Nothing Then
+                SetSendStatus("正在发送中，点右侧「停止发送」可以结束")
+                AniFlashBlock(PanSendBlock)
+                Return
+            End If
+            Dim Controls As New List(Of IMyRadio) From {
+                New MyRadioBox With {.Text = "选择文件（可多选）", .Checked = True},
+                New MyRadioBox With {.Text = "选择文件夹（可多选）"}
+            }
+            Dim Choice As Integer? = MyMsgBoxSelect(Controls, "要发送什么", "下一步", "取消")
+            If Choice Is Nothing Then Return
+
+            Dim Paths As List(Of String)
+            If CInt(Choice) = 0 Then
+                Paths = Dialogs.SelectFile("选择要发送的文件", True)
+            Else
+                Paths = Dialogs.SelectFolder("选择要发送的文件夹", True)
+            End If
+            If Paths Is Nothing OrElse Paths.Count = 0 Then Return
+            StartSend(Paths)
+        Catch ex As Exception
+            Logger.Error(ex, "选择发送内容失败")
+            SetSendStatus("选择失败：" & ex.Message)
+        End Try
+    End Sub
+
+    ''' <summary>给一块卡片一个轻微的晃动提醒：有话要说时用它，不弹气泡。</summary>
+    Private Sub AniFlashBlock(Block As FrameworkElement)
+        Try
+            If AniControlEnabled <> 0 OrElse Block Is Nothing Then Return
+            AniStop("Link Transfer Flash " & Block.Name)
+            Block.RenderTransform = New TranslateTransform(0, 0)
+            AniStart({
+                AaTranslateX(Block, 5, 50, 0, New AniEaseOutFluent),
+                AaTranslateX(Block, -10, 90, 50, New AniEaseOutFluent),
+                AaTranslateX(Block, 10, 90, 140, New AniEaseOutFluent),
+                AaTranslateX(Block, -5, 70, 230, New AniEaseOutFluent),
+                AaTranslateX(Block, 0, 60, 300, New AniEaseOutFluent)
+            }, "Link Transfer Flash " & Block.Name)
+        Catch ex As Exception
+            Logger.Warn(ex, "播放卡片晃动失败")
+        End Try
+    End Sub
+
+    ''' <summary>打包压缩可能要几秒到几十秒：挂进任务栏，和接收、下载一个体系。</summary>
+    Private Sub StartSend(Paths As List(Of String))
+        Try
+            SetSendStatus("正在打包，请稍候…")
+            Dim Task As New LoaderTask(Of Integer, ModLanTransfer.TransferSession)("打包发送内容",
+                Sub(T As LoaderTask(Of Integer, ModLanTransfer.TransferSession))
+                    T.Output = ModLanTransfer.StartSession(Paths)
+                End Sub)
+            Dim Loader As New LoaderCombo(Of Integer)("发送文件", {Task}) With {
+                .OnStateChanged =
+                Sub(L As LoaderBase)
+                    Select Case L.State
+                        Case LoadState.Finished
+                            Dim Session As ModLanTransfer.TransferSession = Task.Output
+                            RunInUi(Sub() ApplySendSession(Session))
+                        Case LoadState.Failed
+                            Dim Message As String = If(Task.Error Is Nothing, "未知错误", Task.Error.Message)
+                            Logger.Warn(Task.Error, "启动局域网发送失败")
+                            RunInUi(
+                            Sub()
+                                SetSendStatus("发送失败：" & Message)
+                                AniFlashBlock(PanSendBlock)
+                            End Sub)
+                    End Select
+                End Sub}
+            LoaderTaskbarAdd(Loader)
+            Loader.Start(1)
+        Catch ex As Exception
+            Logger.Error(ex, "启动发送失败")
+            SetSendStatus("发送失败：" & ex.Message)
+            AniFlashBlock(PanSendBlock)
+        End Try
+    End Sub
+
+    ''' <summary>进入「发送中」：发送块原地换成码，整块高度不变，卡片不会跟着跳。</summary>
+    Private Sub ApplySendSession(Session As ModLanTransfer.TransferSession)
+        Try
+            StopSendQuietly()
+            _SendSession = Session
+            LabSendCode.Text = Session.Code
+            LabSendFile.Text = Session.PackageName & " · " & FormatFileSize(Session.PackageSize)
+            '两态切换带交叉淡入，码不是"啪"地跳出来
+            AniSwapInCard(PanSendIdle, PanSendActive)
+            SetSendStatus("等待对方输入右边这个码…")
+        Catch ex As Exception
+            Logger.Warn(ex, "显示发送信息失败")
+        End Try
+    End Sub
+
+    Private Sub BtnSendStop_Click(sender As Object, e As RoutedEventArgs) Handles BtnSendStop.Click
+        Try
+            e.Handled = True '吃掉这一下，别让停止键的点击穿透到 PanSendBlock 再触发一次选文件
+            StopSendQuietly()
+            AniSwapInCard(PanSendActive, PanSendIdle)
+            SetSendStatus("我是发送方")
+        Catch ex As Exception
+            Logger.Warn(ex, "停止发送失败")
+        End Try
+    End Sub
+
+    ''' <summary>同一块卡片里两个态交叉淡入淡出：旧的缩一点淡出，新的从略小放大进入。</summary>
+    Private Sub AniSwapInCard(Hide As FrameworkElement, Show As FrameworkElement)
+        Try
+            AniStop("Link Send Swap")
+            If AniControlEnabled <> 0 Then
+                Hide.Visibility = Visibility.Collapsed
+                Hide.Opacity = 1
+                Show.Visibility = Visibility.Visible
+                Show.Opacity = 1
+                Return
+            End If
+            Show.Visibility = Visibility.Visible
+            Show.Opacity = 0
+            Show.RenderTransformOrigin = New Point(0.5, 0.5)
+            Show.RenderTransform = New ScaleTransform(0.96, 0.96)
+            AniStart({
+                AaOpacity(Hide, -Hide.Opacity, 110, 0, New AniEaseOutFluent),
+                AaCode(Sub() Hide.Visibility = Visibility.Collapsed, 130, True),
+                AaOpacity(Show, 1, 180, 90, New AniEaseOutFluent),
+                AaScaleTransform(Show, 1 - 0.96, 220, 90, New AniEaseOutFluent(AniEasePower.Middle))
+            }, "Link Send Swap")
+        Catch ex As Exception
+            Logger.Warn(ex, "切换卡片状态失败")
+            Hide.Visibility = Visibility.Collapsed
+            Show.Visibility = Visibility.Visible
+            Show.Opacity = 1
+        End Try
+    End Sub
+
+    Private Sub StopSendQuietly()
+        If _SendSession Is Nothing Then Return
+        Try
+            ModLanTransfer.StopSession(_SendSession)
+        Catch ex As Exception
+            Logger.Warn(ex, "停止发送会话失败")
+        End Try
+        _SendSession = Nothing
+    End Sub
+
+#End Region
+
+#Region "接收"
+
+    Private Sub BtnRecvStart_Click(sender As Object, e As RoutedEventArgs) Handles BtnRecvStart.Click
+        Try
+            If _RecvRunning Then Return
+            Dim Code As String = If(TextRecvCode.Text, "").Trim()
+            If Code.Length <> 4 OrElse Not Code.All(Function(C) Char.IsDigit(C)) Then
+                SetRecvDesc("请输入对方的四位数字码")
+                AniFlashBlock(PanRecvBlock)
+                Return
+            End If
+            Dim Folder As String = Dialogs.SelectFolder("选择保存位置", False).FirstOrDefault()
+            If String.IsNullOrWhiteSpace(Folder) Then Return
+            StartRecv(Code, Folder)
+        Catch ex As Exception
+            Logger.Error(ex, "开始接收失败")
+            SetRecvDesc("接收失败：" & ex.Message)
+            AniFlashBlock(PanRecvBlock)
+        End Try
+    End Sub
+
+    ''' <summary>接收卡片的副标题：状态都写在这行上。</summary>
+    Private Sub SetRecvDesc(Text As String)
+        Try
+            If LabRecvDesc Is Nothing Then Return
+            LabRecvDesc.Text = If(Text, "")
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    Private Sub TextRecvCode_KeyDown(sender As Object, e As KeyEventArgs) Handles TextRecvCode.KeyDown
+        If e.Key = Key.Enter Then
+            BtnRecvStart_Click(Nothing, Nothing)
+            e.Handled = True
+        End If
+    End Sub
+
+    ''' <summary>接收块三态：输码 / 接收中（进度条 + 取消）/ 完成（满进度条 + 完成键）。同一位置交接，块高不变。</summary>
+    Private Sub SetRecvButton(Running As Boolean)
+        Try
+            AniStop("Link Send Swap")
+            PanRecvInput.Visibility = If(Running, Visibility.Collapsed, Visibility.Visible)
+            PanRecvInput.Opacity = 1
+            PanRecvBar.Visibility = If(Running, Visibility.Visible, Visibility.Collapsed)
+            PanRecvBar.Opacity = 1
+            BtnRecvCancel.Visibility = If(Running, Visibility.Visible, Visibility.Collapsed)
+            BtnRecvCancel.Opacity = 1
+            If Running Then PanRecvDone.Visibility = Visibility.Collapsed
+        Catch ex As Exception
+            Logger.Warn(ex, "切换接收状态失败")
+        End Try
+    End Sub
+
+    ''' <summary>接收完成：不回输码界面，进度条留在原位走满，右侧亮出「完成」键。</summary>
+    Private Sub ShowRecvDone(Target As String)
+        Try
+            PanRecvInput.Visibility = Visibility.Collapsed
+            PanRecvBar.Visibility = Visibility.Collapsed
+            PanRecvDone.Visibility = Visibility.Visible
+            SetRecvDesc("接收完成，已保存到 " & Target)
+        Catch ex As Exception
+            Logger.Warn(ex, "显示接收完成状态失败")
+        End Try
+    End Sub
+
+    ''' <summary>点完成：收起完成态，回到输码界面准备下一次。</summary>
+    Private Sub BtnRecvDone_Click(sender As Object, e As RoutedEventArgs) Handles BtnRecvDone.Click
+        Try
+            e.Handled = True
+            PanRecvDone.Visibility = Visibility.Collapsed
+            SetRecvDesc("我是接收方")
+            SetRecvButton(False)
+        Catch ex As Exception
+            Logger.Warn(ex, "关闭接收完成状态失败")
+        End Try
+    End Sub
+
+    Private Sub BtnRecvCancel_Click(sender As Object, e As RoutedEventArgs) Handles BtnRecvCancel.Click
+        Try
+            If Not _RecvRunning Then Return
+            _RecvCancel = True
+            If _RecvLoader IsNot Nothing Then _RecvLoader.Cancel()
+            SetRecvDesc("正在取消…")
+        Catch ex As Exception
+            Logger.Warn(ex, "取消接收失败")
+        End Try
+    End Sub
+
+    ''' <summary>接收也挂进任务栏（右下角任务列表），和下载、导入一个体系，进度显示在系统任务栏上。</summary>
+    Private Sub StartRecv(Code As String, Folder As String)
+        _RecvRunning = True
+        _RecvCancel = False
+        _RecvProgress = 0
+        SetRecvButton(True)
+        SetRecvBar(0)
+        SetRecvDesc("正在局域网里查找 " & Code & "…")
+
+        Dim Task As New LoaderTask(Of Integer, String)("接收文件：" & Code,
+            Sub(T As LoaderTask(Of Integer, String))
+                Dim Info As ModLanTransfer.TransferInfo = Nothing
+                If Not ModLanTransfer.FindSender(Code, 12000, Info) Then
+                    Throw New Exception("没找到这个码。确认对方已经开始发送，且两台电脑在同一个局域网里。")
+                End If
+                RunInUi(Sub() SetRecvDesc("已找到发送方，正在接收 " & Info.Name & "…"))
+                Dim Target As String = ModLanTransfer.Download(Info, Folder,
+                    Sub(P As Double)
+                        RunInUi(
+                        Sub()
+                            _RecvProgress = P
+                            SetRecvDesc("正在接收 " & Info.Name & " · " & Math.Floor(P * 100) & "%")
+                            SetRecvBar(P)
+                        End Sub)
+                        T.Progress = P
+                    End Sub,
+                    Function() _RecvCancel OrElse T.IsCanceled)
+                T.Output = Target
+            End Sub)
+        Dim Loader As New LoaderCombo(Of Integer)("接收文件", {Task}) With {
+            .OnStateChanged =
+            Sub(L As LoaderBase)
+                Select Case L.State
+                    Case LoadState.Finished
+                        RunInUi(
+                        Sub()
+                            Dim Target As String = Task.Output
+                            _RecvRunning = False
+                            '不回到输码界面：进度条走满，右侧亮出完成键，由用户点完成才收起
+                            ShowRecvDone(Target)
+                        End Sub)
+                    Case LoadState.Failed
+                        Dim Message As String = If(Task.Error Is Nothing, "未知错误", Task.Error.Message)
+                        If _RecvCancel OrElse TypeOf Task.Error Is OperationCanceledException Then
+                            RunInUi(
+                            Sub()
+                                SetRecvDesc("已取消接收")
+                                _RecvRunning = False
+                                SetRecvButton(False)
+                            End Sub)
+                        Else
+                            Logger.Warn(Task.Error, "局域网接收失败")
+                            RunInUi(
+                            Sub()
+                                SetRecvDesc("接收失败：" & Message)
+                                AniFlashBlock(PanRecvBlock)
+                                _RecvRunning = False
+                                SetRecvButton(False)
+                            End Sub)
+                        End If
+                    Case LoadState.Canceled
+                        RunInUi(
+                        Sub()
+                            SetRecvDesc("已取消接收")
+                            _RecvRunning = False
+                            SetRecvButton(False)
+                        End Sub)
+                End Select
+            End Sub}
+        _RecvLoader = Loader
+        LoaderTaskbarAdd(Loader)
+        Loader.Start(1)
+    End Sub
+
+    Private Sub SetRecvBar(P As Double)
+        Try
+            If RecvBarFill Is Nothing OrElse PanRecvBar Is Nothing Then Return
+            Dim Width As Double = PanRecvBar.ActualWidth
+            If Width <= 0 Then Return
+            RecvBarFill.Width = Math.Max(0, Math.Min(Width, Width * Math.Max(0, Math.Min(1, P))))
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>进度条刚显示出来时 ActualWidth 还是 0，布局一算好就把当前进度补上。</summary>
+    Private Sub PanRecvBar_SizeChanged(sender As Object, e As SizeChangedEventArgs) Handles PanRecvBar.SizeChanged
+        SetRecvBar(_RecvProgress)
+    End Sub
+
+#End Region
+
+    ''' <summary>把字节数说成人话。</summary>
+    Private Shared Function FormatFileSize(Bytes As Long) As String
+        If Bytes < 1024 Then Return Bytes & " B"
+        If Bytes < 1024 * 1024 Then Return Math.Round(Bytes / 1024, 1) & " KB"
+        If Bytes < 1024L * 1024 * 1024 Then Return Math.Round(Bytes / 1024 / 1024, 1) & " MB"
+        Return Math.Round(Bytes / 1024 / 1024 / 1024, 2) & " GB"
+    End Function
 
 End Class

@@ -1551,6 +1551,75 @@ OnLoaded:
         Return SkinValue
     End Function
 
+    ''' <summary>
+    ''' 取第三方登录账户的披风地址。Yggdrasil 的 textures 里除 skin 外还有 cape，
+    ''' 走的是和 <see cref="McSkinGetAddress"/> 同一个档案接口，只是挑另一个字段。
+    ''' <para/>没有披风、或者服务器不返回 cape 时返回空串，由调用方当作「不显示披风」。
+    ''' </summary>
+    Public Function McSkinGetCapeAddress(UUID As String, Type As String) As String
+        Try
+            If String.IsNullOrWhiteSpace(UUID) Then Return ""
+            Dim Url As String
+            Select Case Type
+                Case "Mojang", "Ms"
+                    Url = "https://sessionserver.mojang.com/session/minecraft/profile/"
+                Case "Nide"
+                    Url = "https://auth.mc-user.com:233/" & GetNideServerName() & "/sessionserver/session/minecraft/profile/"
+                Case "Auth"
+                    Url = GetAuthServerUrl() & "/sessionserver/session/minecraft/profile/"
+                Case Else
+                    Return ""
+            End Select
+            Dim Json As String = NetRequestByClientRetry(Url & UUID, RequireJson:=True)
+            If String.IsNullOrWhiteSpace(Json) Then Return ""
+            Dim Value As String = Nothing
+            For Each PropertyNode In Json.DeserializeJson()("properties")
+                If String.Equals(If(PropertyNode("name")?.ToString, ""), "textures", StringComparison.OrdinalIgnoreCase) Then
+                    Value = PropertyNode("value").ToString
+                    Exit For
+                End If
+            Next
+            If String.IsNullOrWhiteSpace(Value) Then Return ""
+            '不能转小写再解析：纹理地址里的文件名带大小写（LittleSkin 这类站点的文件名是随机的），
+            '整串转小写会把 URL 改坏，下载直接 404。改成大小写不敏感地取键。
+            Dim Textures As JObject = Encoding.UTF8.GetString(Convert.FromBase64String(Value)).DeserializeJson()
+            Dim CapeUrl As String = ReadCapeUrl(Textures)
+            If CapeUrl = "" Then Return ""
+            If CapeUrl.Contains("minecraft.net/") Then CapeUrl = CapeUrl.Replace("http://", "https://")
+            Return CapeUrl
+        Catch ex As Exception
+            Logger.Info($"读取第三方披风失败（{If(Type, "null")} / {If(UUID, "null")}）：{ex.Message}")
+            Return ""
+        End Try
+    End Function
+
+    ''' <summary>按大小写不敏感的方式从 textures 里取 cape.url（Yggdrasil 用 CAPE，部分实现用小写）。</summary>
+    Private Function ReadCapeUrl(Textures As JObject) As String
+        Try
+            If Textures Is Nothing Then Return ""
+            Dim TextureNode As JToken = GetChildIgnoreCase(Textures, "textures")
+            If TextureNode Is Nothing Then Return ""
+            Dim CapeNode As JToken = GetChildIgnoreCase(TextureNode, "cape")
+            If CapeNode Is Nothing Then Return ""
+            'url 是字符串而不是对象，这里必须按 JToken 取；早先按 JObject 取，永远拿不到值
+            Dim UrlNode As JToken = GetChildIgnoreCase(CapeNode, "url")
+            If UrlNode Is Nothing Then Return ""
+            Return UrlNode.ToString.Trim
+        Catch ex As Exception
+            Return ""
+        End Try
+    End Function
+
+    ''' <summary>取子节点，键名不区分大小写。</summary>
+    Private Function GetChildIgnoreCase(Parent As JToken, Name As String) As JToken
+        Dim Obj As JObject = TryCast(Parent, JObject)
+        If Obj Is Nothing Then Return Nothing
+        For Each Prop As JProperty In Obj.Properties()
+            If String.Equals(Prop.Name, Name, StringComparison.OrdinalIgnoreCase) Then Return Prop.Value
+        Next
+        Return Nothing
+    End Function
+
     Private ReadOnly McSkinDownloadLock As New Object
     ''' <summary>
     ''' 从 Url 下载皮肤，可能会使用缓存。返回本地文件路径，失败将抛出异常。
@@ -1974,11 +2043,14 @@ OnLoaded:
                 If Token.Url.Contains("maven") Then
                     Dim BmclapiUrl As String =
                         Token.Url.Replace(Token.Url.Substring(0, Token.Url.IndexOfF("maven")), "https://bmclapi2.bangbang93.com/").Replace("maven.fabricmc.net", "maven").Replace("maven.minecraftforge.net", "maven").Replace("maven.neoforged.net/releases", "maven")
-                    If DlSourcePreferMojang Then
-                        Urls.Add(BmclapiUrl) '官方源优先
-                    Else
-                        Urls.Insert(0, BmclapiUrl) '镜像源优先
-                    End If
+                    '加载器（Forge / Fabric / NeoForge）的 maven 库文件按「库文件」这一档走，不是「资源文件」。
+                    '这两类的最优源恰好相反：库文件普遍几百 KB 到几 MB，镜像优势极大（实测每秒数 MB 对数十 KB）；
+                    '而 assets 是几千个 20KB 小文件，镜像要回源转发反而更慢。
+                    '之前这里误用了 asset 档，国内模板又为了让 assets 更快把它设成「官方优先」，
+                    '于是一并让所有加载器库文件也走了 maven.minecraftforge.net，卡到超时。
+                    Dim Ordered As List(Of String) = DlSourceOrderByValue({Token.Url}, {BmclapiUrl}, DlSourceValue("library"))
+                    Urls.Clear()
+                    Urls.AddRange(Ordered)
                 End If
             End If
             If Token.LocalPath.Contains("transformer-discovery-service") Then

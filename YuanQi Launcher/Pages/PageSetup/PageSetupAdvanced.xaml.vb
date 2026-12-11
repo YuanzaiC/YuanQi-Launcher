@@ -87,4 +87,26 @@ Public Class PageSetupAdvanced
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 客户端 ID 输入框失去焦点时校验格式：填错了当场标出来，
+    ''' 别等去登录时才在登录页看到一串英文报错。
+    ''' </summary>
+    Private Sub TextOAuthClientId_LostFocus(sender As Object, e As RoutedEventArgs) Handles TextOAuthClientId.LostFocus
+        Try
+            If TextOAuthClientId Is Nothing Then Return
+            '隐藏凭据生效时这个框是收起的，不参与校验
+            If TextOAuthClientId.Visibility <> Visibility.Visible Then Return
+            Dim Text As String = If(TextOAuthClientId.Text, "").Trim()
+            If Text = "" Then Return
+            Dim Reason As String = ""
+            If CheckClientIdFormat(Text, Reason) Then
+                Hint("客户端 ID 格式正确", HintType.Green, False)
+            Else
+                Hint("客户端 ID 格式有误：" & Reason, HintType.Red)
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "校验客户端 ID 格式失败")
+        End Try
+    End Sub
+
 End Class

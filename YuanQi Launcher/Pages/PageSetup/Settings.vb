@@ -124,6 +124,15 @@ Public Class Settings
         New Setting("ToolDownloadThread", 63, Source:=Sources.Registry),
         New Setting("ToolDownloadCustomMode", 0, Source:=Sources.Registry), '工具箱·下载 的下载方式：0 单线程 / 1 四段 / 2 八段
         New Setting("ToolDownloadSpeed", 42, Source:=Sources.Registry, OnChanged:=AddressOf ModNet.UpdateNetTaskSpeedLimitHigh),
+        New Setting("ToolDownloadSlowSpeed", 31, Source:=Sources.Registry), '慢速判定阈值（KB/s），1~1024
+        New Setting("ToolDownloadSlowWindow", 7, Source:=Sources.Registry), '慢速判定窗口（秒），1~20
+        New Setting("ToolDownloadSourceMode", 0, Source:=Sources.Registry), '下载源选择方式：0 模板 / 1 自定义
+        New Setting("ToolDownloadSourcePreset", 0, Source:=Sources.Registry), '模板对应的网络环境：0 国内 / 1 全球
+        New Setting("ToolDownloadCustomSource", 1, Source:=Sources.Registry), '自定义模式下保存的「游戏文件」档（切到模板时保留，切回来还原）
+        New Setting("ToolDownloadCustomVersion", 1, Source:=Sources.Registry), '自定义模式下保存的「版本列表」档
+        New Setting("ToolDownloadCustomAsset", 1, Source:=Sources.Registry), '自定义模式下保存的「资源文件」档
+        New Setting("ToolDownloadCustomCurseForge", 2, Source:=Sources.Registry), '自定义模式下保存的「CurseForge」档
+        New Setting("ToolDownloadCustomModrinth", 2, Source:=Sources.Registry), '自定义模式下保存的「Modrinth」档
         New Setting("ToolDownloadSource", 1, Source:=Sources.Registry),
         New Setting("ToolDownloadVersion", 1, Source:=Sources.Registry),
         New Setting("ToolDownloadCommunityTranslate", False, Source:=Sources.Registry, OnChanged:=AddressOf ModResourceTranslation.OnSettingChanged),
@@ -183,6 +192,10 @@ Public Class Settings
         New Setting("UiUiScale", 100), '界面缩放百分比
         New Setting("UiGreetingNameMode", 0), '主页问候语显示的名字：0=当前实例账户 1=全局账户 2=自定义
         New Setting("UiGreetingNameCustom", ""), '主页问候语的自定义名字
+        New Setting("UiSkinEntry", 1, OnChanged:=AddressOf PageLaunchLeft.ApplySkinEntryMode), '皮肤管理入口的展示方式：0=不显示 1=账户卡片上的独立按键 2=点击头像打开
+        New Setting("UiSkinEntryMs", True, OnChanged:=AddressOf PageLaunchLeft.ApplySkinEntryMode), '独立按键是否在微软正版账户上显示
+        New Setting("UiSkinEntryLegacy", True, OnChanged:=AddressOf PageLaunchLeft.ApplySkinEntryMode), '独立按键是否在离线账户上显示
+        New Setting("UiSkinEntryThird", True, OnChanged:=AddressOf PageLaunchLeft.ApplySkinEntryMode), '独立按键是否在第三方登录（Authlib-Injector / 统一登录）账户上显示
         New Setting("UiPerfMode", 0, OnChanged:=AddressOf ModRenderPerf.ApplySetting),
         New Setting("UiWindowAccelerated", False),          '关闭分层透明窗口以启用硬件加速（需重启后生效）
         New Setting("WindowLeft", 0),               '窗口位置 X

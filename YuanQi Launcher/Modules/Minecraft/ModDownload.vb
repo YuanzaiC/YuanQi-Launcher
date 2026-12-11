@@ -196,7 +196,7 @@ Public Module ModDownload
     ''' </summary>
     Public DlClientListLoader As New LoaderTask(Of String, DlClientListResult)("DlClientList Main", AddressOf DlClientListMain)
     Private Sub DlClientListMain(Loader As LoaderTask(Of String, DlClientListResult))
-        Select Case Settings.Get(Of Integer)("ToolDownloadVersion")
+        Select Case DlSourceValue("version")
             Case 0
                 DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of String, DlClientListResult), Integer)) From {
                     New KeyValuePair(Of LoaderTask(Of String, DlClientListResult), Integer)(DlClientListBmclapiLoader, 30),
@@ -231,17 +231,13 @@ Public Module ModDownload
     ''' </summary>
     Public DlClientListMojangLoader As New LoaderTask(Of String, DlClientListResult)("DlClientList Mojang", AddressOf DlClientListMojangMain)
     Private Sub DlClientListMojangMain(Loader As LoaderTask(Of String, DlClientListResult))
-        Dim StartTime As Long = GetTimeMs()
         Dim Json As JObject = NetRequestByClientRetryCached("https://launchermeta.mojang.com/mc/game/version_manifest.json", RequireJson:=True).DeserializeJson()
         Try
             Dim Versions As JArray = Json("versions")
             If Versions.Count < 200 Then Throw New Exception("获取到的版本列表长度不足（" & Json.ToString & "）")
-            '确定官方源是否可用
-            If Not DlPreferMojang Then
-                Dim DeltaTime = GetTimeMs() - StartTime
-                DlPreferMojang = DeltaTime < 4000
-                Logger.Info($"Mojang 官方源加载耗时：{DeltaTime}ms，{If(DlPreferMojang, "可优先使用官方源", "不优先使用官方源")}")
-            End If
+            '这里以前会按「拉版本清单的耗时」判断官方源是否可用，并据此决定后续用官方还是镜像。
+            '现在源优先级由「下载来源」的模板 / 自定义设置统一决定（见 DlSourceValue），
+            '版本清单快慢和 maven、CDN 的快慢根本不是一回事，拿它当判据会误判，这段判断已移除。
             '返回
             Loader.Output = New DlClientListResult With {.IsOfficial = True, .SourceName = "Mojang 官方源", .Value = Json}
             'MC 更新提示
@@ -277,7 +273,32 @@ Public Module ModDownload
             Dim Versions As JArray = Json("versions")
             If Versions.Count < 200 Then Throw New Exception("获取到的版本列表长度不足（" & Json.ToString & "）")
             '添加 缘启 特供项
-            If FileUtils.Exists(PathTemp & "Cache\download.json") Then Versions.Merge(FileUtils.ReadAsJson(PathTemp & "Cache\download.json"))
+            '只在缓存确实是数组、且每一项都带 id 时才合并：
+            '以前直接 Merge，缓存文件被改坏或格式不对时会把 null / 缺字段的项塞进列表，
+            '后续遍历取 Version("type") 就抛空引用，被外层 Catch 吞掉后表现为「版本列表一片空白」，
+            '而且刷新也修不好（缓存文件还在）。
+            Try
+                Dim ExtraPath As String = PathTemp & "Cache\download.json"
+                If FileUtils.Exists(ExtraPath) Then
+                    Dim Extra As JToken = FileUtils.ReadAsJson(ExtraPath)
+                    Dim ExtraArray As JArray = TryCast(Extra, JArray)
+                    If ExtraArray IsNot Nothing Then
+                        Dim Valid As New JArray
+                        For Each Item As JToken In ExtraArray
+                            Dim Obj As JObject = TryCast(Item, JObject)
+                            If Obj Is Nothing Then Continue For
+                            'id / type / releaseTime / url 都会在显示版本列表时被直接取用，
+                            '少任何一个都会在遍历时抛异常，整页变成空白。这里一律要求齐全。
+                            If Obj("id") Is Nothing OrElse Obj("type") Is Nothing OrElse
+                               Obj("releaseTime") Is Nothing OrElse Obj("url") Is Nothing Then Continue For
+                            Valid.Add(Obj)
+                        Next
+                        If Valid.Count > 0 Then Versions.Merge(Valid)
+                    End If
+                End If
+            Catch exCache As Exception
+                Logger.Warn(exCache, "合并缘启特供版本缓存失败，已跳过")
+            End Try
             '检查是否有要求的版本（#5195）
             If Not String.IsNullOrEmpty(Loader.Input) Then
                 Dim Id = Loader.Input
@@ -390,7 +411,7 @@ Public Module ModDownload
     ''' </summary>
     Public DlOptiFineListLoader As New LoaderTask(Of Integer, DlOptiFineListResult)("DlOptiFineList Main", AddressOf DlOptiFineListMain)
     Private Sub DlOptiFineListMain(Loader As LoaderTask(Of Integer, DlOptiFineListResult))
-        Select Case Settings.Get(Of Integer)("ToolDownloadVersion")
+        Select Case DlSourceValue("version")
             Case 0
                 DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of Integer, DlOptiFineListResult), Integer)) From {
                     New KeyValuePair(Of LoaderTask(Of Integer, DlOptiFineListResult), Integer)(DlOptiFineListBmclapiLoader, 30),
@@ -496,7 +517,7 @@ Public Module ModDownload
     ''' </summary>
     Public DlForgeListLoader As New LoaderTask(Of Integer, DlForgeListResult)("DlForgeList Main", AddressOf DlForgeListMain)
     Private Sub DlForgeListMain(Loader As LoaderTask(Of Integer, DlForgeListResult))
-        Select Case Settings.Get(Of Integer)("ToolDownloadVersion")
+        Select Case DlSourceValue("version")
             Case 0
                 DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of Integer, DlForgeListResult), Integer)) From {
                     New KeyValuePair(Of LoaderTask(Of Integer, DlForgeListResult), Integer)(DlForgeListBmclapiLoader, 30),
@@ -641,25 +662,34 @@ Public Module ModDownload
 
     ''' <summary>
     ''' Forge 版本列表，主加载器。
+    ''' <para/>官方那份是一整页 HTML 表格（几百 KB，实测 2.5 秒），镜像返回的是几十 KB 的 JSON（实测 0.3 秒）。
+    ''' 按当前档位决定先跑哪个：国内环境默认这一档走官方（保证新版本及时），
+    ''' 官方慢时会很快轮到镜像；选镜像优先时则直接读 JSON。
     ''' </summary>
     Public Sub DlForgeVersionMain(Loader As LoaderTask(Of String, List(Of DlForgeVersionEntry)))
         Dim DlForgeVersionOfficialLoader As New LoaderTask(Of String, List(Of DlForgeVersionEntry))("DlForgeVersion Official", AddressOf DlForgeVersionOfficialMain)
         Dim DlForgeVersionBmclapiLoader As New LoaderTask(Of String, List(Of DlForgeVersionEntry))("DlForgeVersion Bmclapi", AddressOf DlForgeVersionBmclapiMain)
-        Select Case Settings.Get(Of Integer)("ToolDownloadVersion")
+        Select Case DlSourceValue("version")
+            Case 2
+                '只在用户明确选了「官方优先」时才先走官方
+                DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)) From {
+                    New KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)(DlForgeVersionOfficialLoader, 60),
+                    New KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)(DlForgeVersionBmclapiLoader, 60 + 60)
+                }, Loader.IsForceRestarting)
             Case 0
+                '镜像优先：直接读 JSON 列表，最快
                 DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)) From {
                     New KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)(DlForgeVersionBmclapiLoader, 30),
                     New KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)(DlForgeVersionOfficialLoader, 30 + 60)
                 }, Loader.IsForceRestarting)
-            Case 1
+            Case Else
+                '官方优先但慢时切镜像。
+                '门槛是累加时间点：(官方,5)、(镜像,35) 表示「官方若失败立刻切镜像；
+                '官方一直卡着不返回，则最迟到第 35 秒也把镜像拉起来并行试」。
+                '两者都失败或都超过 35 秒无结果，才判定这次拿不到列表。
                 DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)) From {
                     New KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)(DlForgeVersionOfficialLoader, 5),
                     New KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)(DlForgeVersionBmclapiLoader, 5 + 30)
-                }, Loader.IsForceRestarting)
-            Case Else
-                DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)) From {
-                    New KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)(DlForgeVersionOfficialLoader, 60),
-                    New KeyValuePair(Of LoaderTask(Of String, List(Of DlForgeVersionEntry)), Integer)(DlForgeVersionBmclapiLoader, 60 + 60)
                 }, Loader.IsForceRestarting)
         End Select
     End Sub
@@ -880,7 +910,7 @@ Public Module ModDownload
     ''' </summary>
     Public DlNeoForgeListLoader As New LoaderTask(Of Integer, DlNeoForgeListResult)("DlNeoForgeList Main", AddressOf DlNeoForgeListMain)
     Private Sub DlNeoForgeListMain(Loader As LoaderTask(Of Integer, DlNeoForgeListResult))
-        Select Case Settings.Get(Of Integer)("ToolDownloadVersion")
+        Select Case DlSourceValue("version")
             Case 0
                 DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of Integer, DlNeoForgeListResult), Integer)) From {
                     New KeyValuePair(Of LoaderTask(Of Integer, DlNeoForgeListResult), Integer)(DlNeoForgeListBmclapiLoader, 30),
@@ -1005,7 +1035,7 @@ Public Module ModDownload
     ''' </summary>
     Public DlLiteLoaderListLoader As New LoaderTask(Of Integer, DlLiteLoaderListResult)("DlLiteLoaderList Main", AddressOf DlLiteLoaderListMain)
     Private Sub DlLiteLoaderListMain(Loader As LoaderTask(Of Integer, DlLiteLoaderListResult))
-        Select Case Settings.Get(Of Integer)("ToolDownloadVersion")
+        Select Case DlSourceValue("version")
             Case 0
                 DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of Integer, DlLiteLoaderListResult), Integer)) From {
                     New KeyValuePair(Of LoaderTask(Of Integer, DlLiteLoaderListResult), Integer)(DlLiteLoaderListBmclapiLoader, 30),
@@ -1104,7 +1134,7 @@ Public Module ModDownload
     ''' </summary>
     Public DlFabricListLoader As New LoaderTask(Of Integer, DlFabricListResult)("DlFabricList Main", AddressOf DlFabricListMain)
     Private Sub DlFabricListMain(Loader As LoaderTask(Of Integer, DlFabricListResult))
-        Select Case Settings.Get(Of Integer)("ToolDownloadVersion")
+        Select Case DlSourceValue("version")
             Case 0
                 DlSourceLoader(Loader, New List(Of KeyValuePair(Of LoaderTask(Of Integer, DlFabricListResult), Integer)) From {
                     New KeyValuePair(Of LoaderTask(Of Integer, DlFabricListResult), Integer)(DlFabricListBmclapiLoader, 30),
@@ -1179,11 +1209,12 @@ Public Module ModDownload
                                  Optional Content As String = Nothing, Optional ContentType As String = Nothing) As JToken
         Dim Urls As New List(Of (Url As String, Timeout As Integer))
         Dim McimUrl As String = DlSourceModGet(Url)
-        'CurseForge 官方接口必须带 API Key，没配 Key 时请求必定 403：
-        '直接默认走镜像，别白撞两次官方源（界面上"下载源"选项对 CF 不再适用）
+        'CurseForge 官方接口必须带 API Key，没配 Key 时官方源必定 403，优先走镜像。
+        '但镜像也可能抽风，所以仍给官方留一次机会：万一镜像挂了，官方那边会明确报 403，
+        '比两次都撞同一个失败的镜像更容易排查。
         If Url.Contains("api.curseforge.com") AndAlso String.IsNullOrWhiteSpace(CurseForgeAPIKey) Then
             Urls.Add((McimUrl, 15))
-            Urls.Add((McimUrl, 30))
+            Urls.Add((Url, 10))
         ElseIf McimUrl <> Url Then
             DlSourceAddModUrls(Urls, Url, McimUrl, DlSourceModValue(Url))
         Else
@@ -1204,9 +1235,15 @@ Public Module ModDownload
     ''' <summary>
     ''' 这个地址该用哪一档下载源：CurseForge 与 Modrinth 各读各的设置，
     ''' 值是 -1（还没在新选项里选过）时回落到旧的 ToolDownloadMod。
+    ''' <para/>模板模式下不看这些下拉框，直接按模板给的档位走。
     ''' </summary>
     Public Function DlSourceModValue(Url As String) As Integer
         Try
+            If DlSourceCurrentMode = DlSourceMode.Preset Then
+                Dim IsCf As Boolean = Not String.IsNullOrEmpty(Url) AndAlso
+                                      (Url.Contains("curseforge") OrElse Url.Contains("forgecdn.net"))
+                Return DlPresetValue(If(IsCf, "curseforge", "modrinth"))
+            End If
             Dim Key As String = ""
             If Not String.IsNullOrEmpty(Url) Then
                 If Url.Contains("curseforge") OrElse Url.Contains("forgecdn.net") Then
@@ -1232,8 +1269,12 @@ Public Module ModDownload
         Dim FirstTimeout As Integer = If(OfficialUrl.Contains("modrinth"), 20, 10) 'Modrinth 至少 20s，要不然返回不过来
         Select Case Value
             Case 0
+                '镜像优先：镜像短超时试一次，再长超时试一次，最后才落到官方。
+                '镜像失败多是瞬时抖动（限流、偶发 502），隔一会儿重试同一镜像大概率就过了；
+                '而用户选镜像优先，通常正因为官方源在他那儿不通，直接跳官方多半是白等 30 秒。
+                '两个镜像槽位分别给短/长超时，第二次才真正有意义。
                 Urls.Add((MirrorUrl, 10))
-                Urls.Add((MirrorUrl, 10))
+                Urls.Add((MirrorUrl, 30))
                 Urls.Add((OfficialUrl, 30))
             Case 1
                 Urls.Add((OfficialUrl, FirstTimeout))
@@ -1250,6 +1291,151 @@ Public Module ModDownload
 #End Region
 
 #Region "DlSource | 镜像下载源"
+
+#Region "下载源模式"
+
+    ''' <summary>
+    ''' 下载源的选择方式。
+    ''' </summary>
+    Public Enum DlSourceMode
+        ''' <summary>模板：按所在网络环境自动决定各档源，用户不用逐项挑。</summary>
+        Preset = 0
+        ''' <summary>自定义：五个下拉框各管一项，完全照用户的选择来。</summary>
+        Custom = 1
+    End Enum
+
+    ''' <summary>
+    ''' 模板对应的网络环境。
+    ''' </summary>
+    Public Enum DlSourcePreset
+        ''' <summary>国内环境：除版本列表外一律镜像优先。</summary>
+        China = 0
+        ''' <summary>全球环境：以官方源为准，慢时回落到镜像。</summary>
+        Worldwide = 1
+    End Enum
+
+    '档位取值与下拉框一致：0 镜像优先 / 1 官方优先、慢时镜像 / 2 官方优先
+    Private Const SourceMirrorFirst As Integer = 0
+    Private Const SourceOfficialFallback As Integer = 1
+    Private Const SourceOfficialFirst As Integer = 2
+
+    ''' <summary>当前的下载源模式。</summary>
+    Public ReadOnly Property DlSourceCurrentMode As DlSourceMode
+        Get
+            Try
+                Return If(Settings.Get(Of Integer)("ToolDownloadSourceMode") = 1, DlSourceMode.Custom, DlSourceMode.Preset)
+            Catch ex As Exception
+                Return DlSourceMode.Preset
+            End Try
+        End Get
+    End Property
+
+    ''' <summary>模板当前选中的网络环境。</summary>
+    Public ReadOnly Property DlSourceCurrentPreset As DlSourcePreset
+        Get
+            Try
+                Return If(Settings.Get(Of Integer)("ToolDownloadSourcePreset") = 1, DlSourcePreset.Worldwide, DlSourcePreset.China)
+            Catch ex As Exception
+                Return DlSourcePreset.China
+            End Try
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' 模板模式下各档源的取值。自定义模式不走这里，直接读用户的下拉框。
+    ''' <para/>国内环境：实测官方 maven / 网页在本机大面积超时——
+    ''' 同一文件镜像可达每秒数 MB，官方 maven 只有每秒数十 KB 甚至完全卡住；
+    ''' Forge 版本列表的官方那一份是几百 KB 的 HTML 表格，本机实测超过 180 秒仍无响应，
+    ''' 而镜像的 JSON 只要 0.3 秒。所以国内环境各档一律镜像优先。
+    ''' <para/>例外是「资源文件」（assets）：这类是几千个 20KB 上下的小文件，
+    ''' 镜像要回源转发，实测单个文件比官方 CDN 还慢（0.94s 对 0.54s），
+    ''' 海量小文件叠加起来会让原版下载整体变慢，所以这一档国内也用官方优先、慢时切镜像。
+    ''' <para/>全球环境：官方源就是最近的，一律官方优先、慢时回落镜像。
+    ''' </summary>
+    Private Function DlPresetValue(Category As String) As Integer
+        Try
+            Select Case DlSourceCurrentPreset
+                Case DlSourcePreset.China
+                    'assets 走官方：几千个小文件，镜像回源反而更慢
+                    If Category = "asset" Then Return SourceOfficialFallback
+                    '其余（含库文件、游戏本体、加载器）一律镜像优先：官方这边在本机实测会卡死
+                    Return SourceMirrorFirst
+                Case Else
+                    Return SourceOfficialFallback
+            End Select
+        Catch ex As Exception
+            Logger.Warn(ex, "读取下载源模板失败，按国内环境处理")
+            Return SourceMirrorFirst
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 取某一档源的实际档位值：模板模式用模板的取值，自定义模式读用户设置。
+    ''' </summary>
+    ''' <param name="Category">game（游戏文件）/ version（版本列表）/ asset（资源文件）/ curseforge / modrinth。</param>
+    Public Function DlSourceValue(Category As String) As Integer
+        Try
+            If DlSourceCurrentMode = DlSourceMode.Preset Then Return DlPresetValue(Category)
+            Select Case Category
+                Case "version"
+                    Return Math.Max(0, Math.Min(2, Settings.Get(Of Integer)("ToolDownloadVersion")))
+                Case "asset", "library"
+                    '库文件跟随「资源文件」这一档：界面上只有「资源文件」一个下拉框，
+                    '库文件和 assets 都属于它管的范围，用户调它两者一起变。
+                    Dim V As Integer = Settings.Get(Of Integer)("ToolDownloadAssetSource")
+                    If V < 0 Then V = Settings.Get(Of Integer)("ToolDownloadSource")
+                    Return Math.Max(0, Math.Min(2, V))
+                Case "curseforge", "modrinth"
+                    '自定义模式：各读各的设置，-1 表示还没单独设过，回落到旧的 ToolDownloadMod
+                    Dim Key As String = If(Category = "curseforge", "ToolDownloadCurseForgeSource", "ToolDownloadModrinthSource")
+                    Dim V As Integer = Settings.Get(Of Integer)(Key)
+                    If V < 0 Then V = Settings.Get(Of Integer)("ToolDownloadMod")
+                    If V < 0 Then V = SourceOfficialFirst
+                    Return Math.Max(0, Math.Min(2, V))
+                Case Else
+                    Return Math.Max(0, Math.Min(2, Settings.Get(Of Integer)("ToolDownloadSource")))
+            End Select
+        Catch ex As Exception
+            Logger.Warn(ex, $"读取下载源档位失败（{Category}），按镜像优先处理")
+            Return SourceMirrorFirst
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 按档位把「官方 / 镜像」两组地址排成请求顺序。
+    ''' <para/>0 镜像优先：镜像排前面，官方兜底；
+    ''' 1 官方优先但慢时镜像：官方排第一，随后紧跟镜像，官方慢就切；
+    ''' 2 官方优先：官方先试两次，最后才用镜像。
+    ''' </summary>
+    Public Function DlSourceOrderByValue(OfficialUrls As IEnumerable(Of String), MirrorUrls As IEnumerable(Of String), Value As Integer) As List(Of String)
+        Try
+            Dim Off As List(Of String) = If(OfficialUrls Is Nothing, New List(Of String), OfficialUrls.Where(Function(u) Not String.IsNullOrWhiteSpace(u)).ToList)
+            Dim Mir As List(Of String) = If(MirrorUrls Is Nothing, New List(Of String), MirrorUrls.Where(Function(u) Not String.IsNullOrWhiteSpace(u)).ToList)
+            Dim Result As New List(Of String)
+            Select Case Value
+                Case SourceMirrorFirst
+                    Result.AddRange(Mir)
+                    Result.AddRange(Off)
+                Case SourceOfficialFirst
+                    Result.AddRange(Off)
+                    Result.AddRange(Mir)
+                Case Else '官方优先但慢时镜像：官方、镜像交替着上
+                    For i As Integer = 0 To Math.Max(Off.Count, Mir.Count) - 1
+                        If i < Off.Count Then Result.Add(Off(i))
+                        If i < Mir.Count Then Result.Add(Mir(i))
+                    Next
+            End Select
+            Return Result.Distinct.ToList
+        Catch ex As Exception
+            Logger.Warn(ex, "排列下载源顺序失败")
+            Dim Fallback As New List(Of String)
+            If OfficialUrls IsNot Nothing Then Fallback.AddRange(OfficialUrls)
+            If MirrorUrls IsNot Nothing Then Fallback.AddRange(MirrorUrls)
+            Return Fallback.Distinct.ToList
+        End Try
+    End Function
+
+#End Region
 
     ''' <summary>
     ''' 资源文件（CurseForge / Modrinth 的文件本体）该先试官方还是先试镜像。
@@ -1271,34 +1457,34 @@ Public Module ModDownload
         End Try
     End Function
 
-    Private DlPreferMojang As Boolean = False
     ''' <summary>
     ''' 下载文件（而非获取版本列表）的时候，是否优先使用官方源。
+    ''' <para/>现在统一走 <see cref="DlSourceValue"/>，模板与自定义两种模式都在那里汇合。
     ''' </summary>
     Public ReadOnly Property DlSourcePreferMojang As Boolean
         Get
-            Return Settings.Get(Of Integer)("ToolDownloadSource") = 2 OrElse (Settings.Get(Of Integer)("ToolDownloadSource") = 1 AndAlso DlPreferMojang)
+            Return DlSourceValue("game") = SourceOfficialFirst
         End Get
     End Property
     ''' <summary>
-    ''' 下载文件（而非获取版本列表）的时候，根据是否优先使用官方源决定使用 Url 的顺序。
+    ''' 下载文件（而非获取版本列表）的时候，根据档位决定使用 Url 的顺序。
     ''' </summary>
     Public Function DlSourceOrder(OfficialUrls As IEnumerable(Of String), MirrorUrls As IEnumerable(Of String)) As IEnumerable(Of String)
-        Return If(DlSourcePreferMojang, OfficialUrls.Union(MirrorUrls), MirrorUrls.Union(OfficialUrls))
+        Return DlSourceOrderByValue(OfficialUrls, MirrorUrls, DlSourceValue("game"))
     End Function
     ''' <summary>
     ''' 获取版本列表（而非下载文件）的时候，是否优先使用官方源。
     ''' </summary>
     Public ReadOnly Property DlVersionListPreferMojang As Boolean
         Get
-            Return Settings.Get(Of Integer)("ToolDownloadVersion") = 2 OrElse (Settings.Get(Of Integer)("ToolDownloadVersion") = 1 AndAlso DlPreferMojang)
+            Return DlSourceValue("version") = SourceOfficialFirst
         End Get
     End Property
     ''' <summary>
-    ''' 获取版本列表（而非下载文件）的时候，根据是否优先使用官方源决定使用 Url 的顺序。
+    ''' 获取版本列表（而非下载文件）的时候，根据档位决定使用 Url 的顺序。
     ''' </summary>
     Public Function DlVersionListOrder(OfficialUrls As IEnumerable(Of String), MirrorUrls As IEnumerable(Of String)) As IEnumerable(Of String)
-        Return If(DlVersionListPreferMojang, OfficialUrls.Union(MirrorUrls), MirrorUrls.Union(OfficialUrls))
+        Return DlSourceOrderByValue(OfficialUrls, MirrorUrls, DlSourceValue("version"))
     End Function
 
 
@@ -1308,9 +1494,7 @@ Public Module ModDownload
     ''' </summary>
     Public ReadOnly Property DlSourceAssetPreferMojang As Boolean
         Get
-            Dim Value As Integer = Settings.Get(Of Integer)("ToolDownloadAssetSource")
-            If Value < 0 Then Value = Settings.Get(Of Integer)("ToolDownloadSource")
-            Return Value = 2 OrElse (Value = 1 AndAlso DlPreferMojang)
+            Return DlSourceValue("asset") = SourceOfficialFirst
         End Get
     End Property
 
@@ -1329,35 +1513,32 @@ Public Module ModDownload
     End Function
     ''' <summary>下载 Libraries 文件。</summary>
     Public Function DlSourceLibraryGet(Original As String) As IEnumerable(Of String)
-        If {"minecraftforge", "fabricmc", "neoforged"}.Any(Function(k) Original.Contains(k)) Then '不添加原版源
-            Return {
-                Original.
-                    Replace("https://piston-data.mojang.com", "https://bmclapi2.bangbang93.com/maven").
-                    Replace("https://piston-meta.mojang.com", "https://bmclapi2.bangbang93.com/maven").
-                    Replace("https://libraries.minecraft.net", "https://bmclapi2.bangbang93.com/maven"),
-                Original.
-                    Replace("https://piston-data.mojang.com", "https://bmclapi2.bangbang93.com/libraries").
-                    Replace("https://piston-meta.mojang.com", "https://bmclapi2.bangbang93.com/libraries").
-                    Replace("https://libraries.minecraft.net", "https://bmclapi2.bangbang93.com/libraries")
-            }
-        Else
-            Return DlSourceOrderForAsset(
-                {Original},
-                {Original.
-                    Replace("https://piston-data.mojang.com", "https://bmclapi2.bangbang93.com/maven").
-                    Replace("https://piston-meta.mojang.com", "https://bmclapi2.bangbang93.com/maven").
-                    Replace("https://libraries.minecraft.net", "https://bmclapi2.bangbang93.com/maven"),
-                 Original.
-                    Replace("https://piston-data.mojang.com", "https://bmclapi2.bangbang93.com/libraries").
-                    Replace("https://piston-meta.mojang.com", "https://bmclapi2.bangbang93.com/libraries").
-                    Replace("https://libraries.minecraft.net", "https://bmclapi2.bangbang93.com/libraries")
-                })
-        End If
+        '先按当前档位算好镜像地址，再统一交给 DlSourceOrderByValue 排序。
+        '以前这里对加载器域名走一个专门分支，但那个分支只做 piston / libraries.minecraft.net 的替换，
+        '而加载器地址是 maven.minecraftforge.net / maven.fabricmc.net，三个 Replace 一个都不命中，
+        '结果原样返回官方地址两次，等于完全没走镜像。
+        'libraries 与 assets 不同：库文件普遍是几百 KB 到几 MB，镜像优势明显，
+        '所以这里按「资源文件」里偏库的那一档走（用 asset 档位，但模板对它给镜像优先）。
+        Dim McimUrl As String = Original.
+            Replace("https://piston-data.mojang.com", "https://bmclapi2.bangbang93.com/maven").
+            Replace("https://piston-meta.mojang.com", "https://bmclapi2.bangbang93.com/maven").
+            Replace("https://libraries.minecraft.net", "https://bmclapi2.bangbang93.com/maven").
+            Replace("https://maven.minecraftforge.net", "https://bmclapi2.bangbang93.com/maven").
+            Replace("https://maven.fabricmc.net", "https://bmclapi2.bangbang93.com/maven").
+            Replace("https://maven.neoforged.net/releases", "https://bmclapi2.bangbang93.com/maven").
+            Replace("https://maven.quiltmc.org/repository/release", "https://bmclapi2.bangbang93.com/maven")
+        Dim MirrorAlt As String = Original.
+            Replace("https://piston-data.mojang.com", "https://bmclapi2.bangbang93.com/libraries").
+            Replace("https://piston-meta.mojang.com", "https://bmclapi2.bangbang93.com/libraries").
+            Replace("https://libraries.minecraft.net", "https://bmclapi2.bangbang93.com/libraries")
+        Dim Mirrors As New List(Of String) From {McimUrl}
+        If MirrorAlt <> McimUrl AndAlso MirrorAlt <> Original Then Mirrors.Add(MirrorAlt)
+        Return DlSourceOrderByValue({Original}, Mirrors, DlSourceValue("library"))
     End Function
 
     ''' <summary>按「资源文件」这一档的偏好排列官方 / 镜像地址。</summary>
     Private Function DlSourceOrderForAsset(OfficialUrls As IEnumerable(Of String), MirrorUrls As IEnumerable(Of String)) As IEnumerable(Of String)
-        Return If(DlSourceAssetPreferMojang, OfficialUrls.Union(MirrorUrls), MirrorUrls.Union(OfficialUrls))
+        Return DlSourceOrderByValue(OfficialUrls, MirrorUrls, DlSourceValue("asset"))
     End Function
     ''' <summary>
     ''' 下载 Launcher 或 Meta 文件。
@@ -1391,60 +1572,76 @@ Public Module ModDownload
     Private Sub DlSourceLoader(Of InputType, OutputType)(MainLoader As LoaderTask(Of InputType, OutputType),
                                                          LoaderList As List(Of KeyValuePair(Of LoaderTask(Of InputType, OutputType), Integer)),
                                                          Optional IsForceRestart As Boolean = False)
-        Dim WaitCycle As Integer = 0
+        '真实计时器：门槛按秒计，用它累计已等待时长。
+        '以前用「循环次数 × 10ms」换算，而 Thread.Sleep(10) 在 Windows 上实际约 15.6ms，
+        '所有门槛被悄悄放大约 1.5 倍（5 秒变 7.5 秒），用户看到的就是「官方源很慢却迟迟不切镜像」。
+        Dim Clock As Stopwatch = Nothing
         Do While True
             '检查状态
-            Dim BeforeLoadersAllFailed As Boolean = True
             For Each SubLoader In LoaderList
-                If WaitCycle = 0 Then '判断是否可以不加载，直接使用已经加载好的结果
+                If Clock Is Nothing Then '判断是否可以不加载，直接使用已经加载好的结果
                     If IsForceRestart Then Continue For '强制刷新，不行
                     If (SubLoader.Key.Input Is Nothing Xor MainLoader.Input Is Nothing) OrElse
                        (SubLoader.Key.Input IsNot Nothing AndAlso Not SubLoader.Key.Input.Equals(MainLoader.Input)) Then Continue For '父子加载器的输入不一样，也不行
                 End If
-                If SubLoader.Key.State <> LoadState.Failed Then BeforeLoadersAllFailed = False
                 If SubLoader.Key.State = LoadState.Finished Then
                     '检查加载器成功
                     MainLoader.Output = SubLoader.Key.Output
                     DlSourceLoaderCancel(LoaderList)
                     Return
-                ElseIf BeforeLoadersAllFailed Then
-                    '此前的加载器全部失败，直接启动后续加载器
-                    If WaitCycle < SubLoader.Value * 100 Then WaitCycle = SubLoader.Value * 100
                 End If
             Next
             '第一轮时：既然不直接使用已经加载好的结果，那就启动第一个加载器
-            If WaitCycle = 0 Then
+            If Clock Is Nothing Then
                 LoaderList.First.Key.Start(MainLoader.Input, IsForceRestart)
                 For Each Loader In LoaderList.Skip(1)
                     Loader.Key.State = LoadState.Waiting '将其他源标记为未启动，以确保可以切换下载源（#184）
                 Next
+                '计时从这里开始：第一批门槛是相对「第一个源启动时刻」的等待时间
+                Clock = Stopwatch.StartNew()
             End If
             '检查加载器失败或超时
-            For i = 0 To LoaderList.Count - 1
-                If WaitCycle <> LoaderList(i).Value * 100 Then Continue For
-                If i < LoaderList.Count - 1 AndAlso Not LoaderList.All(Function(l) l.Key.State = LoadState.Failed) Then
-                    '若还有下一个源，则启动下一个源
-                    LoaderList(i + 1).Key.Start(MainLoader.Input, IsForceRestart)
-                Else
-                    '若没有，则失败
-                    Dim ErrorInfo As Exception = Nothing
-                    For ii = 0 To LoaderList.Count - 1
-                        LoaderList(ii).Key.Input = Nothing '重置输入，以免以同样的输入“重试加载”时直接失败
-                        If LoaderList(ii).Key.Error IsNot Nothing Then
-                            If ErrorInfo Is Nothing OrElse LoaderList(ii).Key.Error.Message = "无" Then
-                                ErrorInfo = LoaderList(ii).Key.Error
-                            End If
-                        End If
-                    Next
-                    If ErrorInfo Is Nothing Then ErrorInfo = New TimeoutException("下载源连接超时")
-                    DlSourceLoaderCancel(LoaderList)
-                    Throw ErrorInfo
+            'LoaderList 里的 Value 是「累加门槛」。以 (A,5)、(B,35) 为例，本意是：
+            'A 先跑，只给它 5 秒的独占窗口；到第 5 秒还没结果就把 B 也开起来并行跑；
+            '到第 35 秒两边都还没结果才算全部超时。
+            '所以「下一个源何时启动」要拿累计时长和【它自己的门槛】比，
+            '而不是和「上一个源的门槛」比——后者会让 A 卡住时一直等到 35 秒才开 B。
+            Dim NextWaiting As Integer = -1
+            For i As Integer = 0 To LoaderList.Count - 1
+                If LoaderList(i).Key.State = LoadState.Waiting Then
+                    NextWaiting = i
+                    Exit For
                 End If
-                Exit For
             Next
+            If NextWaiting >= 0 Then
+                '轮到下一个源，满足任一即可：
+                '1) 它前面那个源已经明确失败 —— 立刻切换，不白等；
+                '2) 累计时长达到这个源自己的门槛。
+                'Value 本来就是「从第一个源启动算起的绝对时间点」：
+                '(A,5)、(B,35) 表示第 5 秒时若 A 还没成功就由 B 接棒，
+                '第 35 秒 B 也还没结果才算全部超时——这与原代码的门槛语义一致。
+                Dim PrevFailed As Boolean = NextWaiting > 0 AndAlso LoaderList(NextWaiting - 1).Key.State = LoadState.Failed
+                Dim Reached As Boolean = Clock.Elapsed.TotalSeconds >= LoaderList(NextWaiting).Value
+                If PrevFailed OrElse Reached Then
+                    LoaderList(NextWaiting).Key.Start(MainLoader.Input, IsForceRestart)
+                End If
+            ElseIf LoaderList.All(Function(l) l.Key.State = LoadState.Failed) Then
+                '所有源都失败了，立刻收尾，不再等门槛时间
+                Dim ErrorInfo As Exception = Nothing
+                For ii As Integer = 0 To LoaderList.Count - 1
+                    LoaderList(ii).Key.Input = Nothing '重置输入，以免以同样的输入「重试加载」时直接失败
+                    If LoaderList(ii).Key.Error IsNot Nothing Then
+                        If ErrorInfo Is Nothing OrElse LoaderList(ii).Key.Error.Message = "无" Then
+                            ErrorInfo = LoaderList(ii).Key.Error
+                        End If
+                    End If
+                Next
+                If ErrorInfo Is Nothing Then ErrorInfo = New TimeoutException("下载源连接超时")
+                DlSourceLoaderCancel(LoaderList)
+                Throw ErrorInfo
+            End If
             '计时
             Thread.Sleep(10)
-            WaitCycle += 1
             '检查父加载器中断
             If MainLoader.IsCanceled Then
                 DlSourceLoaderCancel(LoaderList)

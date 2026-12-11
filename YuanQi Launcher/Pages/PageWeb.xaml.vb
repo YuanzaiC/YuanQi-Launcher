@@ -343,9 +343,16 @@ Public Class PageWeb
     Private NavRetryCount As Integer = 0
     ''' <summary>同一个地址最多自动重试几次（对付首次连接的偶发失败，比如正好赶上代理没热起来）。</summary>
     Private Const MaxNavRetry As Integer = 2
+    ''' <summary>
+    ''' 用户刚点了「停止」。置位后这一次 NavigationCompleted 一律当作"用户主动结束"，
+    ''' 既不重试也不报错；新的导航开始时自动清掉，避免残留到下一次真正的失败上。
+    ''' </summary>
+    Private _UserStopped As Boolean = False
 
     Private Sub Core_NavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs)
         ShowProgress(True)
+        '新的一次导航开始了：上一次的「停止」标记到此为止
+        _UserStopped = False
         Dim Url As String = If(e.Uri, "")
         If Not String.Equals(Url, NavigatingUrl, StringComparison.OrdinalIgnoreCase) Then
             NavigatingUrl = Url
@@ -374,6 +381,13 @@ Public Class PageWeb
 
     Private Async Sub Core_NavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
         ShowProgress(False)
+        '用户自己按了停止：不重试、不弹失败提示，页面保持停止前的样子
+        If _UserStopped Then
+            _UserStopped = False
+            NavRetryCount = 0
+            Logger.Info("用户停止了网页加载")
+            Return
+        End If
         If e.IsSuccess Then
             '首次加载完成：此时页面已静止，原生网页块才显示，避免在入场动画中凭空出现
             If Not IsBrowserShown Then
@@ -952,6 +966,10 @@ Public Class PageWeb
         Try
             If Not IsCoreReady Then Return
             If PanProgress.Visibility = Visibility.Visible Then
+                '先立牌子再停：Stop() 之后 WebView2 报的错误码并不固定，
+                '有时是 OperationCanceled，有时是 Unknown / ConnectionAborted。
+                '只靠错误码判断的话，后两种会被当成网络故障自动重试，表现就是"点了停止又自己转起来"。
+                _UserStopped = True
                 Browser.CoreWebView2.Stop()
             Else
                 Browser.CoreWebView2.Reload()

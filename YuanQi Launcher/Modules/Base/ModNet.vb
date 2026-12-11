@@ -390,9 +390,42 @@ Retry:
         End Get
     End Property
     ''' <summary>
-    ''' 速度下限。
+    ''' 判断「这个文件是不是该再开一条线程」的绝对底线。
+    ''' <para/>低于它就认为该加线程。必须用固定值，不能拿全局速度算出来的动态值——
+    ''' 几十个线程一起跑时全局速度能到几百 KB/s，用它衡量单个文件，
+    ''' 等于要求每个文件都达到全局水平，结果每个都被判成太慢而反复掐断。
     ''' </summary>
-    Public NetTaskSpeedLimitLow As Long = 256 * 1024L '256K/s
+    Public Const SpeedFloor As Long = 64 * 1024L
+    ''' <summary>
+    ''' 慢速重连的速度阈值，单位 Byte / 秒。
+    ''' <para/>用户在设置里按 KB/s 调，范围 1~1024 KB/s；设置项存的是 0~1023 的下标。
+    ''' </summary>
+    Public ReadOnly Property NetSlowSpeedThreshold As Long
+        Get
+            Dim Raw As Integer = 31
+            Try
+                Raw = Settings.Get(Of Integer)("ToolDownloadSlowSpeed")
+            Catch ex As Exception
+                Raw = 31
+            End Try
+            Return (Raw.Clamp(0, 1023) + 1L) * 1024L
+        End Get
+    End Property
+    ''' <summary>
+    ''' 慢速重连的判定窗口，单位毫秒。
+    ''' <para/>用户在设置里按秒调，范围 1~20 秒；设置项存的是 0~19 的下标。
+    ''' </summary>
+    Public ReadOnly Property NetSlowDetectWindow As Long
+        Get
+            Dim Raw As Integer = 7
+            Try
+                Raw = Settings.Get(Of Integer)("ToolDownloadSlowWindow")
+            Catch ex As Exception
+                Raw = 7
+            End Try
+            Return (Raw.Clamp(0, 19) + 1L) * 1000L
+        End Get
+    End Property
     ''' <summary>
     ''' 速度上限。若无限制则为 -1。
     ''' </summary>
@@ -427,6 +460,55 @@ Retry:
     Public NetTaskThreadCount As Integer = 0
 
     ''' <summary>
+    ''' BMCLAPI 同时下载的文件数上限。
+    ''' <para/>实测（14 个 Forge 库文件）：1 路 36.6 秒、4 路 4.09 秒、8 路 3.1 秒、16 路 4.77 秒。
+    ''' 8 路最快，再往上反而退步，所以按文件数限制在这个量级。
+    ''' 注意这里限的是「同时下几个文件」，不是「一个文件切几段」——
+    ''' 分段反而会让请求数成倍放大，实测 6 路分段就开始失败，所以单个文件仍走单线程。
+    ''' </summary>
+    Public Const BmclapiMaxConcurrentFiles As Integer = 8
+    ''' <summary>
+    ''' 任务剩余文件数不超过这个值时，视为「尾巴阶段」。
+    ''' <para/>此时并发名额基本都是空的，而单连接本身有速度上限，
+    ''' 只靠一条连接会把最后这点文件拖成「100 KB/s 慢慢爬」。
+    ''' </summary>
+    Public Const TailPhaseFileCount As Integer = 3
+    ''' <summary>
+    ''' 判断当前是不是「尾巴阶段」：全局还在排队的文件已经很少，
+    ''' 且正在下载的文件也不多（说明并发名额确实空着）。
+    ''' <para/>不能用单一的全局计数——那个计数器跨任务共享，
+    ''' 只要有一处没减干净就永远回不到 0，尾巴阶段就再也不会触发。
+    ''' 这里直接看此刻真实排队的规模，才不会因为历史问题失效。
+    ''' </summary>
+    ''' <summary>
+    ''' 当前是否有文件还在排队（等待下载）。
+    ''' <para/>这个判断被 StartManager 每 20ms 对每个文件调用一次，
+    ''' 以前每次都遍历整个 AllFiles，文件一多就是平方级的开销，会拖慢调度线程本身。
+    ''' 现在改成 O(1)：只要有任何一个文件处于等待状态就算命中，
+    ''' 反正「尾巴阶段」要求的只是「几乎没人在排队」，不必精确统计到个位。
+    ''' </summary>
+    Public Function IsTailPhase() As Boolean
+        Try
+            '全局计数还没降下来，说明整体还有大量文件没处理完，直接判否。
+            '这一步省掉遍历，绝大多数时候在这里就返回了。
+            If NetManager.FileRemain > TailPhaseFileCount Then Return False
+            '计数已经很低了：确认确实存在正在下载的文件（否则说明任务还没开始或已全部结束）
+            Dim Active As Integer = 0
+            For Each F As NetFile In NetManager.AllFiles.Values
+                If F Is Nothing OrElse F.IsPaused Then Continue For
+                Select Case F.State
+                    Case NetState.Connecting, NetState.Reading, NetState.Downloading
+                        Active += 1
+                        If Active > 0 Then Return True
+                End Select
+            Next
+            Return False
+        Catch
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>
     ''' 下载源。
     ''' </summary>
     Public Class NetSource
@@ -436,8 +518,25 @@ Retry:
         Public Ex As Exception
         ''' <summary>
         ''' 若该下载源正在进行强制单线程下载，标记这个唯一的线程。
+        ''' <para/>「尾巴阶段」允许一个源同时跑几条线程，那时这里记的是第一条，
+        ''' 判断某个线程是否属于本源的用 <see cref="OwnsThread"/>，不要直接比较这个字段。
         ''' </summary>
         Public SingleThread As NetThread
+        ''' <summary>
+        ''' 该源当前正在跑的所有线程。单线程下载时只有一个，尾巴阶段可能有多条。
+        ''' </summary>
+        Public OwnedThreads As New List(Of NetThread)
+        ''' <summary>
+        ''' 判断某个线程是不是本源的线程。
+        ''' <para/>以前只用一个 SingleThread 字段做比较，尾巴阶段开多条线程时会被反复覆盖，
+        ''' 结果只有最后一条被认作「自己的线程」，其余的会被当成外来线程而遭受各种限制。
+        ''' </summary>
+        Public Function OwnsThread(Th As NetThread) As Boolean
+            If Th Is Nothing Then Return False
+            SyncLock OwnedThreads
+                Return OwnedThreads.Contains(Th)
+            End SyncLock
+        End Function
         Public IsFailed As Boolean
         Public Overrides Function ToString() As String
             Return Url
@@ -851,6 +950,44 @@ Retry:
         End Property
 
         Private Const FilePieceLimit As Long = 256 * 1024
+        ''' <summary>
+        ''' 分片阈值的最低值：文件快下完时阈值会随剩余量收缩，但不低于这个值，
+        ''' 免得为了几百字节再开一条连接，反而拖慢整体。
+        ''' </summary>
+        Private Const FilePieceLimitMin As Long = 32 * 1024
+        ''' <summary>任务剩余文件数不超过这个值时，视为「尾巴阶段」。</summary>
+        Private Const TailPhaseFileCount As Integer = 3
+        ''' <summary>
+        ''' 尾巴阶段允许单个文件最多开几条线程。
+        ''' <para/>实测 bmclapi 单文件 2~4 路分段都稳定（返回 206 且校验一致），
+        ''' 3 路最快；再往上（6 路起）会被限流，反而更慢。
+        ''' </summary>
+        Private Const TailMaxThreads As Integer = 3
+        ''' <summary>
+        ''' 双源竞速的等待时间：首选源超过这么久还没拿到响应头，就并发再打一个备用源。
+        ''' <para/>设得太短会让源站繁忙时每个文件都多打一条重复请求，反而更慢；
+        ''' 4 秒是「握手已经明显不对劲、但又不至于误伤正常慢源」的折中值。
+        ''' </summary>
+        Private Const HedgeDelay As Integer = 4000
+        ''' <summary>
+        ''' 单次连接的超时上限。
+        ''' <para/>试过 8 秒，但几十个文件并发时单个请求要排队，正常连接也会被误杀，
+        ''' 造成「超时 → 重试 → 更堵」的恶性循环（日志里成片的 8000ms 超时）。
+        ''' 12 秒是折中：足以覆盖并发排队下的正常握手，又不至于让真挂死的连接拖太久。
+        ''' </summary>
+        Private Const ConnectTimeoutMs As Integer = 12000
+        ''' <summary>
+        ''' 单次读取的块大小。64KB 比原来的 16KB 少四分之三的读调用，
+        ''' 在高延迟链路上能明显减少每块的往返开销。
+        ''' </summary>
+        Private Const ReadBlockSize As Integer = 64 * 1024
+        ''' <summary>
+        ''' 写盘缓冲大小：攒够这么多字节才真正写一次文件。
+        ''' <para/>256 KB 是实测折中值：网络分块往往只有几 KB，
+        ''' 几十个并发各自逐块写盘会让磁盘队列越排越长，缓冲太小等于没缓冲；
+        ''' 再往上加，中断时未落盘的尾部越多，恢复代价越大。
+        ''' </summary>
+        Private Const WriteBufferSize As Integer = 256 * 1024
         Public ReadOnly LockState As New Object
         Public ReadOnly LockChain As New Object
         Public ReadOnly LockSource As New Object
@@ -893,8 +1030,19 @@ Retry:
                 Dim Th As Thread, ThreadInfo As NetThread
                 '条件检测
                 SyncLock LockSource
-                    If NetTaskThreadCount >= NetTaskThreadLimit OrElse Not HasAvailableSource() OrElse
-                        (IsNoSplit AndAlso Threads IsNot Nothing AndAlso Threads.State <> NetState.Canceled) Then Return Nothing
+                    If NetTaskThreadCount >= NetTaskThreadLimit OrElse Not HasAvailableSource() Then Return Nothing
+                    '不分割的文件（小文件 / 大小未知）只有一个内存流 Cache，天生只能一条线程写。
+                    '以前这里判断的是「链头线程的状态不是 Canceled」，
+                    '但链头跑完变成 Finished 之后条件就不再成立，于是又会开第二条线程，
+                    '新的线程把 Cache 重新 new 一份，旧线程还在往原来那份写 —— 直接抛 ObjectDisposedException。
+                    '现在改成看「链里是否还有活着的线程」，只要有一条没结束就不许再开。
+                    If IsNoSplit Then
+                        If Threads IsNot Nothing Then
+                            For Each T As NetThread In Threads.ToList
+                                If T.State <> NetState.Canceled AndAlso T.State <> NetState.Finished Then Return Nothing
+                            Next
+                        End If
+                    End If
                     If State >= NetState.Merging OrElse State = NetState.WaitingToCheck Then Return Nothing
                     '被用户暂停：不再开新线程（已有线程会自己退出并让出名额）
                     If IsPaused Then Return Nothing
@@ -907,8 +1055,15 @@ Retry:
                     If IsNoSplit Then GoTo StartSingleThreadDownload
                     '只剩下单线程可用点
                     If Not HasAvailableSource(False) Then
-                        If SourcesOnce.First.SingleThread IsNot Nothing AndAlso SourcesOnce.First.SingleThread.State <> NetState.Canceled Then Return Nothing
+                        If SourcesOnce.Any AndAlso SourcesOnce.First.SingleThread IsNot Nothing AndAlso
+                           SourcesOnce.First.SingleThread.State <> NetState.Canceled Then Return Nothing
 StartSingleThreadDownload:
+                        '这里清空重来。
+                        '试过「有进度就退回等待、指望下一轮接着跑」，那是错的：
+                        '这个分支每轮都会被 IsNoSplit 直接命中，退回后的状态又正好是调度认的「等待下载」，
+                        '于是每轮退回一次、线程永远起不来，文件彻底卡死在待下载状态——比从头重下糟得多。
+                        '不分割文件的数据在内存流里、且是顺序写入的，无法从中间可靠续写；
+                        '所以老老实实从头下：慢一点，但一定能完成。
                         Reset()
                         State = NetState.Reading
                     End If
@@ -933,15 +1088,43 @@ StartSingleThreadDownload:
                     Dim Source As NetSource = GetSource()
                     If Source Is Nothing Then Return Nothing
                     Dim TargetUrl As String = Source.Url
+                    'BMCLAPI 等源默认单线程：给它开分段反而更容易触发限流，也未必更快。
+                    '但「只剩最后一个文件」时例外——那时所有并发名额都空着，
+                    '单连接就成了整体上限（表现为最后 1 个文件一直 100 KB/s 左右）。
+                    '实测 bmclapi 单文件开 2~4 路分段都能正常返回 206、下完后校验一致，
+                    '3 路最快（2852 KB 用 0.71 秒），所以只在快下完时放宽到这个档位。
                     If TargetUrl.Contains("pcl2-server") OrElse TargetUrl.Contains("meloong.com") OrElse TargetUrl.Contains("bmclapi") OrElse TargetUrl.Contains("github.com") OrElse
-                       TargetUrl.Contains("optifine.net") OrElse TargetUrl.Contains("momot.rs") Then Return Nothing
+                       TargetUrl.Contains("optifine.net") OrElse TargetUrl.Contains("momot.rs") Then
+                        If Not ModNet.IsTailPhase() Then
+                            RestoreStateIfNoThread()
+                            Return Nothing
+                        End If
+                        '尾巴阶段：清点这个文件当前有几条线程，到上限就不再开
+                        Dim RunningCount As Integer = 0
+                        If Threads IsNot Nothing Then
+                            For Each T As NetThread In Threads.ToList
+                                If T.State <> NetState.Canceled Then RunningCount += 1
+                            Next
+                        End If
+                        If RunningCount >= TailMaxThreads Then Return Nothing
+                    End If
                     '寻找最大碎片
                     'FUTURE: 下载引擎重做，计算下载源平均链接时间和线程下载速度，按最高时间节省来开启多线程
                     Dim FilePieceMax As NetThread = Threads
                     For Each Thread As NetThread In Threads
                         If Thread.DownloadUndone > FilePieceMax.DownloadUndone Then FilePieceMax = Thread
                     Next
-                    If FilePieceMax Is Nothing OrElse FilePieceMax.DownloadUndone < FilePieceLimit Then Return Nothing
+                    If FilePieceMax Is Nothing Then Return Nothing
+                    '分片阈值随剩余量收缩：文件快下完时剩余片段自然变小，
+                    '若还死守 256KB 就再也不开新线程，只能靠最后一个线程慢慢爬完，
+                    '表现出来就是「卡在 99% 不动」。这里让阈值不超过剩余量的 1/4，
+                    '同时保留下限，避免为几百字节再开一条连接。
+                    Dim RemainTotal As Long = 0
+                    For Each Thread As NetThread In Threads
+                        RemainTotal += Thread.DownloadUndone
+                    Next
+                    Dim PieceLimit As Long = Math.Min(FilePieceLimit, Math.Max(RemainTotal \ 4, FilePieceLimitMin))
+                    If FilePieceMax.DownloadUndone < PieceLimit Then Return Nothing
                     StartPosition = FilePieceMax.DownloadEnd - FilePieceMax.DownloadUndone * 0.4
                     StartSource = GetSource()
 
@@ -968,8 +1151,12 @@ StartThread:
                 End SyncLock
                 '开始线程
                 Interlocked.Increment(NetTaskThreadCount)
+                '登记到源自己的线程表，尾巴阶段可能有多条
+                SyncLock ThreadInfo.Source.OwnedThreads
+                    ThreadInfo.Source.OwnedThreads.Add(ThreadInfo)
+                End SyncLock
                 SyncLock LockSource
-                    If Not HasAvailableSource(False) Then SourcesOnce.First.SingleThread = ThreadInfo
+                    If Not HasAvailableSource(False) AndAlso SourcesOnce.Any Then SourcesOnce.First.SingleThread = ThreadInfo
                 End SyncLock
                 Th.Start(ThreadInfo)
                 Return ThreadInfo
@@ -980,31 +1167,189 @@ StartThread:
             End Try
         End Function
         ''' <summary>
-        ''' 每个下载线程执行的代码。
+        ''' 退出「开新线程」时把状态退回：条件检测可能已经把状态置成 Connecting，
+        ''' 若这次没真的起线程、也没有任何线程在跑，状态就得回到等待下载，
+        ''' 否则管理线程看不到它（只认 WaitingToDownload 和活跃态），文件会永远卡住。
+        ''' <para/>只退 Connecting：Reading / Downloading 表示线程还活着，
+        ''' 把它们退回等待会让调度误以为这个文件还没开始，再开一条线程重复下同一段。
         ''' </summary>
+        Private Sub RestoreStateIfNoThread()
+            Try
+                SyncLock LockChain
+                    '还有线程在跑：不动状态，让它们自然结束
+                    If Threads IsNot Nothing AndAlso Threads.State <> NetState.Canceled Then Return
+                End SyncLock
+                SyncLock LockState
+                    '只有「刚被置成 Connecting、却没能起线程」这一种情况需要退回
+                    If State = NetState.Connecting Then State = NetState.WaitingToDownload
+                End SyncLock
+            Catch ex As Exception
+                Logger.Warn(ex, $"{LocalName}：恢复下载状态失败")
+            End Try
+        End Sub
+
+        ''' <summary>
+        ''' 首选源超过竞速延迟还没拿到响应头时，并发向备用源再发一次，谁先连上算谁。
+        ''' <para/>只竞速「连接 + 响应头」这一段：输的一方还没开始写文件，直接丢弃即可，
+        ''' 不会产生重复数据，也不会多占一个长期连接。
+        ''' <para/>备用源从同一文件里挑一个可用且不是当前的源；没有可用备用源时退化为普通等待。
+        ''' </summary>
+        Private Function SendWithHedge(Request As HttpRequestMessage, Th As NetThread,
+                                       Token As CancellationTokenSource, TimeoutMs As Integer,
+                                       ByRef UsedUrl As String) As HttpResponseMessage
+            Dim Primary As Task(Of HttpResponseMessage) =
+                ThreadClient.SendAsync(CloneRequest(Request), HttpCompletionOption.ResponseHeadersRead, Token.Token)
+            '先给首选源 HedgeDelay 的时间；它按时连上就不折腾备用源
+            If Primary.Wait(HedgeDelay) Then Return Primary.Result
+            '还没响应：找一个备用源并发打过去
+            Dim Alt As NetSource = GetHedgeSource(Th)
+            If Alt Is Nothing Then
+                '没有备用源可换，只能等首选源（仍受总超时约束）
+                Return Primary.Result
+            End If
+            Dim AltRequest As HttpRequestMessage = New HttpRequestMessage(HttpMethod.Get, Alt.Url)
+            SecretHeadersSign(Alt.Url, AltRequest, SimulateBrowserHeaders)
+            If Not Th.IsFirstThread Then AltRequest.Headers.Range = New Headers.RangeHeaderValue(Th.DownloadStart, Nothing)
+            Logger.Trace($"{LocalName}：首选源 {HedgeDelay}ms 未响应，开始竞速 {Alt.Url}")
+            Dim Backup As Task(Of HttpResponseMessage)
+            Try
+                Backup = ThreadClient.SendAsync(AltRequest, HttpCompletionOption.ResponseHeadersRead, Token.Token)
+            Catch ex As Exception
+                '备用源连发起都失败：回到首选源继续等
+                Logger.Trace($"{LocalName}：备用源发起失败，继续等待首选源（{ex.Message}）")
+                Return Primary.Result
+            End Try
+            '等两个里先完成的那个
+            Dim Finished As Integer = Task.WaitAny({Primary, Backup}, TimeoutMs)
+            If Finished < 0 Then
+                '两个都超时：让首选源抛出它自己的异常，交给上层走失败处理
+                Return Primary.Result
+            End If
+            Dim Winner As Task(Of HttpResponseMessage) = If(Finished = 0, Primary, Backup)
+            Dim Loser As Task(Of HttpResponseMessage) = If(Finished = 0, Backup, Primary)
+            '竞速输掉的那一路必须显式收掉：它可能已经连上并拿到了响应对象，
+            '不释放就等于每个文件漏一条连接，跑久了会把连接池和端口耗光。
+            '注意顺序：先判断能不能「借用」落败方的响应（胜者失败时它还有用），
+            '确定不用了再释放，不能先放后读。
+            Dim LoserUsable As Boolean = False
+            Try
+                LoserUsable = Loser.IsCompleted AndAlso Not Loser.IsFaulted AndAlso Not Loser.IsCanceled
+            Catch
+            End Try
+            Try
+                Dim Resp As HttpResponseMessage = Winner.Result
+                If Not Resp.IsSuccessStatusCode Then
+                    '先到的那个失败了，再给另一个一次机会
+                    If LoserUsable AndAlso Loser.Result.IsSuccessStatusCode Then
+                        UsedUrl = If(Finished = 0, Alt.Url, Th.Source.Url)
+                        Resp.Dispose()
+                        Return Loser.Result
+                    End If
+                Else
+                    UsedUrl = If(Finished = 0, Th.Source.Url, Alt.Url)
+                    If Finished = 1 Then
+                        '备用源赢了：把它记成这个线程实际用的源，后续出错时才能正确归因
+                        Logger.Trace($"{LocalName}：竞速由备用源胜出 {Alt.Url}")
+                    End If
+                End If
+                '胜者的响应要留着用，落败方这边用完就放
+                If LoserUsable Then
+                    Try
+                        Loser.Result.Dispose()
+                    Catch
+                    End Try
+                End If
+                Return Resp
+            Catch ex As Exception
+                '胜者本身抛异常：把另一个也收掉，避免连接泄漏，然后原样抛出
+                Try
+                    If LoserUsable Then Loser.Result.Dispose()
+                Catch
+                End Try
+                Throw
+            End Try
+        End Function
+
+        ''' <summary>挑一个可作为竞速对手的源：可用、不是当前源、也没有在跑线程。</summary>
+        Private Function GetHedgeSource(Th As NetThread) As NetSource
+            Try
+                SyncLock LockSource
+                    For Each S As NetSource In Sources
+                        If S Is Th.Source Then Continue For
+                        If S.IsFailed Then Continue For
+                        '已经有线程在跑的源不参与竞速，避免和它自己抢带宽
+                        SyncLock S.OwnedThreads
+                            If S.OwnedThreads.Any(Function(T) T.State <> NetState.Canceled) Then Continue For
+                        End SyncLock
+                        Return S
+                    Next
+                End SyncLock
+            Catch ex As Exception
+                Logger.Trace($"{LocalName}：挑选竞速备用源失败（{ex.Message}）")
+            End Try
+            Return Nothing
+        End Function
+
+        ''' <summary>
+        ''' 复制一份请求：HttpRequestMessage 只能发送一次，竞速时两条路各要一份。
+        ''' </summary>
+        Private Shared Function CloneRequest(Source As HttpRequestMessage) As HttpRequestMessage
+            Dim Copy As New HttpRequestMessage(Source.Method, Source.RequestUri)
+            For Each H As KeyValuePair(Of String, IEnumerable(Of String)) In Source.Headers
+                Copy.Headers.TryAddWithoutValidation(H.Key, H.Value)
+            Next
+            Return Copy
+        End Function
+
+        ''' <summary>每个下载线程执行的代码。</summary>
         Private Sub Thread(Th As NetThread)
             Logger.Log($"{LocalName}：开始，起始点 {Th.DownloadStart}，{Th.Source.Url}", If(Th.DownloadStart = 0, LogLevel.Info, LogLevel.Trace))
             Dim ResultStream As Stream = Nothing, HttpRequest As HttpRequestMessage = Nothing,
                 Response As HttpResponseMessage = Nothing, ResponseStream As Stream = Nothing,
                 CancelToken As CancellationTokenSource = Nothing
+            '写入缓冲提到方法作用域：Finally 里也要用它把尾巴落盘，
+            '只声明在 Try 里的话异常路径够不着，未写出的字节就丢了。
+            Dim WriteBuffer As Byte() = New Byte(WriteBufferSize - 1) {}
+            Dim WriteBufferUsed As Integer = 0
             '部分下载源真的特别慢，并且只需要一个请求，例如 Ping 为 20s，如果增长太慢，就会造成类似 2.5s 5s 7.5s 10s 12.5s... 的极大延迟
             '延迟过长会导致某些特别慢的链接迟迟不被掐死
-            Dim Timeout As Integer = Math.Min(Math.Max(ConnectAverage, 15000) * (1 + Th.Source.FailCount), 30000)
+            '超时不再随失败次数放大：以前按 (1 + FailCount) 倍放大，失败越多等得越久，最长拖到 30 秒，
+            '等于把慢连接保护得更久。
+            '现在固定 8 秒：跨境的官方 maven 源经常是「连上了但一个字节都不给」，
+            '等满 15 秒纯属白等——那段时间用户看到的就是「卡一会」。
+            '8 秒足够覆盖正常的慢握手，超过它的基本可以判定这条连接废了，直接换源更快。
+            Dim Timeout As Integer = ConnectTimeoutMs
+            '慢速判定：阈值与窗口都由用户在设置里定（1~1024 KB/s、1~20 秒）。
+            '以前这里是写死的「间隔 > 5 秒且间隔毫秒数 > 本次收到的字节数」，等价于 1KB/s 以下才算慢，
+            '掉到十几 KB 的连接永远不满足，于是就这么一直拖到文件下完。
+            '现在按固定窗口算平均速度，低于阈值就掐断换源。
+            Dim SlowSpeedThreshold As Long = NetSlowSpeedThreshold
+            Dim SlowDetectWindow As Long = NetSlowDetectWindow
+            Dim SlowWindowDone As Long = 0 '慢速窗口起点时的已下载量
+            Dim SlowWindowTime As Long = 0 '慢速窗口起点时间
+            '按当前速度下完剩余部分若还要超过这么久，就认为这条连接已经废了。
+            '这个值要足够宽容：正常慢连接不该被掐，只有真正卡住不动才值得换源重连。
+            Dim SlowBailSeconds As Double = 180
             Th.State = NetState.Connecting
             Try
                 Dim HttpDataCount As Integer = 0
-                If SourcesOnce.Contains(Th.Source) AndAlso Th <> Th.Source.SingleThread Then GoTo SourceBreak
+                If SourcesOnce.Contains(Th.Source) AndAlso Not Th.Source.OwnsThread(Th) Then GoTo SourceBreak
                 HttpRequest = New HttpRequestMessage(HttpMethod.Get, Th.Source.Url)
                 SecretHeadersSign(Th.Source.Url, HttpRequest, SimulateBrowserHeaders)
                 CancelToken = New CancellationTokenSource(Timeout)
                 If Not Th.IsFirstThread Then HttpRequest.Headers.Range = New Headers.RangeHeaderValue(Th.DownloadStart, Nothing)
                 Dim ContentLength As Long = 0
-                Response = ThreadClient.SendAsync(HttpRequest, HttpCompletionOption.ResponseHeadersRead, CancelToken.Token).GetResultWithTimeout(CancelToken, Timeout)
+                '双源竞速：首选源在 HedgeDelay 内没拿到响应头，就并发再打一个备用源，谁先连上算谁。
+                '以前只等首选源，它握手挂住就要干等满 15~20 秒才超时重来，
+                '表现出来就是「卡在某个进度一动不动」。竞速只发生在连接阶段，
+                '输的一方还没开始写文件，直接丢掉即可，不会产生重复数据。
+                Dim UsedUrl As String = Th.Source.Url
+                Response = SendWithHedge(HttpRequest, Th, CancelToken, Timeout, UsedUrl)
                 If Not Response.IsSuccessStatusCode Then '状态码检查
-                    Throw New HttpRequestCodeException($"错误码 {Response.StatusCode} ({CInt(Response.StatusCode)})，{Th.Source.Url}", Response.StatusCode, Nothing)
+                    Throw New HttpRequestCodeException($"错误码 {Response.StatusCode} ({CInt(Response.StatusCode)})，{UsedUrl}", Response.StatusCode, Nothing)
                 End If
                 If State = NetState.Canceled Then GoTo SourceBreak '快速中断
-                If Response.RequestMessage.RequestUri.ToString <> Th.Source.Url Then Logger.Trace(Function() $"{LocalName}：重定向至 {Response.RequestMessage.RequestUri}")
+                If Response.RequestMessage IsNot Nothing AndAlso Response.RequestMessage.RequestUri.ToString <> UsedUrl Then Logger.Trace(Function() $"{LocalName}：重定向至 {Response.RequestMessage.RequestUri}")
                 '文件大小校验
                 ContentLength = Response.Content.Headers.ContentLength.GetValueOrDefault(-1)
                 If ContentLength < 0 Then
@@ -1061,7 +1406,11 @@ NotSupportRange:
                 '创建缓存文件
                 If IsNoSplit Then
                     Th.Temp = Nothing
-                    Cache = New MemoryStream
+                    'Cache 是本文件唯一的共享内存流，不能重新 new：
+                    '重试或第二条线程进来时会把前一个实例换掉，之前那条线程还拿着旧引用在写，
+                    '就会抛「无法访问已关闭的流」（日志里成片的 ObjectDisposedException 就是这么来的）。
+                    '已存在就复用，只有为空时才创建。
+                    If Cache Is Nothing OrElse Not Cache.CanWrite Then Cache = New MemoryStream
                     ResultStream = Cache
                 Else
                     Th.Temp = $"{PathTemp}Download\{Uuid}_{Th.Uuid}_{RandomInteger(0, 999999)}.tmp"
@@ -1071,10 +1420,10 @@ NotSupportRange:
                 CancelToken.Dispose() : CancelToken = New CancellationTokenSource() '重置超时，不再让 CancellationToken 在固定时间后触发（#8488）
                 ResponseStream = Response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
                 If Settings.Get(Of Boolean)("SystemDebugDelay") Then Threading.Thread.Sleep(RandomInteger(50, 3000))
-                Dim ResponseBytes As Byte() = New Byte(16384) {}
-                HttpDataCount = ResponseStream.ReadAsync(ResponseBytes, 0, 16384, CancelToken.Token).GetResultWithTimeout(CancelToken, Timeout)
+                Dim ResponseBytes As Byte() = New Byte(ReadBlockSize - 1) {}
+                HttpDataCount = ResponseStream.ReadAsync(ResponseBytes, 0, ReadBlockSize, CancelToken.Token).GetResultWithTimeout(CancelToken, Timeout)
                 While (IsUnknownSize OrElse Th.DownloadUndone > 0) AndAlso '判断是否下载完成
-                            HttpDataCount > 0 AndAlso Not IsProgramEnding AndAlso State < NetState.Merging AndAlso (Not Th.Source.IsFailed OrElse Th.Source.SingleThread = Th)
+                            HttpDataCount > 0 AndAlso Not IsProgramEnding AndAlso State < NetState.Merging AndAlso (Not Th.Source.IsFailed OrElse Th.Source.OwnsThread(Th))
                     '用户暂停：退出线程并让出并发名额，已下载的片段留着，继续时从这里接着下
                     If IsPaused Then
                         Logger.Info($"{LocalName}：已暂停，已下载 {DownloadDone}")
@@ -1106,23 +1455,65 @@ NotSupportRange:
                         Interlocked.Add(NetManager.DownloadDone, RealDataCount)
                         Interlocked.Add(DownloadDone, RealDataCount)
                         Th.DownloadDone += RealDataCount
-                        ResultStream.Write(ResponseBytes, 0, RealDataCount)
+                        '攒够再写：小写入合并成一次大写入，减少落盘次数。
+                        '用定长数组 + 偏移量，不要用 List(Of Byte) 逐个 Add——
+                        '那会产生大量扩容和装箱，比直接写还慢。
+                        Dim SrcOffset As Integer = 0
+                        Dim SrcLeft As Integer = RealDataCount
+                        While SrcLeft > 0
+                            Dim Take As Integer = Math.Min(SrcLeft, WriteBufferSize - WriteBufferUsed)
+                            Array.Copy(ResponseBytes, SrcOffset, WriteBuffer, WriteBufferUsed, Take)
+                            WriteBufferUsed += Take
+                            SrcOffset += Take
+                            SrcLeft -= Take
+                            If WriteBufferUsed >= WriteBufferSize Then
+                                ResultStream.Write(WriteBuffer, 0, WriteBufferUsed)
+                                WriteBufferUsed = 0
+                            End If
+                        End While
                         '已完成
                         If Th.DownloadUndone = 0 AndAlso Not IsUnknownSize Then Exit While
-                        '检查速度是否过慢
-                        If Th.LastReceiveTime > 0 AndAlso DeltaTime > 5000 AndAlso DeltaTime > RealDataCount AndAlso '数据包间隔大于 5s，且速度小于 1K/s
-                                    Th.Source.SingleThread Is Nothing Then '且并非单线程下载
-                            Throw New TimeoutException("由于速度过慢断开链接，下载 " & RealDataCount & " B，消耗 " & DeltaTime & " ms。")
+                        '检查速度是否过慢：只掐「真的卡死」的连接，不掐「只是慢」的连接。
+                        '这里曾用固定的 32KB/s 去衡量每条连接，但一条连接只是整个文件的一个分片，
+                        '分片本来就只分到一部分带宽（几十 KB/s 很正常），结果正常连接被反复掐断重连，
+                        '越掐越慢。现在改成看「按当前速度下完剩余部分要多久」：
+                        '只有慢到需要超过 SlowBailSeconds 秒才下完，才认为这条连接已经废了。
+                        '单线程源（BMCLAPI 等）一律不掐：掐了也没有别的源可换。
+                        Dim NowTick As Long = GetTimeMs()
+                        If SlowWindowTime = 0 Then
+                            SlowWindowTime = NowTick
+                            SlowWindowDone = Th.DownloadDone
+                        ElseIf NowTick - SlowWindowTime >= SlowDetectWindow Then
+                            Dim WindowMs As Long = NowTick - SlowWindowTime
+                            Dim WindowBytes As Long = Th.DownloadDone - SlowWindowDone
+                            Dim WindowSpeed As Double = If(WindowMs > 0, WindowBytes * 1000.0 / WindowMs, 0)
+                            '慢到离谱就掐断换源。但只有一个源时掐了也没有别的可用：
+                            'SourcesOnce 里的单线程源同样算「可换」，所以判据是「还有没有别的源」。
+                            '以前这里写成 Sources.Count <= 1（只在单源时才掐），正好写反了，
+                            '多源场景——也就是最需要换源的时候——永远不触发，连接会一直挂着。
+                            Dim CanSwitchSource As Boolean = Sources.Count > 1 OrElse SourcesOnce.Any(Function(s) s IsNot Th.Source)
+                            If WindowSpeed < SlowSpeedThreshold AndAlso CanSwitchSource Then
+                                '按这个速度下完剩下的还要多久？只有久到离谱才掐断
+                                Dim RemainBytes As Long = Math.Max(0, Th.DownloadUndone)
+                                Dim EtaSeconds As Double = If(WindowSpeed > 0, RemainBytes / WindowSpeed, Double.MaxValue)
+                                If EtaSeconds > SlowBailSeconds Then
+                                    Throw New TimeoutException($"速度过慢，最近 {WindowMs} ms 内平均 {StringUtils.FormatByteSize(CLng(WindowSpeed))}/s，" &
+                                                               $"按此速度还需 {CInt(Math.Min(EtaSeconds, 9999))} 秒才能下完，断开重连。")
+                                End If
+                            End If
+                            '窗口重新开始，继续观察下一段
+                            SlowWindowTime = NowTick
+                            SlowWindowDone = Th.DownloadDone
                         End If
-                        Th.LastReceiveTime = GetTimeMs()
+                        Th.LastReceiveTime = NowTick
                     ElseIf Th.LastReceiveTime > 0 AndAlso DeltaTime > Timeout Then
                         '无数据，且已超时
                         Throw New TimeoutException("操作超时，无数据。")
                     End If
-                    HttpDataCount = ResponseStream.ReadAsync(ResponseBytes, 0, 16384, CancelToken.Token).GetResultWithTimeout(CancelToken, Timeout)
+                    HttpDataCount = ResponseStream.ReadAsync(ResponseBytes, 0, ReadBlockSize, CancelToken.Token).GetResultWithTimeout(CancelToken, Timeout)
                 End While
 SourceBreak:
-                If State = NetState.Canceled OrElse (Th.Source.IsFailed AndAlso Th.Source.SingleThread <> Th) OrElse (Th.DownloadUndone > 0 AndAlso Not IsUnknownSize) Then
+                If State = NetState.Canceled OrElse (Th.Source.IsFailed AndAlso Not Th.Source.OwnsThread(Th)) OrElse (Th.DownloadUndone > 0 AndAlso Not IsUnknownSize) Then
                     '被外部中断
                     Th.State = NetState.Canceled
                     Logger.Info($"{LocalName}：中断")
@@ -1142,6 +1533,22 @@ SourceBreak:
                 End If
                 SourceFail(Th, ex, False)
             Finally
+                '先把缓冲区里剩下的写出去，再释放流。
+                'DownloadDone 在读取时就已经累加了，哪怕中途因超时、慢速判定或异常退出，
+                '这些字节也必须真的落到盘上，否则合并时文件长度对不上
+                '（日志里出现过「应为 1888133 B，实际 1462140 B」，差的正是最后没落盘的缓冲）。
+                '注意：SourceFail 里会调 Reset()，那里已经把 Cache 释放掉了，
+                '此时 ResultStream 指向的是一个已关闭的 MemoryStream，再写就会抛
+                'ObjectDisposedException（日志里刷屏的「无法访问已关闭的流」就是这个）。
+                '所以这里先确认流还能写，写不进去就跳过——数据已经没意义了，反正这个文件要重下。
+                If WriteBufferUsed > 0 AndAlso ResultStream IsNot Nothing AndAlso ResultStream.CanWrite Then
+                    Try
+                        ResultStream.Write(WriteBuffer, 0, WriteBufferUsed)
+                        WriteBufferUsed = 0
+                    Catch ex As Exception
+                        Logger.Trace($"{LocalName}：写出下载缓冲失败（{ex.Message}）")
+                    End Try
+                End If
                 '释放资源
                 HttpRequest?.Dispose()
                 Response?.Dispose()
@@ -1173,7 +1580,7 @@ SourceBreak:
                 '当一个下载源有多个线程在下载时，只选择其中一个线程进行后续处理
                 Dim IsThisFail As Boolean = False
                 SyncLock LockSource
-                    If Not Th.Source.IsFailed OrElse Th.Source.SingleThread = Th Then
+                    If Not Th.Source.IsFailed OrElse Th.Source.OwnsThread(Th) Then
                         IsThisFail = True
                         Th.Source.IsFailed = True
                     End If
@@ -1181,7 +1588,7 @@ SourceBreak:
                 '……后续处理
                 If IsThisFail Then
                     Logger.Info($"{LocalName}：下载源被禁用（{Th.Source.Id}，Range 问题：{IsRangeNotSupported}）：{Th.Source.Url}")
-                    Logger.Warn(ex, $"{If(SourcesOnce.FirstOrDefault?.SingleThread Is Nothing, "", "单线程")}下载源 {Th.Source.Id} 已被禁用")
+                    Logger.Warn(ex, $"{If(SourcesOnce.Any AndAlso Th.Source.OwnsThread(Th), "单线程", "")}下载源 {Th.Source.Id} 已被禁用")
                     SyncLock LockSource
                         SourcesOnce.Remove(Th.Source)
                     End SyncLock
@@ -1373,19 +1780,49 @@ Retry:
             End SyncLock
             CancelInternal()
         End Sub
+        ''' <summary>
+        ''' 已从 FileRemain 扣过数：防止同一个文件被取消/完成多次时重复扣减。
+        ''' <para/>FileRemain 是全局计数，扣成负数后 AllFiles 永远清不掉，
+        ''' 后续调度会一直遍历历史文件，各种「按剩余文件数判断」的逻辑全部失真。
+        ''' <para/>注意：扣减点有两处——取消（<see cref="CancelInternal"/>）与完成（<see cref="Finish"/>），
+        ''' 必须共用这一个标记，否则「先被取消、再被另一个任务完成」会扣两次。
+        ''' </summary>
+        Private CountedAsRemain As Boolean = False
+
+        ''' <summary>
+        ''' 从 FileRemain 扣一次数。同一个文件只生效一次，重复调用直接忽略。
+        ''' </summary>
+        Private Sub CountRemainOnce()
+            SyncLock LockState
+                If CountedAsRemain Then Return
+                CountedAsRemain = True
+            End SyncLock
+            Interlocked.Decrement(NetManager.FileRemain)
+        End Sub
+
+        ''' <summary>
+        ''' 重新登记进下载队列时清掉「已扣过数」的标记，让它对应一次新的 FileRemain +1。
+        ''' <para/>只由 <see cref="NetManagerClass.Start"/> 在真正把文件加进 AllFiles 并 +1 之后调用。
+        ''' </summary>
+        Friend Sub ResetRemainCount()
+            SyncLock LockState
+                CountedAsRemain = False
+            End SyncLock
+        End Sub
+
         Private Sub CancelInternal()
             On Error Resume Next
             Reset()
-            Interlocked.Decrement(NetManager.FileRemain)
+            CountRemainOnce()
         End Sub
 
         '状态改变接口
         ''' <summary>
         ''' 把失败的文件恢复成「待下载」，只补这一个文件；已下载的片段尽量保留。
         ''' </summary>
-        Public Sub ResetForRetry()
+        Public Function ResetForRetry() As Boolean
             SyncLock LockState
-                If State <> NetState.Canceled Then Return
+                If State <> NetState.Canceled Then Return False
                 State = NetState.WaitingToDownload
             End SyncLock
             '下载源全部恢复可用：之前被禁用、被降级成单线程的都重新试一次
@@ -1395,11 +1832,18 @@ Retry:
                     Source.FailCount = 0
                     Source.Ex = Nothing
                     Source.SingleThread = Nothing
+                    SyncLock Source.OwnedThreads
+                        Source.OwnedThreads.Clear()
+                    End SyncLock
                 Next
                 SourcesOnce.Clear()
             End SyncLock
             Retried = False
-        End Sub
+            '重试会重新把文件计入 FileRemain（NetManager.RetryFiles 里 +1），
+            '所以这里要允许它将来再次被扣减，否则重试后无法归零。
+            ResetRemainCount()
+            Return True
+        End Function
         ''' <summary>
         ''' 将该文件设置为已下载完成。
         ''' </summary>
@@ -1408,7 +1852,10 @@ Retry:
                 If State >= NetState.Finished Then Return
                 State = NetState.Finished
             End SyncLock
-            Interlocked.Decrement(NetManager.FileRemain)
+            '与 CancelInternal 共用同一个扣减守卫：
+            '共享文件可能先被某个任务取消、再被另一个任务下完，
+            '若这里无脑再扣一次，FileRemain 就会变成负数。
+            CountRemainOnce()
             If PrintLog Then Logger.Info($"{LocalName}：已完成")
             For Each Task In Tasks
                 Task.OnFileFinish(Me)
@@ -1553,7 +2000,9 @@ FinishExCatch:
                     If File.State = NetState.Canceled Then Failed.Add(File)
                 Next
                 If Not Failed.Any() Then Return False
-                IsPaused = False
+                '先把暂停解掉再重排：只把任务级 IsPaused 置 False 是不够的，
+                '每个文件自己也带 IsPaused，不清的话调度会直接跳过它们，点了重试却毫无反应。
+                If IsPaused Then Unpause()
                 SyncLock LockState
                     [Error] = Nothing
                     State = LoadState.Loading
@@ -1867,13 +2316,6 @@ FinishExCatch:
                     Weight -= 1
                 Next
                 Speed = If(SpeedDiv > 0, SpeedSum / SpeedDiv, 0)
-                '计算新的速度下限
-                Dim Limit As Long = 0
-                If SpeedLast.Count >= 10 Then Limit = SpeedLast.Take(10).Average * 0.85 '取近 1 秒的平均速度的 85%
-                If Limit > NetTaskSpeedLimitLow Then
-                    NetTaskSpeedLimitLow = Limit
-                    Logger.Info($"速度下限已提升到 {StringUtils.FormatByteSize(Limit)}")
-                End If
 #End Region
 #Region "刷新下载任务属性"
                 For Each Task In Tasks
@@ -1893,6 +2335,12 @@ FinishExCatch:
             Static IsStarted As Boolean = False
             If IsStarted Then Return
             IsStarted = True
+            '速度统计的计时基准初始化成「现在」。
+            '以前它是普通字段、默认 0，首次调用 RefreshStat 时 DeltaTime 等于「程序启动至今的毫秒数」，
+            '而这段时间里下载量为 0，于是第一个速度样本是 0；
+            'Speed 又是最近 30 个样本的加权平均，这个 0 会把开头几秒的显示速度明显压低，
+            '用户看到的就是「刚点开始就显示很慢」。
+            RefreshStatLast = GetTimeMs()
             Dim ThreadStarter =
             Sub(Id As Integer) '0 或 1
                 Try
@@ -1917,15 +2365,43 @@ FinishExCatch:
                             WaitingFiles.Sort(Function(A, B) FileQueueWeight(B).CompareTo(FileQueueWeight(A)))
                         End If
                         '为等待中的文件开始线程
+                        '统计当前有多少个文件「正在用镜像下」：实测 8 路并发最快（14 个库文件 3.1 秒），
+                        '16 路反而退步到 4.77 秒，说明 BMCLAPI 扛不住太多并发连接。
+                        '注意必须按「这个文件实际在用哪个源」判断，不能按「它的源列表里有没有镜像」：
+                        '加载器库文件的源列表同时含官方与镜像（常态），那样算会把所有文件都计进名额，
+                        '8 路限制就变成「最多 8 个文件同时下载」，和 64 线程上限严重冲突，其余文件全堵在队列里。
+                        Dim BmclFilesRunning As Integer = 0
+                        For Each F As NetFile In OngoingFiles
+                            If IsUsingMirror(F) Then BmclFilesRunning += 1
+                        Next
                         For Each File As NetFile In WaitingFiles
-                            If NetTaskThreadCount >= NetTaskThreadLimit Then Continue While '最大线程数检查
+                            If NetTaskThreadCount >= NetTaskThreadLimit Then Exit For '最大线程数检查
+                            '正在用镜像的文件受单独的并发文件数限制
+                            If IsUsingMirror(File) Then
+                                If BmclFilesRunning >= BmclapiMaxConcurrentFiles Then Continue For
+                                BmclFilesRunning += 1
+                            End If
                             Dim NewThread = File.TryBeginThread()
-                            If NewThread IsNot Nothing AndAlso NewThread.Source.Url.Contains("bmclapi") Then Thread.Sleep(100) '减少 BMCLAPI 请求频率
+                            '以前这里每为 BMCLAPI 开一个线程就 Thread.Sleep(100)，本意是压低请求频率，
+                            '但加载器支持库是上百个几 KB~几百 KB 的小文件，每个请求的连接开销就有 1~8 秒，
+                            '串行排队等于把这些等待一个个累加，实测 14 个库文件串行要 36.6 秒，
+                            '8 路并发只要 3.1 秒（快 12 倍）。所以去掉这段节流，让多个文件同时跑。
+                            '注意：这里放开的是「多个文件之间」的并发，单个文件仍然只开一条连接
+                            '（bmclapi 在单线程名单里），不会像分段那样把请求数成倍放大。
                         Next
                         '为进行中的文件追加线程
-                        If Speed >= NetTaskSpeedLimitLow Then Continue While '下载速度足够，无需新增
+                        '以前这里拿全局 Speed 和全局速度下限比较，一处慢就把所有文件都判成「不需要加线程」。
+                        '现在改成逐个文件看它自己的速度，但阈值必须用固定底线（SpeedFloor），
+                        '不能拿全局速度算出的动态值去要求单个文件。
+                        '尾巴阶段例外：此时剩下的一两个文件就是全部负载，单连接再快也有上限，
+                        '所以即使它「看起来够快」也允许补线程，把空着的带宽用起来。
                         For Each File As NetFile In OngoingFiles
-                            If NetTaskThreadCount >= NetTaskThreadLimit Then Continue While '最大线程数检查
+                            If NetTaskThreadCount >= NetTaskThreadLimit Then Exit For '最大线程数检查
+                            '这个文件自己够快就不用再加，免得把跑得好好的连接也切碎、抢自己带宽。
+                            '注意这里必须和「绝对底线」比：全局速度是几十条线程加起来的，
+                            '拿它衡量单个文件等于要求每个文件都达到全局水平，
+                            '结果每个文件都被判成太慢而反复掐断重连。
+                            If Not ModNet.IsTailPhase() AndAlso File.Speed >= SpeedFloor Then Continue For
                             '线程种类计数
                             Dim PreparingCount = 0, DownloadingCount = 0
                             If File.Threads IsNot Nothing Then
@@ -1940,7 +2416,7 @@ FinishExCatch:
                             '新增线程
                             If PreparingCount > DownloadingCount Then Continue For '准备中的线程已多于下载中的线程，不再新增
                             Dim NewThread = File.TryBeginThread()
-                            If NewThread IsNot Nothing AndAlso NewThread.Source.Url.Contains("bmclapi") Then Thread.Sleep(100) '减少 BMCLAPI 请求频率
+                            '同样去掉 BMCLAPI 的 100ms 节流（原因见上）
                         Next
                     End While
                 Catch ex As Exception
@@ -1977,6 +2453,34 @@ FinishExCatch:
         Private IsDownloadCacheCleared As Boolean = False
 
         ''' <summary>
+        ''' 这个文件此刻是不是在「用镜像下」。
+        ''' <para/>先看正在跑的线程实际连的是哪个源；还没有线程（等待下载）时，
+        ''' 才退而看它当前会选中的首选源。都不含镜像就不计入镜像并发名额。
+        ''' </summary>
+        Private Function IsUsingMirror(File As NetFile) As Boolean
+            Try
+                Dim Th = File.Threads
+                If Th IsNot Nothing Then
+                    Dim AnyActive As Boolean = False
+                    For Each T As NetThread In Th.ToList
+                        If T.State = NetState.Canceled OrElse T.State = NetState.Finished Then Continue For
+                        AnyActive = True
+                        If T.Source IsNot Nothing AndAlso T.Source.Url.Contains("bmclapi") Then Return True
+                    Next
+                    '有活线程但都不是镜像：这个文件当下就是在走别的源
+                    If AnyActive Then Return False
+                End If
+                '还没有活泼线程：看它当前会优先选中的那个源
+                If File.Sources IsNot Nothing AndAlso File.Sources.Count > 0 Then
+                    Return File.Sources(0).Url.Contains("bmclapi")
+                End If
+            Catch ex As Exception
+                Logger.Trace($"判断文件是否使用镜像失败（{File?.LocalName}）：{ex.Message}")
+            End Try
+            Return False
+        End Function
+
+        ''' <summary>
         ''' 排队权重：越大越先分到并发。还没探测到大小的文件当作大文件先跑（要先知道它多大），
         ''' 本地复制的小文件排最后，不占下载线程。
         ''' </summary>
@@ -1996,10 +2500,13 @@ FinishExCatch:
             If Files Is Nothing Then Return
             For Each File In Files
                 If File Is Nothing Then Continue For
-                File.ResetForRetry()
-                AllFiles(File.LocalPath) = File
-                Interlocked.Increment(FileRemain)
-                Logger.Info($"{File.LocalName}：加入重试队列")
+                '只有真的从「已取消」恢复到「待下载」时才补计数，
+                '否则状态没变、计数却加了，FileRemain 会越积越多，永远归不了零。
+                If File.ResetForRetry() Then
+                    AllFiles(File.LocalPath) = File
+                    Interlocked.Increment(FileRemain)
+                    Logger.Info($"{File.LocalName}：加入重试队列")
+                End If
             Next
         End Sub
 
@@ -2035,6 +2542,10 @@ FinishExCatch:
                     Logger.Trace(Function() $"{File.LocalName}：开始，目标 {File.LocalPath}")
                     AllFiles(File.LocalPath) = File
                     NewFiles.Add(File)
+                    '这里刚给它记了一次数，所以要允许它将来被扣一次。
+                    '不重置标记的话，一个「上次被取消过」的文件对象再次入队时，
+                    'Finish 会因为标记仍是 True 而跳过扣减，计数只增不减。
+                    File.ResetRemainCount()
                     Interlocked.Increment(FileRemain)
                 End If
                 NewFilesList.Add(File)

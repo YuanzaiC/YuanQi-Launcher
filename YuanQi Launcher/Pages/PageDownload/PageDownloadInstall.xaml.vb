@@ -610,14 +610,34 @@ Public Class PageDownloadInstall
 
     '检查某个 OptiFine 是否与某个 Forge 兼容
     Public Shared Function IsOptiFineSuitForForge(OptiFine As DlOptiFineListEntry, Forge As DlForgeVersionEntry) As Boolean
-        If Forge.Inherit <> OptiFine.Inherit Then Return False '不是同一个大版本
-        If OptiFine.RequiredForgeVersion Is Nothing Then Return False '不兼容 Forge
-        If String.IsNullOrWhiteSpace(OptiFine.RequiredForgeVersion) Then Return True '#4183
-        If OptiFine.RequiredForgeVersion.Contains(".") Then 'XX.X.XXX
-            Return McUtils.CompareVersion(Forge.Version.ToString, OptiFine.RequiredForgeVersion) = 0
-        Else 'XXXX
-            Return Forge.Version.Revision = OptiFine.RequiredForgeVersion
-        End If
+        Try
+            If Forge Is Nothing OrElse OptiFine Is Nothing Then Return False
+            If Forge.Inherit <> OptiFine.Inherit Then Return False '不是同一个大版本
+            If OptiFine.RequiredForgeVersion Is Nothing Then Return False '不兼容 Forge
+            Dim Required As String = OptiFine.RequiredForgeVersion.Trim()
+            If String.IsNullOrWhiteSpace(Required) Then Return True '#4183
+            'OptiFine 页面里除了普通构建号，还会写 NeoForge 的标记，例如「Neo118」。
+            '这类标记不是数字，直接拿去和 Forge 的 Revision 比较会抛类型转换异常，
+            '把整个下载页打崩（从字符串"Neo118"到类型"Double"的转换无效）。
+            '遇到非数字的标记一律视为「不适用于当前 Forge」，安静地跳过即可。
+            Dim BuildNumber As Integer
+            If Required.Contains(".") Then 'XX.X.XXX
+                Dim Compare As Integer
+                Try
+                    Compare = McUtils.CompareVersion(Forge.Version.ToString, Required)
+                Catch
+                    Return False
+                End Try
+                Return Compare = 0
+            Else 'XXXX
+                If Not Integer.TryParse(Required, BuildNumber) Then Return False
+                Return Forge.Version.Revision = BuildNumber
+            End If
+        Catch ex As Exception
+            '兼容性判断只是列表筛选，任何异常都不该中断下载页
+            Logger.Warn(ex, $"判断 OptiFine 与 Forge 的兼容性失败（OptiFine {OptiFine?.InstanceName}，Forge {Forge?.VersionName}）")
+            Return False
+        End Try
     End Function
 
     '限制展开

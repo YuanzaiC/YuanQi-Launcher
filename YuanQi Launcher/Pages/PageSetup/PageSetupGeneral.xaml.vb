@@ -30,6 +30,8 @@ Public Class PageSetupGeneral
         MigrateWebClickGesture()
         Reload()
         AniControlEnabled -= 1
+        '行显隐按当前设置落位（要在 Reload 之后跑，读到的是刚刷新的值）
+        RunInUi(AddressOf ApplySkinEntryTypeRow)
 
     End Sub
     Private Sub PageSetupGeneral_Unloaded(sender As Object, e As RoutedEventArgs) Handles Me.Unloaded
@@ -67,6 +69,38 @@ Public Class PageSetupGeneral
             Logger.Warn(ex, "迁移网页打开手势设置失败")
         End Try
     End Sub
+
+    ''' <summary>
+    ''' 「独立按键显示的账户」只在皮肤入口 = 独立按键时显示：
+    ''' 改变可见性后让卡片高度动画跟着走，不跳变。
+    ''' </summary>
+    Private Sub ApplySkinEntryTypeRow()
+        Try
+            If PanSkinEntryTypes Is Nothing Then Return
+            Dim Show As Boolean = Settings.Get(Of Integer)("UiSkinEntry") = 1
+            Dim Target As Visibility = If(Show, Visibility.Visible, Visibility.Collapsed)
+            If PanSkinEntryTypes.Visibility = Target Then Return
+            Dim Card As MyCard = TryCast(PanSkinEntryTypes.Parent, StackPanel)?.Parent
+            If Show Then
+                PanSkinEntryTypes.Visibility = Visibility.Visible
+                PanSkinEntryTypes.Opacity = 0
+                If Card IsNot Nothing Then Card.TriggerForceResize()
+                AniStart({AaOpacity(PanSkinEntryTypes, 1, 140, 0, New AniEaseOutFluent)}, "Setup SkinEntryTypes")
+            Else
+                AniStop("Setup SkinEntryTypes")
+                PanSkinEntryTypes.Visibility = Visibility.Collapsed
+                PanSkinEntryTypes.Opacity = 1
+                If Card IsNot Nothing Then Card.TriggerForceResize()
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "切换独立按键账户行显示失败")
+        End Try
+    End Sub
+
+    Private Sub ComboSkinEntry_SelectionChanged(sender As Object, e As SelectionChangedEventArgs) Handles ComboSkinEntry.SelectionChanged
+        RunInUi(AddressOf ApplySkinEntryTypeRow)
+    End Sub
+
     Public Sub Reload()
         SettingService.RefreshSettings(Me)
     End Sub

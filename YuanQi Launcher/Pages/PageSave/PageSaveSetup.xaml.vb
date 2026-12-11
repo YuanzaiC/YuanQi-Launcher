@@ -435,11 +435,25 @@ Public Class PageSaveSetup
     Private Sub DoDelete()
         If Not CheckNotRunning() Then Return
         Try
-            If MyMsgBox($"确定要删除存档「{SaveNamePlain}」吗？删除后会移动到回收站。", "删除存档", "删除", "取消", IsWarn:=True) = 1 Then
-                DirectoryUtils.Delete(SavePath, True)
-                Hint("已删除存档 " & SaveNamePlain, HintType.Green)
-                FrmMain.PageBack()
-            End If
+            If MyMsgBox($"确定要删除存档「{SaveNamePlain}」吗？删除后会移动到回收站。", "删除存档", "删除", "取消", IsWarn:=True) <> 1 Then Return
+            '删除要进回收站，大存档（几百 MB）走一趟要好几秒，放后台免得界面冻住
+            Dim Path As String = SavePath
+            Dim Name As String = SaveNamePlain
+            RunInNewThread(
+            Sub()
+                Try
+                    DirectoryUtils.Delete(Path, True)
+                    Logger.Info($"已删除存档：{Path}")
+                    RunInUi(
+                    Sub()
+                        Hint("已删除存档 " & Name, HintType.Green)
+                        FrmMain.PageBack()
+                    End Sub)
+                Catch ex As Exception
+                    Logger.Error(ex, "删除存档失败")
+                    RunInUi(Sub() Hint("删除失败：" & ex.Message, HintType.Red))
+                End Try
+            End Sub, "Delete Save")
         Catch ex As Exception
             Logger.Error(ex, "删除存档失败")
             Hint("删除失败：" & ex.Message, HintType.Red)
@@ -490,18 +504,8 @@ Public Class PageSaveSetup
         End Try
     End Sub
 
-    Private Sub BtnLaunch_Click() Handles BtnLaunch.Click
-        Try
-            If Inst Is Nothing OrElse Inst IsNot McInstanceSelected Then
-                Hint("请先在主页选择该存档对应的版本", HintType.Blue)
-                Return
-            End If
-            FrmMain.PageBack()
-            FrmLaunchLeft.LaunchButtonClick()
-        Catch ex As Exception
-            Logger.Error(ex, "启动世界失败")
-        End Try
-    End Sub
+    '删掉了「启动此世界」按钮：它只是回主页再点启动，和玩家对存档详情的预期无关，
+    '而且从主页进来时版本几乎总是已选中，这个键点下去只是把界面弹回主页。
 
     Private Sub BtnBackup_Click() Handles BtnBackup.Click
         DoBackup()

@@ -15,6 +15,26 @@
                 <StackPanel Margin="25,40,25,20">
                     <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="0,0,0,12"
                         Text="官方源较稳定但可能出现网络问题，镜像源较快但版本更新速度慢。" />
+                    <!-- 源选择方式：模板 / 自定义 -->
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <TextBlock Text="选择方式" VerticalAlignment="Center" Width="110" />
+                        <local:MyComboBox Height="32" x:Name="ComboDownloadSourceMode" local:SettingService.Key="ToolDownloadSourceMode" Width="300" HorizontalAlignment="Left"
+                                          ToolTip="选模板按网络环境自动配好各项源；选自定义则逐项自己挑。">
+                            <local:MyComboBoxItem Content="模板（按网络环境自动选择）" IsSelected="True" />
+                            <local:MyComboBoxItem Content="自定义（逐项设置）" />
+                        </local:MyComboBox>
+                    </StackPanel>
+                    <!-- 模板：国内 / 全球 -->
+                    <StackPanel Orientation="Horizontal" x:Name="PanSourcePreset" Margin="0,0,0,10">
+                        <TextBlock Text="网络环境" VerticalAlignment="Center" Width="110" />
+                        <local:MyComboBox Height="32" x:Name="ComboDownloadSourcePreset" local:SettingService.Key="ToolDownloadSourcePreset" Width="300" HorizontalAlignment="Left"
+                                          ToolTip="国内环境：文件走镜像优先，版本列表走官方。全球环境：优先官方源，加载缓慢时再切镜像。">
+                            <local:MyComboBoxItem Content="国内环境（文件走镜像，版本列表走官方）" IsSelected="True" />
+                            <local:MyComboBoxItem Content="全球环境（优先官方源）" />
+                        </local:MyComboBox>
+                    </StackPanel>
+                    <!-- 自定义：原有的五项逐个设置 -->
+                    <StackPanel x:Name="PanSourceCustom">
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                         <TextBlock Text="游戏文件" VerticalAlignment="Center" Width="110" />
                         <local:MyComboBox Height="32" x:Name="ComboDownloadSource" local:SettingService.Key="ToolDownloadSource" Width="300" HorizontalAlignment="Left"
@@ -60,6 +80,7 @@
                             <local:MyComboBoxItem Content="优先使用官方源" IsSelected="True" />
                         </local:MyComboBox>
                     </StackPanel>
+                    </StackPanel>
                     <local:MyCheckBox Height="24" Text="连接 CurseForge" x:Name="CheckDownloadCurseForge" local:SettingService.Key="ToolDownloadCurseForge"
                                       ToolTip="关闭后搜索资源将跳过 CurseForge。" />
                     <local:MyCheckBox Height="28" Text="正版登录时验证 SSL 证书" local:SettingService.Key="ToolDownloadCert" ToolTip="开启后校验登录连接的证书。部分网络环境下会导致正版登录失败，若提示「未能为 SSL/TLS 安全通道建立信任关系」，可关闭此项。" />
@@ -99,10 +120,20 @@
                         <local:MySlider x:Name="SliderDownloadThread" local:SettingService.Key="ToolDownloadThread" MaxValue="255" Value="63" Width="300" HorizontalAlignment="Left"
                                         ToolTip="线程越多同时下载的文件越多，过高会造成明显卡顿。" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                         <TextBlock Text="速度上限" VerticalAlignment="Center" Width="110" />
                         <local:MySlider x:Name="SliderDownloadSpeed" local:SettingService.Key="ToolDownloadSpeed" MaxValue="42" Value="42" Width="300" HorizontalAlignment="Left"
                                         ToolTip="限制下载占用的带宽，减少边玩边下时的卡顿。" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <TextBlock Text="慢速重连速度" VerticalAlignment="Center" Width="110" />
+                        <local:MySlider x:Name="SliderDownloadSlowSpeed" local:SettingService.Key="ToolDownloadSlowSpeed" MaxValue="1023" Value="31" Width="300" HorizontalAlignment="Left"
+                                        ToolTip="低于这个速度、且按此速度下完还要很久，才会断开重新连接。设得太高会在网络波动时反复重连。" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="慢速重连时长" VerticalAlignment="Center" Width="110" />
+                        <local:MySlider x:Name="SliderDownloadSlowWindow" local:SettingService.Key="ToolDownloadSlowWindow" MaxValue="19" Value="7" Width="300" HorizontalAlignment="Left"
+                                        ToolTip="连续观察多久的平均速度才做判断。时间越短反应越快，也越容易被波动误判。" />
                     </StackPanel>
                 </StackPanel>
             </local:MyCard>

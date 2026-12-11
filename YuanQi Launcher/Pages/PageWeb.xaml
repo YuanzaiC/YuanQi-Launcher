@@ -18,7 +18,9 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid SnapsToDevicePixels="True">
+                        <!-- Background 必须是 Transparent：Grid 没背景就不参与命中测试，
+                             而高亮层又设了 IsHitTestVisible=False，结果只有图标描边那几个像素能点。 -->
+                        <Grid Background="Transparent" SnapsToDevicePixels="True">
                             <Border x:Name="Hl" CornerRadius="9" Background="#000000" Opacity="0" IsHitTestVisible="False" />
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
                         </Grid>

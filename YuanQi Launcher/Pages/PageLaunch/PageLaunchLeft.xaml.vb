@@ -102,6 +102,16 @@ Public Class PageLaunchLeft
         Catch ex As Exception
             Logger.Warn(ex, "设置存档刷新图标失败")
         End Try
+        '账户胶囊里的皮肤入口：图标同样在代码里填，XAML 只留空控件
+        Try
+            If BtnSkinEdit IsNot Nothing Then BtnSkinEdit.Logo = Logo.IconSkin
+            '入口先摆出来：主页账户区那一轮刷新要等到页面就绪之后，别让图标晚半秒才出现
+            RefreshSkinCapeButtons()
+        Catch ex As Exception
+            Logger.Warn(ex, "设置皮肤披风图标失败")
+        End Try
+        '往主页拖文件夹或压缩包：导入到当前版本
+        RegisterDropTarget()
         '开屏动画正在播放时（启动流程）：主页模块直接就位，不播进入动画——
         '此时主页被纯白覆盖层挡着，动画看不见白跑一遍反而抢 CPU；页面本身是新建的，
         '所有模块本来就在最终位置。程序内切换页面回来时不走这个分支，入场动画照旧。
@@ -2712,6 +2722,7 @@ ExitRefresh:
                 End Select
             End If
             If SkinHeadAccount IsNot Nothing Then SkinHeadAccount.SetSkin(GetAccountSkinAddress())
+            RefreshSkinCapeButtons()
             RefreshLaunchAccountAvailability()
             FrmMain?.RefreshAccountAvatar()
             '主页信息可能由后台头像补齐触发；菜单展开期间保持现有行不动。
@@ -2727,6 +2738,611 @@ ExitRefresh:
             End Try
         Catch ex As Exception
             Logger.Error(ex, "刷新主页账户信息失败")
+        End Try
+    End Sub
+
+    ''' <summary>拖放只注册一次：Loaded 会随页面切换反复触发。</summary>
+    Private _DropRegistered As Boolean = False
+
+    ''' <summary>
+    ''' 往主页拖文件夹或压缩包：识别类型 → 让用户确认 → 放进当前版本的对应目录。
+    ''' </summary>
+    Private Sub RegisterDropTarget()
+        If _DropRegistered Then Return
+        _DropRegistered = True
+        Try
+            Me.AllowDrop = True
+            AddHandler Me.DragEnter, AddressOf PageLaunchLeft_DragOver
+            AddHandler Me.DragOver, AddressOf PageLaunchLeft_DragOver
+            AddHandler Me.Drop, AddressOf PageLaunchLeft_Drop
+        Catch ex As Exception
+            Logger.Warn(ex, "注册主页拖放失败")
+        End Try
+    End Sub
+
+    Private Sub PageLaunchLeft_DragOver(sender As Object, e As DragEventArgs)
+        Try
+            '没有选中版本时不给放：不知道往哪个版本里导入
+            Dim CanDrop As Boolean = McInstanceSelected IsNot Nothing AndAlso
+                                     e.Data IsNot Nothing AndAlso
+                                     e.Data.GetDataPresent(DataFormats.FileDrop)
+            e.Effects = If(CanDrop, DragDropEffects.Copy, DragDropEffects.None)
+            e.Handled = True
+        Catch ex As Exception
+            e.Effects = DragDropEffects.None
+        End Try
+    End Sub
+
+    Private Sub PageLaunchLeft_Drop(sender As Object, e As DragEventArgs)
+        Try
+            e.Handled = True
+            If e.Data Is Nothing OrElse Not e.Data.GetDataPresent(DataFormats.FileDrop) Then Return
+            Dim Files As String() = CType(e.Data.GetData(DataFormats.FileDrop), String())
+            If Files Is Nothing OrElse Files.Length = 0 Then Return
+            If McInstanceSelected Is Nothing Then
+                Hint("请先在「启动」页选择要导入到哪个版本", HintType.Red)
+                Return
+            End If
+            HandleDropImport(Files)
+        Catch ex As Exception
+            Logger.Error(ex, "处理拖入内容失败")
+            Hint("导入失败：" & ex.Message, HintType.Red)
+        End Try
+    End Sub
+
+    ''' <summary>正在导入时不要再接新的拖入：两个任务并发往同一目录写会互相踩。</summary>
+    Private _DropImporting As Boolean = False
+
+    ''' <summary>
+    ''' 批量导入：先展开每一项（装着存档、资源包、光影的混合文件夹会被拆开），
+    ''' 认得出来的直接导，认不出来的逐个问，最后给一份汇总。
+    ''' <para/>复制、解压、打包这些重活全部放到后台线程，界面只负责弹窗和进度。
+    ''' </summary>
+    Private Sub HandleDropImport(Paths As String())
+        If _DropImporting Then
+            Hint("上一次导入还没结束，请稍候", HintType.Blue)
+            Return
+        End If
+        _DropImporting = True
+        Try
+            Dim Task As New LoaderTask(Of Integer, List(Of ModDropImport.DropOutcome))(
+                "导入拖入内容", Sub(T) RunImportTask(T, Paths))
+            Dim Loader As New LoaderCombo(Of Integer)("导入内容", {Task}) With {
+                .OnStateChanged =
+                Sub(L)
+                    Try
+                        Select Case L.State
+                            Case LoadState.Finished
+                                _DropImporting = False
+                                Dim Outcomes As List(Of ModDropImport.DropOutcome) = Task.Output
+                                RunInUi(Sub() FinishImport(Outcomes))
+                            Case LoadState.Failed
+                                _DropImporting = False
+                                Dim Message As String = If(L.Error Is Nothing, "未知错误", L.Error.Message)
+                                RunInUi(Sub() Hint("导入失败：" & Message, HintType.Red))
+                            Case LoadState.Canceled
+                                _DropImporting = False
+                        End Select
+                    Catch ex As Exception
+                        _DropImporting = False
+                        Logger.Warn(ex, "处理导入任务状态失败")
+                    End Try
+                End Sub}
+            LoaderTaskbarAdd(Loader)
+            Loader.Start(1)
+        Catch ex As Exception
+            _DropImporting = False
+            Logger.Error(ex, "启动导入任务失败")
+            Hint("导入失败：" & ex.Message, HintType.Red)
+        End Try
+    End Sub
+
+    ''' <summary>后台执行的导入流程。进度按「已处理项数 / 总项数」推进。</summary>
+    Private Sub RunImportTask(Task As LoaderTask(Of Integer, List(Of ModDropImport.DropOutcome)), Paths As String())
+        Dim Outcomes As New List(Of ModDropImport.DropOutcome)
+        Try
+            Task.Progress = 0.02
+            Dim Truncated As Boolean = False
+            Dim Candidates As List(Of ModDropImport.DropCandidate) = ModDropImport.CollectCandidates(Paths, Truncated)
+            If Candidates.Count = 0 Then
+                Task.Output = Outcomes
+                RunInUi(Sub() Hint("没有从拖入的内容里认出可以导入的东西", HintType.Red))
+                Return
+            End If
+
+            '一次要导进几十项时先确认：拖错一个游戏根目录就会往版本里灌一堆东西
+            If Candidates.Count >= 20 Then
+                Dim Go As Boolean = False
+                Dim Total As Integer = Candidates.Count
+                RunInUiWait(Sub()
+                                Go = (MyMsgBox($"这次要导入 {Total} 项，确定继续吗？",
+                                               "确认批量导入", "导入", "取消", IsWarn:=True) = 1)
+                            End Sub)
+                If Not Go Then
+                    Task.Output = Outcomes
+                    Return
+                End If
+            End If
+            If Truncated Then
+                RunInUi(Sub() Hint($"内容太多，只处理前 {ModDropImport.MaxCandidatesText} 项", HintType.Blue))
+            End If
+
+            Dim AskedUnknown As Integer = 0
+            For I As Integer = 0 To Candidates.Count - 1
+                If Task.IsCanceled Then Exit For
+                Dim Item As ModDropImport.DropCandidate = Candidates(I)
+                Dim Kind As ModDropImport.DropKind = Item.Kind
+
+                If Kind = ModDropImport.DropKind.Modpack Then
+                    '整合包要装到 versions，跟这里的导入不是一回事
+                    Outcomes.Add(New ModDropImport.DropOutcome With {
+                        .SourcePath = Item.Path, .Kind = Kind, .Ok = False,
+                        .ErrorMessage = "整合包请到「下载」页安装"})
+                    Task.Progress = (I + 1) / Candidates.Count
+                    Continue For
+                End If
+
+                If Kind = ModDropImport.DropKind.Unknown Then
+                    '只问前几个：拖进一堆杂项时不该连着弹十几次
+                    If AskedUnknown >= 3 Then
+                        Outcomes.Add(New ModDropImport.DropOutcome With {
+                            .SourcePath = Item.Path, .Kind = Kind, .Ok = False,
+                            .ErrorMessage = "无法识别，已跳过"})
+                        Task.Progress = (I + 1) / Candidates.Count
+                        Continue For
+                    End If
+                    AskedUnknown += 1
+                    Dim Path As String = Item.Path
+                    Dim Detected As ModDropImport.DropKind = Kind
+                    Dim Chosen As ModDropImport.DropKind = ModDropImport.DropKind.Unknown
+                    RunInUiWait(Sub() Chosen = AskDropKind(Path, Detected))
+                    If Chosen = ModDropImport.DropKind.Unknown Then
+                        Outcomes.Add(New ModDropImport.DropOutcome With {
+                            .SourcePath = Item.Path, .Kind = Kind, .Ok = False,
+                            .ErrorMessage = "已跳过"})
+                        Task.Progress = (I + 1) / Candidates.Count
+                        Continue For
+                    End If
+                    Kind = Chosen
+                End If
+
+                Dim Outcome As New ModDropImport.DropOutcome With {.SourcePath = Item.Path, .Kind = Kind}
+                Try
+                    '名字带上正在处理的那一项：任务卡片上能看出卡在哪个文件
+                    Dim ItemName As String = IO.Path.GetFileName(PathUtils.RemoveSlashSuffix(Item.Path))
+                    Task.Name = $"导入{ModDropImport.KindName(Kind)}：{ItemName}（{I + 1}/{Candidates.Count}）"
+                    '解压这类慢操作会上报细分进度，折算到「当前这一项」的区间里
+                    Dim Index As Integer = I
+                    Dim Total As Integer = Candidates.Count
+                    Dim SubProgress As Action(Of Double) =
+                        Sub(P As Double)
+                            Try
+                                Task.Progress = (Index + Math.Max(0, Math.Min(1, P))) / Total
+                            Catch ex As Exception
+                            End Try
+                        End Sub
+                    Outcome.TargetPath = ModDropImport.Import(Item.Path, Kind, McInstanceSelected, SubProgress)
+                    Outcome.Ok = True
+                Catch ex As Exception
+                    '单项失败不能连累其他项：记下来继续
+                    Outcome.ErrorMessage = ex.Message
+                    Logger.Warn(ex, "导入失败：" & Item.Path)
+                End Try
+                Outcomes.Add(Outcome)
+                Task.Progress = (I + 1) / Candidates.Count
+            Next
+
+            Task.Output = Outcomes
+        Catch ex As Exception
+            Logger.Error(ex, "导入过程出错")
+            Task.Output = Outcomes
+        End Try
+    End Sub
+
+    ''' <summary>导入结束后的收尾（在 UI 线程）：刷新存档列表并弹汇总。</summary>
+    Private Sub FinishImport(Outcomes As List(Of ModDropImport.DropOutcome))
+        Try
+            If Outcomes Is Nothing Then Outcomes = New List(Of ModDropImport.DropOutcome)
+            '导的是存档：主页那张存档卡片要跟着刷新
+            If Outcomes.Any(Function(O) O.Ok AndAlso O.Kind = ModDropImport.DropKind.Map) Then
+                RefreshSaves(False, Nothing, True)
+            End If
+            'List 的 Count 是属性，和 LINQ 的 Count() 撞名，这里用 Where(...).Count() 取数量
+            Dim ModpackCount As Integer = Outcomes.Where(Function(O) Not O.Ok AndAlso
+                                                              O.Kind = ModDropImport.DropKind.Modpack).Count()
+            Dim Skipped As Integer = Outcomes.Where(Function(O) Not O.Ok AndAlso
+                                                         O.Kind <> ModDropImport.DropKind.Modpack).Count()
+            ShowImportSummary(Outcomes, Skipped, ModpackCount)
+        Catch ex As Exception
+            Logger.Warn(ex, "导入收尾失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 导入结果的汇总通知。
+    ''' <para/>单项：确定 / 撤回导入 / 打开文件夹 / 删除原文件——四个键各管一件事，
+    ''' 删原文件是独立按键，不再等弹窗关掉之后再追问一次。
+    ''' 多项：确定 / 撤回全部 / 打开目录；原文件不批量删（拖错一个目录就会连锅端）。
+    ''' </summary>
+    Private Sub ShowImportSummary(Outcomes As List(Of ModDropImport.DropOutcome), Skipped As Integer, ModpackCount As Integer)
+        Try
+            If Outcomes.Count = 0 Then
+                Dim Only As String = "没有导入任何内容。"
+                If Skipped > 0 Then Only &= "跳过 " & Skipped & " 项（无法识别）。"
+                If ModpackCount > 0 Then Only &= vbCrLf & "整合包请到「下载」页安装。"
+                Hint(Only, HintType.Blue)
+                Return
+            End If
+
+            Dim OkItems As List(Of ModDropImport.DropOutcome) = Outcomes.Where(Function(O) O.Ok).ToList()
+            Dim FailItems As List(Of ModDropImport.DropOutcome) = Outcomes.Where(Function(O) Not O.Ok).ToList()
+            Dim VersionName As String = If(McInstanceSelected Is Nothing, "", McInstanceSelected.Name)
+
+            '单项成功
+            If Outcomes.Count = 1 AndAlso OkItems.Count = 1 Then
+                Dim Single_ As ModDropImport.DropOutcome = OkItems(0)
+                Dim ItemName As String = IO.Path.GetFileName(PathUtils.RemoveSlashSuffix(Single_.SourcePath))
+                Dim Caption As String = $"已将「{ItemName}」作为{ModDropImport.KindName(Single_.Kind)}导入到 {VersionName}。" &
+                                        vbCrLf & vbCrLf & "位置：" & Single_.TargetPath
+                '原文件还在才给「删除原文件」这个键，否则第四个键是空的，弹窗只显示三个
+                Dim CanDelete As Boolean = SourceStillExists(Single_.SourcePath)
+                Dim Choice As Integer
+                If CanDelete Then
+                    Choice = MyMsgBox(Caption, "导入完成", "确定", "撤回导入", "打开文件夹", HighLight:=False,
+                                      Button4:="删除原文件")
+                Else
+                    Choice = MyMsgBox(Caption, "导入完成", "确定", "撤回导入", "打开文件夹", HighLight:=False)
+                End If
+                Select Case Choice
+                    Case 2
+                        UndoImports(New List(Of ModDropImport.DropOutcome) From {Single_})
+                    Case 3
+                        OpenImportedTarget(Single_.TargetPath)
+                    Case 4
+                        DeleteDropSource(Single_.SourcePath)
+                End Select
+                Return
+            End If
+
+            '多项：汇总列表
+            Dim Text As New StringBuilder()
+            Text.AppendLine($"成功导入 {OkItems.Count} 项到 {VersionName}。")
+            If FailItems.Count > 0 Then Text.AppendLine($"失败 {FailItems.Count} 项。")
+            If Skipped > 0 Then Text.AppendLine($"跳过 {Skipped} 项（无法识别）。")
+            If ModpackCount > 0 Then Text.AppendLine($"整合包 {ModpackCount} 个未导入，请到「下载」页安装。")
+            Text.AppendLine()
+
+            Dim Shown As Integer = 0
+            For Each O As ModDropImport.DropOutcome In Outcomes
+                If Shown >= 12 Then
+                    Text.AppendLine($"…… 另有 {Outcomes.Count - Shown} 项")
+                    Exit For
+                End If
+                Dim Name As String = IO.Path.GetFileName(PathUtils.RemoveSlashSuffix(
+                    If(O.Ok, O.TargetPath, O.SourcePath)))
+                If O.Ok Then
+                    Text.AppendLine($"· {ModDropImport.KindName(O.Kind)}：{Name}")
+                Else
+                    Text.AppendLine($"· {Name}：{O.ErrorMessage}")
+                End If
+                Shown += 1
+            Next
+
+            Dim Result As Integer = MyMsgBox(Text.ToString(), "导入完成", "确定", "撤回全部", "打开目录", HighLight:=False)
+            Select Case Result
+                Case 2
+                    UndoImports(OkItems)
+                Case 3
+                    If McInstanceSelected IsNot Nothing Then OpenImportedTarget(McInstanceSelected.PathIndie)
+            End Select
+        Catch ex As Exception
+            Logger.Warn(ex, "显示导入汇总失败")
+        End Try
+    End Sub
+
+    ''' <summary>原文件/原文件夹是否还在：还在才把「删除原文件」这个键摆出来。</summary>
+    Private Function SourceStillExists(Source As String) As Boolean
+        Try
+            If String.IsNullOrWhiteSpace(Source) Then Return False
+            Return DirectoryUtils.Exists(Source) OrElse FileUtils.Exists(Source)
+        Catch ex As Exception
+            Logger.Warn(ex, "检查导入源文件是否存在失败")
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>打开导入落地的位置：目标是文件夹就开它，是文件就开它所在的目录。</summary>
+    Private Sub OpenImportedTarget(Target As String)
+        Try
+            If DirectoryUtils.Exists(Target) Then
+                OpenExplorer(PathUtils.RemoveSlashSuffix(Target))
+            ElseIf FileUtils.Exists(Target) Then
+                OpenExplorer(IO.Path.GetDirectoryName(Target))
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "打开导入位置失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 撤回：把刚导进去的那几份删掉，原文件不动。
+    ''' <para/>删除会进回收站，几十项时逐个走一遍很慢，所以放后台并带进度。
+    ''' </summary>
+    Private Sub UndoImports(Items As List(Of ModDropImport.DropOutcome))
+        Try
+            If Items Is Nothing OrElse Items.Count = 0 Then Return
+            If _DropImporting Then
+                Hint("上一次操作还没结束，请稍候", HintType.Blue)
+                Return
+            End If
+            _DropImporting = True
+            Dim HasMap As Boolean = Items.Any(Function(O) O.Kind = ModDropImport.DropKind.Map)
+            Dim Task As New LoaderTask(Of Integer, Integer)("撤回导入", Sub(T) RunUndoTask(T, Items))
+            Dim Loader As New LoaderCombo(Of Integer)("撤回导入", {Task}) With {
+                .OnStateChanged =
+                Sub(L)
+                    Try
+                        Select Case L.State
+                            Case LoadState.Finished
+                                _DropImporting = False
+                                Dim Count As Integer = Task.Output
+                                If HasMap Then RefreshSaves(False, Nothing, True)
+                                RunInUi(Sub() Hint($"已撤回 {Count} 项导入", HintType.Green))
+                            Case LoadState.Failed
+                                _DropImporting = False
+                                Dim Message As String = If(L.Error Is Nothing, "未知错误", L.Error.Message)
+                                RunInUi(Sub() Hint("撤回失败：" & Message, HintType.Red))
+                            Case LoadState.Canceled
+                                _DropImporting = False
+                        End Select
+                    Catch ex As Exception
+                        _DropImporting = False
+                        Logger.Warn(ex, "处理撤回任务状态失败")
+                    End Try
+                End Sub}
+            LoaderTaskbarAdd(Loader)
+            Loader.Start(1)
+        Catch ex As Exception
+            _DropImporting = False
+            Logger.Error(ex, "撤回导入失败")
+            Hint("撤回失败：" & ex.Message, HintType.Red)
+        End Try
+    End Sub
+
+    ''' <summary>后台执行的撤回：逐个删掉导入的目标，删不掉的只记日志不中断。</summary>
+    Private Sub RunUndoTask(Task As LoaderTask(Of Integer, Integer), Items As List(Of ModDropImport.DropOutcome))
+        Dim Count As Integer = 0
+        Try
+            Task.Progress = 0.02
+            For I As Integer = 0 To Items.Count - 1
+                If Task.IsCanceled Then Exit For
+                Dim O As ModDropImport.DropOutcome = Items(I)
+                Try
+                    If DirectoryUtils.Exists(O.TargetPath) Then
+                        DirectoryUtils.Delete(O.TargetPath, True)
+                        Count += 1
+                    ElseIf FileUtils.Exists(O.TargetPath) Then
+                        FileUtils.Delete(O.TargetPath, True)
+                        Count += 1
+                    End If
+                Catch ex As Exception
+                    Logger.Warn(ex, "撤回单项失败：" & O.TargetPath)
+                End Try
+                Task.Progress = (I + 1) / Items.Count
+            Next
+            Task.Output = Count
+        Catch ex As Exception
+            Logger.Error(ex, "撤回过程出错")
+            Task.Output = Count
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 删除用户拖进来的原文件/原文件夹。不可逆。
+    ''' <para/>从「导入完成」里点「删除原文件」进来时不二次确认——那一下已经是明确的删除意图，
+    ''' 再弹一次只会变成连续两个弹窗。其它入口传 NeedConfirm:=True 才问。
+    ''' </summary>
+    Private Sub DeleteDropSource(Source As String, Optional NeedConfirm As Boolean = False)
+        Try
+            If NeedConfirm Then
+                Dim ItemName As String = IO.Path.GetFileName(PathUtils.RemoveSlashSuffix(Source))
+                If MyMsgBox($"确定要删除原文件「{ItemName}」吗？" & vbCrLf & "删除后无法恢复。",
+                            "删除原文件", "删除", "取消", IsWarn:=True) <> 1 Then Return
+            End If
+            '删一个大文件夹可能要好几秒，同样放后台，别把界面冻住
+            RunInNewThread(
+            Sub()
+                Try
+                    If DirectoryUtils.Exists(Source) Then
+                        DirectoryUtils.Delete(Source, True)
+                    ElseIf FileUtils.Exists(Source) Then
+                        FileUtils.Delete(Source, True)
+                    End If
+                    RunInUi(Sub() Hint("已删除原文件", HintType.Green))
+                Catch ex As Exception
+                    Logger.Error(ex, "删除原文件失败")
+                    RunInUi(Sub() Hint("删除失败：" & ex.Message, HintType.Red))
+                End Try
+            End Sub, "Delete Drop Source")
+        Catch ex As Exception
+            Logger.Error(ex, "删除原文件失败")
+            Hint("删除失败：" & ex.Message, HintType.Red)
+        End Try
+    End Sub
+
+    ''' <summary>弹出类型选择；返回 Unknown 表示用户取消。</summary>
+    Private Function AskDropKind(Path As String, Detected As ModDropImport.DropKind) As ModDropImport.DropKind
+        Try
+            Dim DefaultIndex As Integer = KindToChoiceIndex(Detected)
+            Dim Controls As New List(Of IMyRadio)
+            For I As Integer = 0 To ModDropImport.DropChoices.Length - 1
+                Controls.Add(New MyRadioBox With {
+                    .Text = ModDropImport.DropChoices(I),
+                    .Checked = (I = DefaultIndex)
+                })
+            Next
+            Dim Title As String = "导入 " & IO.Path.GetFileName(PathUtils.RemoveSlashSuffix(Path))
+            Dim Result As Integer? = MyMsgBoxSelect(Controls, Title, "导入", "取消")
+            If Result Is Nothing Then Return ModDropImport.DropKind.Unknown
+            Return ChoiceIndexToKind(CInt(Result))
+        Catch ex As Exception
+            Logger.Warn(ex, "询问导入类型失败")
+            Return ModDropImport.DropKind.Unknown
+        End Try
+    End Function
+
+    Private Function KindToChoiceIndex(Kind As ModDropImport.DropKind) As Integer
+        Select Case Kind
+            Case ModDropImport.DropKind.Map : Return 0
+            Case ModDropImport.DropKind.ResourcePack : Return 1
+            Case ModDropImport.DropKind.ShaderPack : Return 2
+            Case ModDropImport.DropKind.ModFile : Return 3
+            Case Else : Return 0
+        End Select
+    End Function
+
+    Private Function ChoiceIndexToKind(Index As Integer) As ModDropImport.DropKind
+        Select Case Index
+            Case 0 : Return ModDropImport.DropKind.Map
+            Case 1 : Return ModDropImport.DropKind.ResourcePack
+            Case 2 : Return ModDropImport.DropKind.ShaderPack
+            Case 3 : Return ModDropImport.DropKind.ModFile
+            Case Else : Return ModDropImport.DropKind.Unknown
+        End Select
+    End Function
+
+    ''' <summary>
+    ''' 账户卡片上的皮肤管理入口，按 设置 → 通用 → 启动器 → 皮肤管理入口 显示：
+    ''' <para/>0 = 不显示；1 = 独立按键（账户胶囊右侧那颗皮肤按钮）；2 = 头像（隐藏按键，点头像打开）。
+    ''' <para/>能不能改由浮层自己按账户类型判断：微软正版给完整界面，
+    ''' 离线与第三方登录只给角色预览（它们的皮肤与披风归各自服务器管）。
+    ''' </summary>
+    Public Shared Sub ApplySkinEntryMode()
+        Try
+            If FrmLaunchLeft IsNot Nothing Then FrmLaunchLeft.RefreshSkinCapeButtons()
+        Catch ex As Exception
+            Logger.Warn(ex, "应用皮肤入口设置失败")
+        End Try
+    End Sub
+
+    ''' <summary>皮肤管理入口当前的展示模式：0 不显示 / 1 独立按键 / 2 头像。读不到按独立按键处理。</summary>
+    Private Shared Function SkinEntryMode() As Integer
+        Try
+            Return Math.Max(0, Math.Min(2, Settings.Get(Of Integer)("UiSkinEntry")))
+        Catch ex As Exception
+            Return 1
+        End Try
+    End Function
+
+    ''' <summary>当前生效账户属于哪个类型组：Ms / Legacy（离线）/ Third（第三方登录）。</summary>
+    Private Shared Function CurrentAccountGroup() As String
+        Try
+            Dim Ref = AccountPool.GetVersionAccount()
+            Dim Type As McLoginType = If(Ref IsNot Nothing, Ref.Type, Settings.Get(Of McLoginType)("LoginType"))
+            Select Case Type
+                Case McLoginType.Ms : Return "Ms"
+                Case McLoginType.Legacy : Return "Legacy"
+                Case McLoginType.Nide, McLoginType.Auth : Return "Third"
+            End Select
+        Catch ex As Exception
+        End Try
+        Return "Legacy"
+    End Function
+
+    ''' <summary>独立按键是否允许在当前账户类型上显示（设置 → 通用 → 独立按键显示的账户）。</summary>
+    Private Shared Function SkinEntryAllowedForGroup(Group As String) As Boolean
+        Try
+            Select Case Group
+                Case "Ms" : Return Settings.Get(Of Boolean)("UiSkinEntryMs")
+                Case "Third" : Return Settings.Get(Of Boolean)("UiSkinEntryThird")
+                Case Else : Return Settings.Get(Of Boolean)("UiSkinEntryLegacy")
+            End Select
+        Catch ex As Exception
+            Return True
+        End Try
+    End Function
+
+    Private Sub RefreshSkinCapeButtons()
+        Try
+            If BtnSkinEdit Is Nothing Then Return
+            Dim Mode As Integer = SkinEntryMode()
+            '一个账户都没有的时候不摆这个入口：没有角色可管，按钮只会点出一片空
+            Dim HasAccount As Boolean = HasCurrentAccount()
+            '模式 1 = 独立按键；模式 2 = 头像（隐藏按键，点头像本身打开）；模式 0 = 都没有。
+            '独立按键还受「显示的账户类型」多选限制：当前账户类型没勾选就不显示。
+            Dim Allowed As Boolean = SkinEntryAllowedForGroup(CurrentAccountGroup())
+            Dim Target As Visibility = If(Mode = 1 AndAlso HasAccount AndAlso Allowed, Visibility.Visible, Visibility.Collapsed)
+            If BtnSkinEdit.Visibility <> Target Then BtnSkinEdit.Visibility = Target
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新皮肤入口失败")
+        End Try
+    End Sub
+
+    ''' <summary>当前是不是真的有一个生效的账户（账户池里有，或者某种登录方式下已经登录）。</summary>
+    Private Function HasCurrentAccount() As Boolean
+        Try
+            Dim Ref = AccountPool.GetVersionAccount()
+            If Ref IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(Ref.Name) Then Return True
+        Catch ex As Exception
+        End Try
+        Try
+            Select Case Settings.Get(Of McLoginType)("LoginType")
+                Case McLoginType.Ms
+                    Return Not String.IsNullOrWhiteSpace(Settings.Get(Of String)("CacheMsV2Name"))
+                Case McLoginType.Nide
+                    Return Not String.IsNullOrWhiteSpace(Settings.Get(Of String)("CacheNideName"))
+                Case McLoginType.Auth
+                    Return Not String.IsNullOrWhiteSpace(Settings.Get(Of String)("CacheAuthName"))
+                Case Else
+                    Return HasAnyAccount()
+            End Select
+        Catch ex As Exception
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>当前生效的账户是不是微软正版。</summary>
+    Private Function IsMsAccountCurrent() As Boolean
+        Try
+            Dim Ref = AccountPool.GetVersionAccount()
+            If Ref IsNot Nothing Then Return Ref.Type = McLoginType.Ms
+            Return Settings.Get(Of McLoginType)("LoginType") = McLoginType.Ms
+        Catch ex As Exception
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 皮肤管理入口 = 头像：点头像本身打开皮肤与披风管理，胶囊其余区域保持原有的下拉行为。
+    ''' 只在模式 2 且当前有账户时拦截；MouseLeftButtonDown 抢在胶囊 Button 的 Click 之前，
+    ''' 把事件标记为已处理，胶囊不会再收到这次点击。
+    ''' </summary>
+    Private Sub SkinHeadAccount_Click(sender As Object, e As MouseButtonEventArgs) Handles SkinHeadAccount.MouseLeftButtonDown
+        Try
+            If SkinEntryMode() <> 2 OrElse Not HasCurrentAccount() Then Return
+            e.Handled = True
+            OpenSkinCapeDialog(SkinHeadAccount)
+        Catch ex As Exception
+            Logger.Warn(ex, "从头像打开皮肤管理失败")
+        End Try
+    End Sub
+
+    '更换皮肤与披风：从这颗按钮原地长出浮层
+    Private Sub BtnSkinEdit_Click(sender As Object, e As EventArgs) Handles BtnSkinEdit.Click
+        OpenSkinCapeDialog(BtnSkinEdit)
+    End Sub
+
+    ''' <summary>皮肤披风浮层只建一次，之后复用同一个实例（3D 场景与两页内容重建一次就够）。</summary>
+    Private _SkinCapeDialog As MySkinCapeDialog
+
+    Private Sub OpenSkinCapeDialog(Anchor As FrameworkElement)
+        Try
+            If FrmMain Is Nothing Then Return
+            If FrmMain.IsOverlayOpen Then FrmMain.ClearOverlay()
+            If _SkinCapeDialog Is Nothing Then _SkinCapeDialog = New MySkinCapeDialog
+            _SkinCapeDialog.Open(Anchor, GetAccountSkinAddress(), IsMsAccountCurrent())
+        Catch ex As Exception
+            Logger.Error(ex, "打开皮肤披风浮层失败")
         End Try
     End Sub
 
@@ -3016,14 +3632,14 @@ ExitRefresh:
         Try
             If McInstanceSelected Is Nothing Then
                 OpenExplorer(Paths.Base)
-            Else
-                Dim Folder As String = McInstanceSelected.PathIndie & "saves\"
-                If DirectoryUtils.Exists(Folder) Then
-                    OpenExplorer(Folder)
-                Else
-                    Hint("该版本还没有存档文件夹", HintType.Blue)
-                End If
+                Return
             End If
+            Dim Folder As String = McInstanceSelected.PathIndie & "saves\"
+            '新下载的版本往往还没进过游戏，saves 根本不存在。
+            '这里直接建出来再打开：用户点「打开存档文件夹」就是要放东西进去，
+            '提示「还没有存档文件夹」等于把下一步也堵上了。
+            If Not DirectoryUtils.Exists(Folder) Then DirectoryUtils.Create(Folder)
+            OpenExplorer(Folder)
         Catch ex As Exception
             Logger.Error(ex, "打开存档文件夹失败", LogBehavior.Toast)
         End Try
@@ -3778,6 +4394,16 @@ ExitRefresh:
                 FrmMain.PageChange(FormMain.PageType.Setup, FormMain.PageSubType.SetupAdvanced)
                 Return
             End If
+            '填了但格式不对：当场说清楚哪里不对，别等登录页甩一串英文报错
+            Dim Reason As String = ""
+            If Not CheckClientIdFormat(OAuthClientId, Reason) Then
+                MyMsgBoxSelectFinish(0)
+                MyMsgBox($"微软登录的客户端 ID 看起来不对：{Reason}。" & vbCrLf & vbCrLf &
+                         "请到「设置 → 高级 → 微软登录」里改正，旁边有获取教程。",
+                         "客户端 ID 格式有误", "去修改", "取消", IsWarn:=True)
+                FrmMain.PageChange(FormMain.PageType.Setup, FormMain.PageSubType.SetupAdvanced)
+                Return
+            End If
             RunInNewThread(
             Sub()
                 Try
@@ -3805,6 +4431,15 @@ ExitRefresh:
         '没填客户端 ID 就直接引导去「设置 → 高级」，别甩一条微软原始错误
         If String.IsNullOrWhiteSpace(OAuthClientId) Then
             Hint("还没有填写微软登录的客户端 ID，先到「设置 → 高级 → 微软登录」里填一下（旁边有获取教程）", HintType.Blue)
+            FrmMain.PageChange(FormMain.PageType.Setup, FormMain.PageSubType.SetupAdvanced)
+            Return
+        End If
+        '填了但格式不对：先拦下来，别让它走到 OAuth 再拿一串英文报错
+        Dim Reason As String = ""
+        If Not CheckClientIdFormat(OAuthClientId, Reason) Then
+            MyMsgBox($"微软登录的客户端 ID 看起来不对：{Reason}。" & vbCrLf & vbCrLf &
+                     "请到「设置 → 高级 → 微软登录」里改正，旁边有获取教程。",
+                     "客户端 ID 格式有误", "去修改", "取消", IsWarn:=True)
             FrmMain.PageChange(FormMain.PageType.Setup, FormMain.PageSubType.SetupAdvanced)
             Return
         End If
@@ -4696,13 +5331,14 @@ ExitRefresh:
 
         Txt.FontWeight = FontWeights.Bold
         Cell.BorderThickness = New Thickness(1.8)
+        Cell.Tag = "sel"
+        '描边颜色只看格子自己有多深：深色块用加深后的主题绿，浅色块用主题绿。
+        '底色一律不动，热度色块该是什么色还是什么色。
         If CalendarCellUsesWhiteInk(Cell) Then
             Txt.Foreground = Brushes.White
-            Cell.Tag = "sel-dark"
-            Cell.BorderBrush = Brushes.White
+            Cell.SetResourceReference(Border.BorderBrushProperty, "ColorBrush2")
         Else
             Txt.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush3")
-            Cell.Tag = "sel"
             Cell.SetResourceReference(Border.BorderBrushProperty, "ColorBrush3")
         End If
     End Sub
@@ -4853,6 +5489,13 @@ ExitRefresh:
                 End If
                 Cell.Background = New SolidColorBrush(Color.FromArgb(CByte(Op * 255), Accent.R, Accent.G, Accent.B))
             End If
+            '描边：浅色块用主题绿，深色块用更深的绿（ColorBrush2）。
+            '深色块本身已经接近主题绿，再拿主题绿描边就糊成一片，看着像框消失了。
+            If Op >= 0.5 Then
+                Cell.SetResourceReference(Border.BorderBrushProperty, "ColorBrush2")
+            Else
+                Cell.SetResourceReference(Border.BorderBrushProperty, "ColorBrush3")
+            End If
             '选中的日期用同一圈描边表示（Tag 控制模板里的 Ring），不再往内容里塞额外的 Border，
             '避免悬浮时出现「两层框」或框与热度色块尺寸不一致
             If D = SelectedDay Then
@@ -4860,12 +5503,10 @@ ExitRefresh:
                 Cell.BorderThickness = New Thickness(1.8)
                 If Op >= 0.5 Then
                     Txt.Foreground = Brushes.White
-                    Cell.Tag = "sel-dark"
-                    Cell.BorderBrush = Brushes.White
+                    Cell.Tag = "sel"
                 Else
                     Txt.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush3")
                     Cell.Tag = "sel"
-                    Cell.SetResourceReference(Border.BorderBrushProperty, "ColorBrush3")
                 End If
             Else
                 Cell.BorderThickness = New Thickness(0)

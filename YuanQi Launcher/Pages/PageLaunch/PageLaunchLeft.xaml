@@ -8,7 +8,9 @@
              d:DesignHeight="760">
     <local:MyPageLeft.Resources>
         <!-- 主页日历格子：悬浮 / 选中都只用同一圈描边（绝不替换背景，否则会把热度色块盖成灰白色）。
-             选中状态通过 Tag（sel / sel-dark）切换，保证悬浮与选中不会叠出两层框。 -->
+             选中状态通过 Tag（sel / sel-dark）切换，保证悬浮与选中不会叠出两层框。
+             描边颜色一律由代码按格子深浅给（BorderBrush），触发器只管粗细，不再改写颜色：
+             以前悬浮触发器把描边写死成主题绿，绿框画在同样是主题绿的热度块上就看不见了。 -->
         <Style x:Key="CalDayCell" TargetType="Button">
             <Setter Property="Height" Value="34" />
             <Setter Property="Margin" Value="2" />
@@ -32,18 +34,15 @@
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
-                            <!-- 悬浮：一圈主题色细描边 -->
+                            <!-- 悬浮：只加粗，颜色沿用格子自己算好的那一圈 -->
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Ring" Property="BorderThickness" Value="1.4" />
-                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource ColorBrush3}" />
                             </Trigger>
-                            <!-- 选中：加粗的同色圈（放在后面，优先于悬浮态） -->
+                            <!-- 选中：加粗（放在悬浮之后，优先于悬浮态）
+                                 描边颜色由代码按格子深浅给定，这里不再区分 sel / sel-dark，
+                                 两个原来做的是同一件事，分两个值只会让后面维护时误以为颜色也归触发器管 -->
                             <Trigger Property="Tag" Value="sel">
                                 <Setter TargetName="Ring" Property="BorderThickness" Value="1.8" />
-                            </Trigger>
-                            <Trigger Property="Tag" Value="sel-dark">
-                                <Setter TargetName="Ring" Property="BorderThickness" Value="1.8" />
-                                <Setter TargetName="Ring" Property="BorderBrush" Value="White" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Bd" Property="Opacity" Value="0.82" />
@@ -459,18 +458,24 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <local:MySkinHead x:Name="SkinHeadAccount" Width="34" Height="34" CornerRadius="8" VerticalAlignment="Center" />
+                                            <!-- Background=Transparent：没有背景的 Grid 对鼠标是透明的，
+                                                 不补这一层的话"点头像打开皮肤管理"永远收不到事件 -->
+                                            <local:MySkinHead x:Name="SkinHeadAccount" Width="34" Height="34" CornerRadius="8"
+                                                              Background="Transparent" VerticalAlignment="Center" />
                                             <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
                                                 <TextBlock x:Name="LabAccountName" Text="未登录" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock x:Name="LabAccountType" Text="Minecraft 账户" FontSize="11" Foreground="{DynamicResource BrushText3}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
-                                            <Path x:Name="PathAccountArrow" Grid.Column="2" Data="M1,1 L4.5,4.5 L8,1" Stroke="{DynamicResource BrushText3}" StrokeThickness="1.5"
-                                                  Width="10" Height="6" Stretch="Uniform" VerticalAlignment="Center" HorizontalAlignment="Right"
-                                                  RenderTransformOrigin="0.5,0.5">
-                                                <Path.RenderTransform>
-                                                    <RotateTransform x:Name="AccountArrowRotate" />
-                                                </Path.RenderTransform>
-                                            </Path>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <local:MyIconButton x:Name="BtnSkinEdit" Height="24" Width="24" LogoScale="0.9" Visibility="Collapsed" ToolTip="更换皮肤与披风" />
+                                                <Path x:Name="PathAccountArrow" Data="M1,1 L4.5,4.5 L8,1" Stroke="{DynamicResource BrushText3}" StrokeThickness="1.5"
+                                                      Width="10" Height="6" Stretch="Uniform" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                                      Margin="4,0,0,0" RenderTransformOrigin="0.5,0.5">
+                                                    <Path.RenderTransform>
+                                                        <RotateTransform x:Name="AccountArrowRotate" />
+                                                    </Path.RenderTransform>
+                                                </Path>
+                                            </StackPanel>
                                         </Grid>
                                     </Button>
 

@@ -188,25 +188,25 @@ Public Class PageSpeedLeft
                     FrmSpeedRight.PanMain.Children.Insert(0, Card)
                     RightCards.Add(Loader.Name, Card)
                     Logger.Info($"新建任务管理卡片：{Loader.Name}")
-                    '添加取消按钮
-                    Dim Cancel As New MyIconButton With {.Name = "BtnCancel", .Logo = "F1 M2,0 L0,2 8,10 0,18 2,20 10,12 18,20 20,18 12,10 20,2 18,0 10,8 2,0Z", .Height = 20, .Margin = New Thickness(0, 10, 10, 0), .LogoScale = 1.1, .HorizontalAlignment = HorizontalAlignment.Right, .VerticalAlignment = VerticalAlignment.Top}
-                    Card.Children.Add(Cancel)
-                    AddHandler Cancel.Click,
-                    Sub(sender As MyIconButton, e As EventArgs)
-                        AniDispose(sender, False)
-                        AniDispose(Card, True, Sub() If FrmSpeedRight.PanMain.Children.Count = 0 AndAlso FrmMain.PageCurrent = FormMain.PageType.TaskManager Then FrmMain.PageBack())
-                        RightCards.Remove(Loader.Name)
-                        LoaderTaskbar.Remove(Loader)
-                        Logger.Info($"关闭任务管理卡片：{Loader.Name}，且移出任务列表")
-                        RunInThread(Sub() Loader.Cancel())
-                    End Sub
+                    '卡片右上角的操作区：暂停 / 重试 / 关闭 三颗键排成一行、右对齐。
+                    '以前是各自用 Margin(0,10,40,0)、(0,10,70,0) 硬凑位置，
+                    '既对不齐也看不出是一组；现在放进同一个横向容器里，间距由容器统一控制。
+                    Dim ActionBar As New StackPanel With {
+                        .Orientation = Orientation.Horizontal,
+                        .HorizontalAlignment = HorizontalAlignment.Right,
+                        .VerticalAlignment = VerticalAlignment.Top,
+                        .Margin = New Thickness(0, 6, 8, 0)
+                    }
+                    Card.Children.Add(ActionBar)
                     '暂停 / 继续（只有支持暂停的加载器才显示）
+                    '图标换成实心双竖条，和「继续」的实心三角是同一套风格；
+                    '以前用的是圆圈加横杠，跟旁边的关闭键太像，容易点错。
                     If Loader.CanPause Then
                         Dim BtnPause As New MyIconButton With {
-                            .Name = "BtnPause", .Logo = Logo.IconButtonStop, .Height = 20, .LogoScale = 0.85,
-                            .Margin = New Thickness(0, 10, 40, 0), .HorizontalAlignment = HorizontalAlignment.Right,
-                            .VerticalAlignment = VerticalAlignment.Top, .ToolTip = "暂停"}
-                        Card.Children.Add(BtnPause)
+                            .Name = "BtnPause", .Logo = Logo.IconPause, .Height = 26, .Width = 26, .LogoScale = 0.8,
+                            .Margin = New Thickness(0, 0, 2, 0), .Theme = MyIconButton.Themes.Color,
+                            .ToolTip = "暂停"}
+                        ActionBar.Children.Add(BtnPause)
                         PauseButtons(Loader.Name) = BtnPause
                         AddHandler BtnPause.Click,
                         Sub(sender As MyIconButton, e As EventArgs)
@@ -215,15 +215,30 @@ Public Class PageSpeedLeft
                     End If
                     '重试（只在失败时显示）：只补失败的文件，不整包重来
                     Dim BtnRetry As New MyIconButton With {
-                        .Name = "BtnRetry", .Logo = Logo.IconButtonReset, .Height = 20, .LogoScale = 0.85,
-                        .Margin = New Thickness(0, 10, 70, 0), .HorizontalAlignment = HorizontalAlignment.Right,
-                        .VerticalAlignment = VerticalAlignment.Top, .ToolTip = "重试（只补失败的文件）",
+                        .Name = "BtnRetry", .Logo = Logo.IconButtonReset, .Height = 26, .Width = 26, .LogoScale = 0.8,
+                        .Margin = New Thickness(0, 0, 2, 0), .Theme = MyIconButton.Themes.Color,
+                        .ToolTip = "重试（只补失败的文件）",
                         .Visibility = Visibility.Collapsed}
-                    Card.Children.Add(BtnRetry)
+                    ActionBar.Children.Add(BtnRetry)
                     RetryButtons(Loader.Name) = BtnRetry
                     AddHandler BtnRetry.Click,
                     Sub(sender As MyIconButton, e As EventArgs)
                         RetryTask(Loader)
+                    End Sub
+                    '关闭：用红色主题，和暂停拉开差别
+                    Dim Cancel As New MyIconButton With {
+                        .Name = "BtnCancel", .Logo = "F1 M2,0 L0,2.5 7.5,10 0,17.5 2.5,20 10,12.5 17.5,20 20,17.5 12.5,10 20,2.5 17.5,0 10,7.5 2.5,0Z",
+                        .Height = 26, .Width = 26, .LogoScale = 0.75, .Theme = MyIconButton.Themes.Red,
+                        .ToolTip = "关闭"}
+                    ActionBar.Children.Add(Cancel)
+                    AddHandler Cancel.Click,
+                    Sub(sender As MyIconButton, e As EventArgs)
+                        AniDispose(sender, False)
+                        AniDispose(Card, True, Sub() If FrmSpeedRight.PanMain.Children.Count = 0 AndAlso FrmMain.PageCurrent = FormMain.PageType.TaskManager Then FrmMain.PageBack())
+                        RightCards.Remove(Loader.Name)
+                        LoaderTaskbar.Remove(Loader)
+                        Logger.Info($"关闭任务管理卡片：{Loader.Name}，且移出任务列表")
+                        RunInThread(Sub() Loader.Cancel())
                     End Sub
                     '如果已经失败，再刷新一次，修改成失败的控件
                     If Loader.State = LoadState.Failed Then
@@ -255,15 +270,21 @@ Public Class PageSpeedLeft
     ''' <summary>刷新任务卡片上的暂停 / 重试按钮状态。</summary>
     Private Sub UpdateTaskButtons(Loader As LoaderBase)
         Try
+            '暂停状态直接写在卡片标题上：只换个图标太小，用户很难一眼看出这个任务是停着的
+            Dim Card As MyCard = Nothing
+            If RightCards.TryGetValue(Loader.Name, Card) AndAlso Card IsNot Nothing Then
+                Card.Title = If(Loader.IsPaused, Loader.Name & "（已暂停）", Loader.Name)
+            End If
             Dim Pause As MyIconButton = Nothing
             If PauseButtons.TryGetValue(Loader.Name, Pause) AndAlso Pause IsNot Nothing Then
                 If Loader.IsPaused Then
                     Pause.Logo = Logo.IconPlay
                     Pause.ToolTip = "继续"
                 Else
-                    Pause.Logo = Logo.IconButtonStop
+                    Pause.Logo = Logo.IconPause
                     Pause.ToolTip = "暂停"
                 End If
+                '任务跑完了就没有暂停的意义，隐藏掉免得占位
                 Pause.Visibility = If(Loader.CanPause, Visibility.Visible, Visibility.Collapsed)
             End If
             Dim Retry As MyIconButton = Nothing

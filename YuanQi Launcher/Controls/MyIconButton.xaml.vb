@@ -10,6 +10,8 @@ Public Class MyIconButton
     Public Uuid As Integer = GetUuid()
     Public Property Logo As String
         Get
+            '还没设过图标时 Path.Data 是 Nothing，直接 .ToString 会抛空引用（调用方读一次就把整个 try 块废掉）
+            If Path Is Nothing OrElse Path.Data Is Nothing Then Return ""
             Return Path.Data.ToString
         End Get
         Set(value As String)
@@ -65,6 +67,9 @@ Public Class MyIconButton
         If Not CanClick Then Return
         IsMouseDown = True
         Focus()
+        '把自己按下的这一下吃掉：图标键可能嵌在别的按钮里（主页账户胶囊），
+        '不拦的话外层 ButtonBase 会把鼠标捕获走，本控件的 MouseUp 就收不到、Click 不触发
+        e.Handled = True
         '指向
         AniStart(AaScaleTransform(PanBack, 0.8 - CType(PanBack.RenderTransform, ScaleTransform).ScaleX, 400,, New AniEaseOutFluent(AniEasePower.Strong)), "MyIconButton Scale " & Uuid)
     End Sub

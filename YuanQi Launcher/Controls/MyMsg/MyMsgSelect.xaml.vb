@@ -32,6 +32,19 @@ Public Class MyMsgSelect
                 Else
                     CType(Selection, MyRadioBox).MinHeight = 24
                 End If
+                '传进来时就已经勾好了某一项（比如拖入导入时按识别结果预选）：
+                '确认键一开始就该是能点的，返回值也要算这一项，不能逼着用户再点一下
+                If TypeOf Selection Is MyListItem Then
+                    If CType(Selection, MyListItem).Checked Then
+                        Btn1.IsEnabled = True
+                        SelectedIndex = PanSelection.Children.IndexOf(Selection)
+                    End If
+                ElseIf TypeOf Selection Is MyRadioBox Then
+                    If CType(Selection, MyRadioBox).Checked Then
+                        Btn1.IsEnabled = True
+                        SelectedIndex = PanSelection.Children.IndexOf(Selection)
+                    End If
+                End If
             Next
 
         Catch ex As Exception

@@ -207,7 +207,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="渐变" Style="{StaticResource CardTitle}" />
-                                <TextBlock x:Name="LabGradientHint" Grid.Row="0" Grid.Column="1" Text="逐字插值为 §x 彩色码" Style="{StaticResource MutedText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                <TextBlock x:Name="LabGradientHint" Grid.Row="0" Grid.Column="1" Text="选中文字则只作用于选区，未选中则作用于全文" Style="{StaticResource MutedText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                             </Grid>
                             <Grid>
                                 <Grid.ColumnDefinitions>
