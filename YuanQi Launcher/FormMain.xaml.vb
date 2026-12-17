@@ -21,6 +21,18 @@ Public Class FormMain
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
         '统计更新日志条目
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 430 Then 'Release 2.16.3.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "种子地图拖动、缩放、切换维度都更跟手，下界与末地不再卡顿，末地缩到很小也流畅"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "未加载区域过渡更柔和，和已加载区域之间不再有硬边与色块"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "地图按从中心向四周的顺序加载，缩小放大后结构图标立刻刷新，屏幕两侧也能看到"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "网格与史莱姆区块改为渐显渐隐，清晰度按钮用三根横条逐档点亮"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "修复刚创建 Minecraft 档案后登录，进正版服务器提示「登录失败：无效会话」的问题"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "跳转坐标面板再点一次即收起并带收起动画，第一人称与 3D 预览只能选一个"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "左下角同一按键的状态提示只保留一条，折叠导航栏时不再来回抽搐"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "添加离线账户时，玩家名含中文或符号会在输入框下方直接提示"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "打开启动器时鼠标不再短暂卡顿"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "更换披风页的缩略图改为居中，「无披风」的虚线框更清晰"))
+            End If
             If LastVersion < 429 Then 'Release 2.16.2.0
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "下载来源新增「模板 / 自定义」：模板里选国内或全球环境一步配好，自定义保留逐项设置，切回来会记住上次的组合"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "版本下载不再卡住或掉到十几 KB：修复了几处会让连接一直挂着的判断，慢连接现在会及时断开重连"))
@@ -214,6 +226,15 @@ Public Class FormMain
             '3：BUG+ IMP* FEAT-
             '2：BUG* IMP-
             '1：BUG-
+            If LastVersion < 431 Then 'Snapshot 2.16.3.0
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "种子地图更跟手，下界与末地不再卡顿，未加载区域过渡柔和"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "地图从中心向四周加载，结构图标缩小后也立刻刷新、两侧可见"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "网格与史莱姆区块渐显渐隐，清晰度改为横条点亮"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "修复刚建档案后登录进正版服务器提示无效会话"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "跳转面板再点即收起，第一人称与 3D 预览互斥，通知按按键合并"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "离线账户名含中文时输入框下方直接提示，打开启动器鼠标不再卡"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "更换披风页缩略图居中，无披风虚线框更清楚"))
+            End If
             If LastVersion < 430 Then 'Snapshot 2.16.2.0
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "下载来源可选模板或自定义，模板选国内或全球环境即可一步配好"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "版本下载不再卡住或掉到十几 KB，加载器支持库也明显变快"))
@@ -921,7 +942,11 @@ Public Class FormMain
     Private Sub FormMain_Loaded(sender As Object, e As RoutedEventArgs) Handles Me.Loaded
         ApplicationStartTick = GetTimeMs()
         Handle = New WindowInteropHelper(Me).Handle
-        InstallMouseHook()
+        '低层鼠标钩子（侧键）延后到启动结束后再装：WH_MOUSE_LL 的回调是跑在本进程 UI 线程上的，
+        '而 Windows 会把每一次鼠标移动都交给钩子并等它返回（超时就当这个程序卡住）。
+        '启动过程中 UI 线程本来就有首帧布局、主页构建各几百毫秒的同步阻塞，钩子一旦在这个窗口里装上，
+        '鼠标指针就会跟着一顿一顿。等界面稳定再装，侧键只是晚一两秒可用。
+        ScheduleMouseHookInstall()
         FixMinimizeBeep()
         '读取设置（HiddenRefresh/BackgroundRefresh 依赖主页控件，移至主页构建完成后执行）
         UpdateBackgroundAndTitleBar()
@@ -3096,11 +3121,24 @@ Public Class FormMain
             'RefreshPopupAnchor 发现几何变了会再调一次。
             If PanForm.ActualWidth < 200 OrElse PanForm.ActualHeight < 240 Then Return
             P.PlacementTarget = PanForm
-            P.HorizontalOffset = X
-            P.VerticalOffset = Y
-            '强制 Popup 重算一次位置（相对定位，跟着目标走，不需要任何屏幕坐标换算）
-            P.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
-            P.Placement = System.Windows.Controls.Primitives.PlacementMode.Relative
+            '定位模式只切一次，之后一直保持相对定位。
+            '以前每次定位都用「先切 Bottom 再切回 Relative」来逼 WPF 重算位置，
+            '可 Bottom 的偏移量是从目标底边算的（放不下还会被 WPF 翻到目标上方），
+            '拿 Relative 的「距顶边 Y」去填它，弹窗每帧都要先被甩到窗口上方再落回来；
+            '导航栏动画会逐帧调用这里，于是整个动画过程都在上下抽。
+            If P.Placement <> System.Windows.Controls.Primitives.PlacementMode.Relative Then
+                P.Placement = System.Windows.Controls.Primitives.PlacementMode.Relative
+            End If
+            If Math.Abs(P.HorizontalOffset - X) < 0.01 AndAlso Math.Abs(P.VerticalOffset - Y) < 0.01 Then
+                '偏移量没变，WPF 认为不用动；但目标窗口可能刚被拖动 / 缩放（LocationChanged 走这条），
+                '用亚像素级的抖动逼它重算一次位置，肉眼看不出来，也不会跳到别的地方。
+                P.HorizontalOffset = X + 0.5
+                P.HorizontalOffset = X
+            Else
+                '偏移量真的变了（导航栏展开 / 收起逐帧跟随）：直接写新值，Popup 会自己重算
+                P.HorizontalOffset = X
+                P.VerticalOffset = Y
+            End If
         Catch
             '定位失败就保持原位置，不要把异常冒到布局回调里
         End Try
@@ -4747,6 +4785,38 @@ Public Class FormMain
             MouseHookId = SetWindowsHookEx(WH_MOUSE_LL, MouseHookProc, Marshal.GetHINSTANCE(GetType(FormMain).Module), 0)
         Catch ex As Exception
             Logger.Warn(ex, "安装鼠标侧键钩子失败")
+        End Try
+    End Sub
+
+    ''' <summary>延后安装钩子用的轮询计时器（装好后即释放）。</summary>
+    Private _MouseHookWait As Windows.Threading.DispatcherTimer = Nothing
+
+    ''' <summary>
+    ''' 把低层鼠标钩子推迟到启动真正结束之后安装。
+    ''' <para/>
+    ''' 原因：低层鼠标钩子的回调在安装它的线程上执行，而 Windows 在回调返回前会一直等
+    ''' （等不到就按超时处理）。启动过程中 UI 线程有首帧布局（数百毫秒）和主页构建（约 1 秒）
+    ''' 两段同步阻塞，钩子落在这段里就会让鼠标指针跟着一起顿。
+    ''' 判定标准：启动动画放完、主页已构建、且至少过了 1.5 秒；最多等 10 秒兜底。
+    ''' </summary>
+    Private Sub ScheduleMouseHookInstall()
+        If MouseHookId <> IntPtr.Zero OrElse _MouseHookWait IsNot Nothing Then Return
+        Try
+            Dim Ticks As Integer = 0
+            _MouseHookWait = New Windows.Threading.DispatcherTimer With {.Interval = New TimeSpan(0, 0, 0, 0, 250)}
+            AddHandler _MouseHookWait.Tick,
+                Sub()
+                    Ticks += 1
+                    Dim Settled As Boolean = Ticks >= 6 AndAlso Not SplashIsActive AndAlso FrmLaunchLeft IsNot Nothing
+                    If Not Settled AndAlso Ticks < 40 Then Return
+                    _MouseHookWait.Stop()
+                    _MouseHookWait = Nothing
+                    InstallMouseHook()
+                End Sub
+            _MouseHookWait.Start()
+        Catch ex As Exception
+            '排不上就按老办法立刻装，侧键功能优先
+            InstallMouseHook()
         End Try
     End Sub
 

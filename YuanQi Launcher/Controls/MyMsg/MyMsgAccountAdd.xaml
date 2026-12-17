@@ -25,7 +25,13 @@
             <Rectangle x:Name="ShapeLine" Grid.Row="1" Height="2" Fill="{Binding Foreground, ElementName=LabTitle}" />
             <StackPanel Grid.Row="3" Margin="7,0,7,12" MinWidth="450">
                 <StackPanel x:Name="PanOffline">
-                    <my:MyTextBox x:Name="TextOfflineName" HintText="玩家名（仅英文、数字、下划线，至多 16 字符）" MaxLength="16" />
+                    <!-- 玩家名只允许英文、数字、下划线：曾经要等点「添加」才弹红色提示，
+                         现在把规则挂在控件自己的输入验证上，边输入边在框下面给结果 -->
+                    <my:MyTextBox x:Name="TextOfflineName" HintText="玩家名（仅英文、数字、下划线，至多 16 字符）" MaxLength="16">
+                        <my:MyTextBox.ValidateRules>
+                            <my:ValidateRegex Regex="^[0-9A-Za-z_]*$" ErrorDescription="不能包含文字、空格或符号，只能用英文、数字和下划线" />
+                        </my:MyTextBox.ValidateRules>
+                    </my:MyTextBox>
                 </StackPanel>
                 <StackPanel x:Name="PanNide">
                     <my:MyTextBox x:Name="TextNideServer" HintText="服务器 ID" />

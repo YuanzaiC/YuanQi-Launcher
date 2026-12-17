@@ -41,6 +41,18 @@ Public Class MyLoading
         End Set
     End Property
 
+    ''' <summary>是否显示下方文字。只把加载动画当图标用时可以关掉，控件高度就只剩动画本身。</summary>
+    Private _ShowText As Boolean = True
+    Public Property ShowText As Boolean
+        Get
+            Return _ShowText
+        End Get
+        Set(value As Boolean)
+            _ShowText = value
+            If LabText IsNot Nothing Then LabText.Visibility = If(value, Visibility.Visible, Visibility.Collapsed)
+        End Set
+    End Property
+
     Private _Text As String = "加载中"
     Public Property Text As String
         Get
@@ -186,9 +198,9 @@ Public Class MyLoading
             AaCode(
             Sub()
                 PathLeft.Opacity = 1
-                PathLeft.Margin = New Thickness(7, 41, 0, 0)
+                PathLeft.Margin = New Thickness(7, 48, 0, 0)
                 PathRight.Opacity = 1
-                PathRight.Margin = New Thickness(14, 41, 0, 0)
+                PathRight.Margin = New Thickness(14, 48, 0, 0)
                 ErrorAnimationWaiting = False
             End Sub),
             AaOpacity(PathLeft, -1, 100, 50),

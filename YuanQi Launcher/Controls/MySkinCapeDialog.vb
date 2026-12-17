@@ -107,6 +107,7 @@ Public Class MySkinCapeDialog
     Private _TabP As Double = 0
     Private _Busy As Boolean
     Private _Capes As New List(Of ModSkinApi.CapeInfo)
+    Private _CapeHoverSeq As Integer
     Private _ProfileJson As String = ""
     Private _SkinUrl As String = ""
     Private _Slim As Boolean = False
@@ -558,7 +559,7 @@ Public Class MySkinCapeDialog
     End Sub
 
     Private Function BuildCapeRow(Id As String, Name As String, Info As String, Url As String, Active As Boolean) As FrameworkElement
-        '「无披风」那一项没有缩略图：连占位的空框也不要画，只留出同样的缩进让文字对齐
+        '占位缩进与缩略图同宽，统一在列内水平居中，和下方披风缩略图对齐
         Dim HasThumb As Boolean = Not String.IsNullOrWhiteSpace(Url)
         Dim Row As New Grid With {.Height = 52, .Margin = New Thickness(0, 0, 0, 2), .Background = Brushes.Transparent}
         Row.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(46, GridUnitType.Pixel)})
@@ -572,7 +573,7 @@ Public Class MySkinCapeDialog
                 .Height = 38,
                 .CornerRadius = New CornerRadius(4),
                 .Background = New SolidColorBrush(Color.FromArgb(&H14, &H88, &H88, &H88)),
-                .HorizontalAlignment = HorizontalAlignment.Left,
+                .HorizontalAlignment = HorizontalAlignment.Center,
                 .VerticalAlignment = VerticalAlignment.Center,
                 .ClipToBounds = True
             }
@@ -583,16 +584,16 @@ Public Class MySkinCapeDialog
             Grid.SetColumn(Thumb, 0)
             Row.Children.Add(Thumb)
         Else
-            '「无披风」没有图：画个虚线空框占住位置，和下面的缩略图对齐
+            '「无披风」没有图：画个虚线空框占住位置，居中对齐下面的缩略图
             Dim Placeholder As New Rectangle With {
                 .Width = 24,
                 .Height = 38,
-                .Stroke = FindResource("BrushBorder"),
-                .StrokeThickness = 1,
+                .Stroke = FindResource("BrushText3"),
+                .StrokeThickness = 1.2,
                 .StrokeDashArray = New DoubleCollection({2, 2}),
                 .RadiusX = 4,
                 .RadiusY = 4,
-                .HorizontalAlignment = HorizontalAlignment.Left,
+                .HorizontalAlignment = HorizontalAlignment.Center,
                 .VerticalAlignment = VerticalAlignment.Center,
                 .IsHitTestVisible = False
             }
@@ -642,8 +643,15 @@ Public Class MySkinCapeDialog
         Dim Layer As New Grid
         Layer.Children.Add(Highlight)
         Layer.Children.Add(Row)
-        AddHandler Layer.MouseEnter, Sub() AniStart(AaOpacity(Highlight, 1 - Highlight.Opacity, 120), "CapeRowHover " & Uuid)
-        AddHandler Layer.MouseLeave, Sub() AniStart(AaOpacity(Highlight, -Highlight.Opacity, 160), "CapeRowHover " & Uuid)
+        '当前使用的那一行常亮，不参与悬浮淡入淡出；否则鼠标移走后会把选中底色也一起淡掉
+        If Not Active Then
+            '每行各用各的动画名：以前所有行共用账户 Uuid，划到下一行时会把上一行的淡出动画顶掉，
+            '上一行就卡在半亮或彻底不消失
+            _CapeHoverSeq += 1
+            Dim HoverKey As String = "CapeRowHover " & _CapeHoverSeq
+            AddHandler Layer.MouseEnter, Sub() AniStart(AaOpacity(Highlight, 1 - Highlight.Opacity, 120), HoverKey)
+            AddHandler Layer.MouseLeave, Sub() AniStart(AaOpacity(Highlight, -Highlight.Opacity, 160), HoverKey)
+        End If
         AddHandler Layer.MouseLeftButtonUp, Sub(sender As Object, e As MouseButtonEventArgs)
                                                 If Active Then Return
                                                 ApplyCape(Id)

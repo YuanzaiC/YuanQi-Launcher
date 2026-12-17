@@ -522,22 +522,33 @@ NextInner:
         Data.Progress = 0.05
         '检查是否已经登录完成
         Dim ExpiresAt = Settings.Get(Of Long)("CacheMsV2Expires")
+        Dim CachedAccess As String = Settings.Get(Of String)("CacheMsV2Access")
+        Dim CachedUuid As String = Settings.Get(Of String)("CacheMsV2Uuid")
+        '令牌没过期还不够，还得是绑定了玩家档案的令牌：档案刚创建那会儿签发的令牌里没有档案信息，
+        '调 profile 接口一切正常，但拿它进正版验证服务器会被 Mojang 拒绝，游戏里显示「登录失败：无效会话」
+        Dim GlobalTokenBinding As MsTokenBinding = MsTokenCache.GetTokenBinding(CachedAccess, CachedUuid)
+        '刚重签过还处于冷却期时，就算没绑定也先用着：否则会「重签 → 仍未绑定 → 重新加载 → 再重签」死循环并撞 429
+        Dim GlobalAllowUse As Boolean = GlobalTokenBinding <> MsTokenBinding.Missing OrElse MsTokenCache.IsInRemintCooldown(CachedUuid)
         If Not Data.IsForceRestarting AndAlso '不要求强行重启
            ExpiresAt > 0 AndAlso ExpiresAt > ToUnixTimestampUtc(Date.UtcNow) AndAlso 'AccessToken 尚未过期
-           Input.UserName = Settings.Get(Of String)("CacheMsV2Name") Then
+           Input.UserName = Settings.Get(Of String)("CacheMsV2Name") AndAlso
+           GlobalAllowUse Then
             Data.Output = New McLoginResult With {
                 .Name = Input.UserName, .Type = "Microsoft",
-                .AccessToken = Settings.Get(Of String)("CacheMsV2Access"),
-                .Uuid = Settings.Get(Of String)("CacheMsV2Uuid"),
-                .ClientToken = Settings.Get(Of String)("CacheMsV2Uuid"),
+                .AccessToken = CachedAccess,
+                .Uuid = CachedUuid,
+                .ClientToken = CachedUuid,
                 .ProfileJson = Settings.Get(Of String)("CacheMsV2ProfileJson")
             }
             McLaunchLog("无需登录，AccessToken 尚未过期")
+            If GlobalTokenBinding = MsTokenBinding.Missing Then
+                McLaunchLog("注意：这份令牌里没有玩家档案信息（刚重签过，Mojang 尚未同步），本次先继续使用")
+            End If
             SaveMsAccount(Input.UserName, Settings.Get(Of String)("CacheMsV2OAuthRefresh"))
             '顺手补一份「按账户」的令牌缓存：以前这里不写，于是全局缓存一过期、
             '或者用户切到别的账户再切回来，就得整条链重走一遍（六次跨境请求）。
-            MsTokenCache.SaveToken(Input.UserName, Settings.Get(Of String)("CacheMsV2Access"),
-                                   ExpiresAt, Settings.Get(Of String)("CacheMsV2Uuid"),
+            MsTokenCache.SaveToken(Input.UserName, CachedAccess,
+                                   ExpiresAt, CachedUuid,
                                    Settings.Get(Of String)("CacheMsV2ProfileJson"), True)
             RegisterMsAccount(Input.UserName, Settings.Get(Of String)("CacheMsV2OAuthRefresh"))
             GoTo SkipLogin
@@ -545,7 +556,10 @@ NextInner:
         '按账户的令牌缓存：切换账户时走这条，只要令牌还没过期就直接复用，
         '一次网络请求都不发（以前每次切换都要重走六次串行请求，好几秒的干等）
         Dim CachedToken = MsTokenCache.TryGetToken(Input.UserName)
-        If MsTokenCache.IsTokenUsable(CachedToken) AndAlso Not String.IsNullOrWhiteSpace(CachedToken.Uuid) Then
+        Dim CachedTokenBinding As MsTokenBinding = If(CachedToken Is Nothing, MsTokenBinding.Missing, MsTokenCache.GetTokenBinding(CachedToken.AccessToken, CachedToken.Uuid))
+        Dim CachedAllowUse As Boolean = MsTokenCache.IsTokenUsable(CachedToken) AndAlso Not String.IsNullOrWhiteSpace(CachedToken.Uuid) AndAlso
+                                        (CachedTokenBinding <> MsTokenBinding.Missing OrElse MsTokenCache.IsInRemintCooldown(CachedToken.Uuid))
+        If CachedAllowUse Then
             McLaunchLog("无需登录，直接复用该账户缓存的 AccessToken")
             ExpiresAt = CachedToken.ExpiresAt
             '档案 JSON 缺了就用全局缓存顶上：启动参数要靠它拼，缺了会启动失败
@@ -563,6 +577,17 @@ NextInner:
                 .ProfileJson = CachedProfile}
             RegisterMsAccount(Input.UserName, Settings.Get(Of String)("CacheMsV2OAuthRefresh"))
             GoTo SkipLogin
+        End If
+        '两条缓存都没用上：如果原因是令牌没绑定档案，记下日志并开始重签冷却（过期/没登录不算）
+        Dim NowUnix As Long = ToUnixTimestampUtc(Date.UtcNow)
+        If Not Data.IsForceRestarting AndAlso GlobalTokenBinding = MsTokenBinding.Missing AndAlso
+           ExpiresAt > NowUnix AndAlso Input.UserName = Settings.Get(Of String)("CacheMsV2Name") AndAlso Not GlobalAllowUse Then
+            McLaunchLog("缓存的 AccessToken 没有绑定玩家档案，忽略这份缓存并重新签发")
+            MsTokenCache.MarkRemint(CachedUuid)
+        ElseIf CachedToken IsNot Nothing AndAlso CachedTokenBinding = MsTokenBinding.Missing AndAlso
+               MsTokenCache.IsTokenUsable(CachedToken) AndAlso Not CachedAllowUse Then
+            McLaunchLog("该账户缓存的 AccessToken 没有绑定玩家档案，重新签发")
+            MsTokenCache.MarkRemint(CachedToken.Uuid)
         End If
         '尝试登录
         Dim OAuthTokens As (OAuthAccessToken As String, OAuthRefreshToken As String)
@@ -598,6 +623,15 @@ Relogin:
         'GetAwaiter().GetResult() 抛的是原始异常（不是 AggregateException），与原来串行的行为一致
         Dim Result = ProfileTask.GetAwaiter().GetResult()
         Data.Progress = 0.98
+        '刚签发的令牌也要确认绑定了玩家档案：档案刚创建时 Mojang 可能还没把档案写进令牌，
+        '这种令牌调 profile 接口正常，但进正版验证服务器会被拒绝（游戏里显示「登录失败：无效会话」）。
+        '不拦着登录，只提醒一下；下次启动会自动重新签发，等 Mojang 同步好就好了
+        If MsTokenCache.GetTokenBinding(LoginResult.AccessToken, Result.UUID) = MsTokenBinding.Missing Then
+            McLaunchLog("警告：新签发的 AccessToken 没有绑定玩家档案，档案可能刚创建，Mojang 还没有同步到登录令牌里")
+            Hint("这个账号的 Minecraft 档案可能刚创建，登录信息还没带上档案，进正版服务器会提示无效会话；等一两分钟后重启启动器再试", HintType.Blue)
+        Else
+            MsTokenCache.ClearRemintCooldown()
+        End If
         '输出登录结果
         Settings.Set("CacheMsV2OAuthRefresh", OAuthRefreshToken)
         ApplyMsLoginResult(Result.UserName, LoginResult.AccessToken, LoginResult.ExpiresAt, Result.UUID, Result.ProfileJson)

@@ -94,6 +94,10 @@ Public Module ModuleSeedMap
     <DllImport(DllName, CallingConvention:=CallingConvention.Cdecl)>
     Private Function cb_ctx_sample_grid(ctx As IntPtr, scale As Integer, x As Integer, z As Integer, w As Integer, h As Integer, step4 As Integer, y As Integer, <Out> ids As Integer()) As Integer
     End Function
+    ''' <summary>整片群系（与 cb_gen_area 等价，但用自己的上下文，可多线程并行）。</summary>
+    <DllImport(DllName, CallingConvention:=CallingConvention.Cdecl)>
+    Private Function cb_ctx_gen_area(ctx As IntPtr, scale As Integer, x As Integer, z As Integer, sx As Integer, sz As Integer, y As Integer, <Out> ids As Integer()) As Integer
+    End Function
     <DllImport(DllName, CallingConvention:=CallingConvention.Cdecl)>
     Private Function cb_ctx_find_structures(ctx As IntPtr, stype As Integer, mc As Integer, seed As ULong,
                                             minX As Integer, minZ As Integer, maxX As Integer, maxZ As Integer,
@@ -272,6 +276,8 @@ Public Module ModuleSeedMap
     ''' 末地群系网格：一次算一整片。
     ''' <para/>cubiomes 的单点接口（getBiomeAt）每采一格都要重建一张 27×27 的高度场，
     ''' 一张 64×64 瓦片要 0.1 秒；genBiomes 整片算同样的网格只要 1~4 毫秒，结果完全一致。
+    ''' <para/>整片接口以前只有默认上下文版本（必须串行），末地因此把六个采样线程全堵在一个锁上；
+    ''' 现在有 cb_ctx_gen_area，各线程用自己的上下文，末地也能真正并行。
     ''' </summary>
     Public Function SampleBiomeGridEnd(Seed As Long, Version As Integer,
                                        OriginX4 As Integer, OriginZ4 As Integer,
@@ -285,18 +291,25 @@ Public Module ModuleSeedMap
         Dim Oz As Integer = CInt(Math.Floor(OriginZ4 / CDbl(SubScale)))
         Dim Stride As Integer = Math.Max(1, StepVal \ SubScale)
         Dim Dw As Integer = (Cells - 1) * Stride + 1
-        SyncLock NativeLock
-            cb_setup(Version, 1, ToUnsignedSeed(Seed))
-            Dim Dense(Dw * Dw - 1) As Integer
-            Dim Code As Integer = cb_gen_area(S, Ox, Oz, Dw, Dw, 16, Dense)
-            If Code <> 0 Then Throw New Exception($"cubiomes 末地群系采样失败（代码 {Code}）")
-            For j As Integer = 0 To Cells - 1
-                Dim Row As Integer = j * Stride
-                For i As Integer = 0 To Cells - 1
-                    Ids(j * Cells + i) = Dense(Row * Dw + i * Stride)
-                Next
+        Dim Dense(Dw * Dw - 1) As Integer
+        Dim Code As Integer
+        If HasCtxApi Then
+            Dim C = Ctx()
+            cb_ctx_setup(C, Version, 1, ToUnsignedSeed(Seed))
+            Code = cb_ctx_gen_area(C, S, Ox, Oz, Dw, Dw, 16, Dense)
+        Else
+            SyncLock NativeLock
+                cb_setup(Version, 1, ToUnsignedSeed(Seed))
+                Code = cb_gen_area(S, Ox, Oz, Dw, Dw, 16, Dense)
+            End SyncLock
+        End If
+        If Code <> 0 Then Throw New Exception($"cubiomes 末地群系采样失败（代码 {Code}）")
+        For j As Integer = 0 To Cells - 1
+            Dim Row As Integer = j * Stride
+            For i As Integer = 0 To Cells - 1
+                Ids(j * Cells + i) = Dense(Row * Dw + i * Stride)
             Next
-        End SyncLock
+        Next
         Return Ids
     End Function
 
@@ -388,14 +401,15 @@ Public Module ModuleSeedMap
                 Next
             End If
         ElseIf St >= 0 Then
-            Dim Sx(255) As Integer, Sz(255) As Integer
+            '上限 1024：以前是 256，缩小时扫描范围一大就截断，后半屏的结构直接没有
+            Dim Sx(1023) As Integer, Sz(1023) As Integer
             Dim N As Integer
             If UseCtx Then
-                N = cb_ctx_find_structures(C, St, Version, Sd, MinX, MinZ, MaxX, MaxZ, Sx, Sz, 256)
+                N = cb_ctx_find_structures(C, St, Version, Sd, MinX, MinZ, MaxX, MaxZ, Sx, Sz, 1024)
             Else
-                N = cb_find_structures(St, Version, Sd, MinX, MinZ, MaxX, MaxZ, Sx, Sz, 256)
+                N = cb_find_structures(St, Version, Sd, MinX, MinZ, MaxX, MaxZ, Sx, Sz, 1024)
             End If
-            For i = 0 To Math.Min(N, 256) - 1
+            For i = 0 To Math.Min(N, 1024) - 1
                 List.Add(New Point(Sx(i), Sz(i)))
             Next
         End If

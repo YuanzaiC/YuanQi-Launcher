@@ -113,12 +113,10 @@
                 <!-- 3D 框选层（跟随鼠标的选框） -->
                 <Canvas x:Name="PanSelect3D" IsHitTestVisible="False" />
             </Canvas>
-            <!-- 坐标标尺：不随地图缩放，由代码按网格摆文字（阴影挂在整层上，避免每帧为每个文字各建一个 Effect） -->
-            <Canvas x:Name="PanRuler" IsHitTestVisible="False">
-                <Canvas.Effect>
-                    <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="0" Opacity="0.9" RenderingBias="Performance" />
-                </Canvas.Effect>
-            </Canvas></Grid>
+            <!-- 坐标标尺：不随地图缩放，由代码按网格摆文字。
+                 阴影不再挂在整层上：整层 Effect 会把"整个视口"当成一块位图去模糊，
+                 软件渲染下拖一下就要重算一遍全屏模糊。改成每个数字自带一份偏移的暗色副本。 -->
+            <Canvas x:Name="PanRuler" IsHitTestVisible="False" /></Grid>
         </Border>
 
         <!-- 换种子 / 换维度时的"旧图"层：把切换前的画面按屏幕坐标复制一份垫在这里，
@@ -265,11 +263,17 @@
                           Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                           Stretch="Uniform" Width="17" Height="17" />
                 </Button>
-                <!-- ⑧ 精度：精细 4 方块 / 采样 ↔ 标准 8 方块 / 采样 -->
-                <Button x:Name="BtnDetail" Style="{StaticResource ToolBtn}" Margin="0,3,0,0" ToolTip="精度：高（缩小时更晚变糊，加载更慢）/ 低（更早变糊，拖动更流畅）">
-                    <Path Data="M3,5 h18 v2 h-18 Z M6,10 h12 v2 h-12 Z M9,15 h6 v2 h-6 Z"
-                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                          Stretch="Uniform" Width="17" Height="17" />
+                <!-- ⑧ 精度：低 / 中 / 高（三根横条，档位越高亮起的条数越多） -->
+                <Button x:Name="BtnDetail" Style="{StaticResource ToolBtn}" Margin="0,3,0,0" ToolTip="精度：低 / 中 / 高（档位越高，缩小时越晚变糊，加载也越慢）">
+                    <!-- 三条横条分开画，才能逐条上色；颜色由 RefreshDetailBars 按档位刷 -->
+                    <StackPanel x:Name="PanDetailBars" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Rectangle x:Name="RectDetailBar1" Width="17" Height="2" RadiusX="1" RadiusY="1"
+                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        <Rectangle x:Name="RectDetailBar2" Width="11.5" Height="2" Margin="0,2.6,0,0" RadiusX="1" RadiusY="1"
+                                   HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        <Rectangle x:Name="RectDetailBar3" Width="6" Height="2" Margin="0,2.6,0,0" RadiusX="1" RadiusY="1"
+                                   HorizontalAlignment="Center" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                    </StackPanel>
                 </Button>
                 <!-- ⑨ 3D 预览：框选区域后查看立体地形 -->
                 <Button x:Name="BtnTool3D" Style="{StaticResource ToolBtn}" Margin="0,3,0,0" ToolTip="3D 预览：框选区域后查看立体地形">
@@ -476,7 +480,7 @@
         </Border>
 
         <!-- ==================== 跳转到坐标 ==================== -->
-        <Popup x:Name="PopPanTo" AllowsTransparency="True" StaysOpen="False" Placement="Right"
+        <Popup x:Name="PopPanTo" AllowsTransparency="True" StaysOpen="True" Placement="Right"
                PlacementTarget="{Binding ElementName=BtnPanTo}" HorizontalOffset="10" VerticalOffset="0" IsOpen="False">
             <Border x:Name="PanPanToCard" Background="{DynamicResource BrushSurface}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
                     CornerRadius="10" Padding="12" MinWidth="228">

@@ -131,23 +131,31 @@
     End Function
     Public Shared Function GetRandomHint() As String
         Static Rnd As New Random
-        Select Case Rnd.Next(0, 8)
+        Select Case Rnd.Next(0, 12)
             Case 0
-                Return "把启动器目录加入杀毒软件白名单，可以避免很多莫名其妙的问题。"
+                Return "把启动器目录加入杀毒软件的白名单，可以减少游戏文件被误删或启动失败的情况。"
             Case 1
-                Return "正版账号与离线账号可以并存，登录时选择合适的账号类型即可。"
+                Return "正版、离线和第三方账户可以同时保存在启动器里，在启动页切换使用即可。"
             Case 2
-                Return "整合包安装前建议先在版本设置中修改内存大小，以获得更好体验。"
+                Return "内存不够时游戏容易卡顿甚至崩溃，可以在 设置 → 游戏 → 内存分配 里调整，也可以为单个版本单独设置。"
             Case 3
-                Return "如果下载速度过慢，可以在设置 → 启动器 → 下载 中更换下载源。"
+                Return "如果下载速度很慢，可以在 设置 → 下载 → 下载来源 里切换网络环境模板，或逐项调整各类文件的下载源。"
             Case 4
-                Return "Mod 加载器需要与对应 MC 版本匹配，安装前请先确认版本。"
+                Return "Mod 加载器需要与 Minecraft 版本匹配，安装前请先确认版本。"
             Case 5
-                Return "游戏崩溃与启动器崩溃是两回事，遇到问题先查看日志定位原因。"
+                Return "游戏崩溃与启动器出错是两回事，遇到问题可以先在 工具箱 → 更多 里打开日志文件夹查看原因。"
             Case 6
-                Return "自定义主页可以自由排版，打造属于你自己的启动器首页。"
+                Return "顶部的「种子」页可以查看种子的群系、结构与史莱姆区块，支持主世界、下界和末地。"
+            Case 7
+                Return "不同版本的 Mod 和存档容易互相干扰，可以在 设置 → 游戏 → 默认版本隔离 里统一设置隔离方式。"
+            Case 8
+                Return "在 设置 → 通用 → 缓存 里可以查看并清理缓存占用，不会影响存档和游戏文件。"
+            Case 9
+                Return "第一次使用可以跟着引导熟悉功能，之后也可以在 设置 → 通用 → 设置与体检 里重新查看引导或做一次环境体检。"
+            Case 10
+                Return "工具箱里还有彩色文字、矿石分布、指令查询、炼药查询和游戏统计等小工具，需要时可以直接打开。"
             Case Else
-                Return "缘启 (YuanQi Launcher) 基于 PCL 开源版本二次创作，感谢原作者龙腾猫跃。"
+                Return "缘启基于龙腾猫跃的 PCL 开源版本二次创作，感谢原作者与所有贡献者的付出。"
         End Select
     End Function
     Public Shared Function GetRandomPresetHint() As String

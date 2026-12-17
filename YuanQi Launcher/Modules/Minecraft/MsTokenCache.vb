@@ -1,5 +1,15 @@
 Imports Newtonsoft.Json.Linq
 
+''' <summary>Minecraft AccessToken 里有没有绑定玩家档案。</summary>
+Public Enum MsTokenBinding
+    ''' <summary>看不出是不是 JWT 或解析失败，按以前的方式只看到期时间。</summary>
+    Unknown = 0
+    ''' <summary>令牌有效，但没有绑定这个玩家档案；拿它加入正版验证服务器会被 Mojang 以「Profile not found」拒绝，游戏里就是「无效会话」。</summary>
+    Missing = 1
+    ''' <summary>令牌已经绑定了这个玩家档案。</summary>
+    Bound = 2
+End Enum
+
 ''' <summary>
 ''' 按账户缓存微软登录拿到的 Minecraft AccessToken（账户名 → 令牌）。
 ''' <para/>没有这份缓存时，每次切换正版账户都要重新走一遍完整链路：
@@ -54,6 +64,103 @@ Public Module MsTokenCache
     Public Function IsTokenUsable(E As TokenEntry, Optional MinSeconds As Integer = SafeMarginSeconds) As Boolean
         If E Is Nothing OrElse String.IsNullOrWhiteSpace(E.AccessToken) Then Return False
         Return E.ExpiresAt - GetUnixTimestampUtc() > MinSeconds
+    End Function
+
+    ''' <summary>
+    ''' 检查 Minecraft AccessToken 是否已经绑定了玩家档案。
+    ''' <para/>Mojang 签发的 AccessToken 是 JWT，正常的令牌里带一个 <c>"profiles": {"mc": "玩家 UUID"}</c> 声明，
+    ''' 服务器 join、Realms、好友列表都靠它认玩家。如果是刚创建 Java 档案后立刻登录，拿到的令牌可能还没有这个声明：
+    ''' 调 <c>/minecraft/profile</c> 一样能拿到档案，但拿它进服务器会被 sessionserver 以「Profile not found」拒绝，
+    ''' 客户端显示的就是「登录失败：无效会话」。而且这份令牌在过期前会被一直复用，不会自己变好，只能重新签发。
+    ''' <para/>不是 JWT（或结构认不出来）时返回 <see cref="MsTokenBinding.Unknown"/>，仍按以前只看到期时间的方式处理。
+    ''' </summary>
+    Public Function GetTokenBinding(AccessToken As String, Uuid As String) As MsTokenBinding
+        Try
+            If String.IsNullOrWhiteSpace(AccessToken) Then Return MsTokenBinding.Missing
+            Dim Parts As String() = AccessToken.Split("."c)
+            If Parts.Length < 2 Then Return MsTokenBinding.Unknown
+            Dim Payload As String = Base64UrlDecodeToText(Parts(1))
+            If Payload = "" Then Return MsTokenBinding.Unknown
+            Dim Node As JObject = Payload.DeserializeJson()
+            If Node Is Nothing Then Return MsTokenBinding.Unknown
+            Dim Profiles As JToken = Node("profiles")
+            If Profiles Is Nothing OrElse (Profiles.Type <> JTokenType.Object AndAlso Profiles.Type <> JTokenType.Array) Then Return MsTokenBinding.Missing
+            Dim Target As String = NormalizeUuid(Uuid)
+            If Target = "" Then Return MsTokenBinding.Missing
+            If ProfilesHasUuid(Profiles, Target) Then Return MsTokenBinding.Bound
+            Return MsTokenBinding.Missing
+        Catch ex As Exception
+            Return MsTokenBinding.Unknown
+        End Try
+    End Function
+
+    ''' <summary>在 profiles 声明里递归找有没有这个 UUID（忽略横线与大小写）。</summary>
+    Private Function ProfilesHasUuid(Node As JToken, NormalizedUuid As String) As Boolean
+        Select Case Node.Type
+            Case JTokenType.String
+                Return NormalizeUuid(Node.ToString()) = NormalizedUuid
+            Case JTokenType.Property
+                'JObject.Children() 给的是 JProperty，必须再往里取 Value，否则永远找不到值
+                Return ProfilesHasUuid(DirectCast(Node, JProperty).Value, NormalizedUuid)
+            Case JTokenType.Object, JTokenType.Array
+                For Each Child As JToken In Node.Children()
+                    If ProfilesHasUuid(Child, NormalizedUuid) Then Return True
+                Next
+        End Select
+        Return False
+    End Function
+
+    Private Function NormalizeUuid(Uuid As String) As String
+        Return If(Uuid, "").Trim().Replace("-", "").ToLowerInvariant()
+    End Function
+
+    '---- 重签冷却 ----
+    '档案刚创建时，即使马上重新签发，拿到的令牌也可能还是没有绑定档案。
+    '不记一下的话：重签 → 令牌仍未绑定 → 保存的新 RefreshToken 让登录输入变化 → 加载器重启 → 又判定未绑定 → 再重签……
+    '会一路循环到被 Mojang 回 429（登录尝试太过频繁），游戏根本起不来。
+    '所以同一个档案重签过一次后，冷却期内不再重签，先照旧用缓存令牌。
+
+    Private Const RemintCooldownMs As Long = 10 * 60 * 1000
+    Private RemintTick As Long = 0
+    Private RemintUuid As String = ""
+
+    ''' <summary>记录刚刚为哪个档案重新签发了令牌。</summary>
+    Public Sub MarkRemint(Uuid As String)
+        RemintUuid = NormalizeUuid(Uuid)
+        RemintTick = GetTimeMs()
+    End Sub
+
+    ''' <summary>这个档案是不是刚重签过、还在冷却期里。</summary>
+    Public Function IsInRemintCooldown(Uuid As String) As Boolean
+        Dim Target As String = NormalizeUuid(Uuid)
+        If Target = "" OrElse RemintUuid = "" OrElse Target <> RemintUuid Then Return False
+        Return GetTimeMs() - RemintTick < RemintCooldownMs
+    End Function
+
+    ''' <summary>拿到绑定好档案的新令牌后清掉冷却，下次真过期了还能正常重签。</summary>
+    Public Sub ClearRemintCooldown()
+        RemintTick = 0
+        RemintUuid = ""
+    End Sub
+
+    ''' <summary>这份令牌能不能直接复用：已绑定档案，或者刚重签过还在冷却期（再重签也是同样的结果）。</summary>
+    Public Function CanReuseToken(AccessToken As String, Uuid As String) As Boolean
+        If GetTokenBinding(AccessToken, Uuid) <> MsTokenBinding.Missing Then Return True
+        Return IsInRemintCooldown(Uuid)
+    End Function
+
+    ''' <summary>把 JWT 的 base64url 段解成 UTF-8 文本；解不出来返回空串。</summary>
+    Private Function Base64UrlDecodeToText(Segment As String) As String
+        Try
+            Dim S As String = If(Segment, "").Replace("-", "+").Replace("_", "/")
+            Select Case S.Length Mod 4
+                Case 2 : S &= "=="
+                Case 3 : S &= "="
+            End Select
+            Return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(S))
+        Catch
+            Return ""
+        End Try
     End Function
 
     ''' <summary>写入/更新某个账户的令牌缓存。</summary>

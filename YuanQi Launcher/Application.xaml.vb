@@ -201,7 +201,10 @@ Public Class Application
                 Logger.Warn(ex, "记录命令行参数失败")
             End Try
             '提升主线程优先级
-            Thread.CurrentThread.Priority = ThreadPriority.Highest
+            '用 AboveNormal 而不是 Highest：Highest 会盖过同进程的输入分发与合成线程，
+            '启动那几百毫秒的忙等期间鼠标移动、点击就开始积压，表现就是"鼠标顿一下"。
+            'AboveNormal 已经能拿到几乎全部的执行机会，又不会把输入线程挤掉。
+            Thread.CurrentThread.Priority = ThreadPriority.AboveNormal
             '多核 JIT：记录启动期 JIT 热点，下次启动由后台线程并行编译，加快热启动
             Try
                 '热点文件也放程序目录（原先在 %AppData%\YQL，便携版不留外部文件）

@@ -38,8 +38,16 @@ Public Module SeedMapCache
     ''' </summary>
     Private Const CacheFormat As Integer = 2
 
+    ''' <summary>
+    ''' 目录后缀。末地判定图在 2.16.3 改了密度（粗档一格从 512 方块细化到 128~256 方块），
+    ''' 旧的 .h 缓存命中就会一直是稀蒙版，所以只给末地换一档目录；主世界与下界的缓存照旧可用。
+    ''' </summary>
+    Private Function FormatTag(DimId As Integer) As String
+        Return "f" & (CacheFormat + If(DimId = 2, 1, 0)).ToString()
+    End Function
+
     Private Function SaveDir(Seed As Long, Ver As Integer, DimId As Integer) As String
-        Return IO.Path.Combine(RootDir(), Seed.ToString() & "_v" & Ver.ToString() & "_d" & DimId.ToString() & "_f" & CacheFormat.ToString())
+        Return IO.Path.Combine(RootDir(), Seed.ToString() & "_v" & Ver.ToString() & "_d" & DimId.ToString() & "_" & FormatTag(DimId))
     End Function
 
     Private Function TilePath(Seed As Long, Ver As Integer, DimId As Integer,
@@ -76,9 +84,12 @@ Public Module SeedMapCache
                     Heights = HArr
                 End If
             End If
-            '命中就摸一下时间戳，LRU 淘汰时按它判断新旧
+            '命中就摸一下时间戳，LRU 淘汰时按它判断新旧。
+            '但不能每次都写：写文件时间是一次元数据落盘，一屏二十来块瓦片就是二十来次写。
+            '（刚走过的文件系统元数据还在系统缓存里，读一次很便宜，所以这里先读后决定要不要写。）
             Try
-                IO.File.SetLastWriteTimeUtc(IdsPath, Date.UtcNow)
+                Dim Fi As New IO.FileInfo(IdsPath)
+                If (Date.UtcNow - Fi.LastWriteTimeUtc).TotalMinutes > 30 Then Fi.LastWriteTimeUtc = Date.UtcNow
             Catch ex As Exception
             End Try
             Return True

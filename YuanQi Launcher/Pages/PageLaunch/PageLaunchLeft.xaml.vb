@@ -4934,9 +4934,10 @@ ExitRefresh:
             RefreshHomeInfo()
             RefreshLaunchButtonText() '换了账号：别人开的游戏不该再显示「关闭游戏」
 
-            '① 秒切：缓存里有还能用的令牌
+            '① 秒切：缓存里有还能用的令牌（而且得是绑定了玩家档案的令牌，否则进服务器会提示无效会话）
             Dim Cached = MsTokenCache.TryGetToken(Name)
-            If MsTokenCache.IsTokenUsable(Cached) AndAlso Not String.IsNullOrWhiteSpace(Cached.Uuid) Then
+            If MsTokenCache.IsTokenUsable(Cached) AndAlso Not String.IsNullOrWhiteSpace(Cached.Uuid) AndAlso
+               MsTokenCache.CanReuseToken(Cached.AccessToken, Cached.Uuid) Then
                 ApplyMsToken(Name, Cached)
                 RefreshAccountUi()
                 Hint($"已切换到 {Name}", HintType.Green, Key:=AccountSwitchHintKey)
