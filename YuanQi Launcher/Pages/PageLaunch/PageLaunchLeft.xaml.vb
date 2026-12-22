@@ -1,5 +1,6 @@
 Imports System.Windows.Threading
 Imports System.Windows.Controls.Primitives
+Imports System.Windows.Media.Animation
 
 Public Class PageLaunchLeft
 
@@ -94,6 +95,7 @@ Public Class PageLaunchLeft
     End Sub
 
     Public Sub PageLaunchLeft_Loaded() Handles Me.Loaded
+        SetupHeroHoverCaches()
         '刷新图标：XAML 里只放了一个空 Path，路径在这里用启动器自带的图标填上（省得内联一大串）
         Try
             If PathSavesRefreshIcon IsNot Nothing AndAlso PathSavesRefreshIcon.Data Is Nothing Then
@@ -2588,16 +2590,14 @@ ExitRefresh:
     End Function
 
     ''' <summary>
-    ''' 全局账户（默认账户）自己的头像文件；没有设置全局账户或没有记录时返回空串。
+    ''' 全局账户（默认账户）自己的头像文件。
+    ''' 左下角导航栏头像只认全局账户，不能跟着当前版本选中的账户变化。
     ''' </summary>
     Public Shared Function GetDefaultAccountSkin() As String
         Try
             Dim Ref As AccountRef = AccountPool.GetDefaultAccount()
             If Ref Is Nothing Then Return ""
-            Dim Skin As String = AccountSkinStore.AccountSkinGetSkin(Ref.Type, Ref.Name)
-            If Not String.IsNullOrWhiteSpace(Skin) AndAlso IO.File.Exists(Skin) Then Return Skin
-            '离线账户共用本机选择的离线皮肤
-            If Ref.Type = McLoginType.Legacy AndAlso SkinLegacy IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(SkinLegacy.Output) Then Return SkinLegacy.Output
+            Return GetPoolAccountSkin(Ref.Type, Ref.Name)
         Catch ex As Exception
             Logger.Warn(ex, "读取全局账户头像失败")
         End Try
@@ -2724,11 +2724,12 @@ ExitRefresh:
             If SkinHeadAccount IsNot Nothing Then SkinHeadAccount.SetSkin(GetAccountSkinAddress())
             RefreshSkinCapeButtons()
             RefreshLaunchAccountAvailability()
-            FrmMain?.RefreshAccountAvatar()
             '主页信息可能由后台头像补齐触发；菜单展开期间保持现有行不动。
+            '先刷账户菜单（里面会确保全局账户已初始化），再刷导航栏头像，避免首次把全局账户头像刷成空。
             If PanAccountMenu Is Nothing OrElse PanAccountMenu.Visibility <> Visibility.Visible Then
                 RefreshAccountMenu()
             End If
+            FrmMain?.RefreshAccountAvatar()
 
             '问候语（每次启动随机一句；同一账号/实例下保持不变，切账号或换版本才重新抽）
             Try
@@ -2762,10 +2763,13 @@ ExitRefresh:
 
     Private Sub PageLaunchLeft_DragOver(sender As Object, e As DragEventArgs)
         Try
-            '没有选中版本时不给放：不知道往哪个版本里导入
-            Dim CanDrop As Boolean = McInstanceSelected IsNot Nothing AndAlso
-                                     e.Data IsNot Nothing AndAlso
-                                     e.Data.GetDataPresent(DataFormats.FileDrop)
+            Dim Files As String() = Nothing
+            If e.Data IsNot Nothing AndAlso e.Data.GetDataPresent(DataFormats.FileDrop) Then
+                Files = TryCast(e.Data.GetData(DataFormats.FileDrop), String())
+            End If
+            '单个整合包文件可以直接导入，不需要先选版本；其余内容仍然要有当前版本才能放
+            Dim ModpackDrop As Boolean = Files IsNot Nothing AndAlso Files.Length = 1 AndAlso LooksLikeModpackDrop(Files(0))
+            Dim CanDrop As Boolean = (McInstanceSelected IsNot Nothing OrElse ModpackDrop) AndAlso Files IsNot Nothing
             e.Effects = If(CanDrop, DragDropEffects.Copy, DragDropEffects.None)
             e.Handled = True
         Catch ex As Exception
@@ -2773,12 +2777,28 @@ ExitRefresh:
         End Try
     End Sub
 
+    Private Function LooksLikeModpackDrop(Path As String) As Boolean
+        Try
+            If String.IsNullOrWhiteSpace(Path) Then Return False
+            If DirectoryUtils.Exists(Path) Then Return ModDropImport.IsModpackFile(Path)
+            Dim Ext As String = PathUtils.GetExtension(Path)
+            Return Ext = "mrpack" OrElse Ext = "zip" OrElse Ext = "rar"
+        Catch ex As Exception
+            Return False
+        End Try
+    End Function
+
     Private Sub PageLaunchLeft_Drop(sender As Object, e As DragEventArgs)
         Try
             e.Handled = True
             If e.Data Is Nothing OrElse Not e.Data.GetDataPresent(DataFormats.FileDrop) Then Return
             Dim Files As String() = CType(e.Data.GetData(DataFormats.FileDrop), String())
             If Files Is Nothing OrElse Files.Length = 0 Then Return
+            '单个整合包直接走「导入整合包」流程，不再要求先选版本
+            If Files.Length = 1 AndAlso ModDropImport.IsModpackFile(Files(0)) Then
+                InstallDroppedModpack(Files(0))
+                Return
+            End If
             If McInstanceSelected Is Nothing Then
                 Hint("请先在「启动」页选择要导入到哪个版本", HintType.Red)
                 Return
@@ -2786,6 +2806,28 @@ ExitRefresh:
             HandleDropImport(Files)
         Catch ex As Exception
             Logger.Error(ex, "处理拖入内容失败")
+            Hint("导入失败：" & ex.Message, HintType.Red)
+        End Try
+    End Sub
+
+    ''' <summary>主页拖入整合包：直接交给现有的整合包安装流程，并切到任务管理页显示进度。</summary>
+    Private Sub InstallDroppedModpack(File As String)
+        Try
+            Logger.Info($"主页拖入整合包：{File}")
+            RunInNewThread(
+            Sub()
+                Try
+                    ModpackInstall(File)
+                    RunInUi(Sub()
+                                If FrmMain IsNot Nothing Then FrmMain.PageChange(FormMain.PageType.TaskManager)
+                            End Sub)
+                Catch ex As Exception
+                    ex.ThrowIfCanceled()
+                    Logger.Error(ex, "主页拖入整合包安装失败", LogBehavior.Alert)
+                End Try
+            End Sub, "主页拖入整合包")
+        Catch ex As Exception
+            Logger.Error(ex, "启动整合包导入失败")
             Hint("导入失败：" & ex.Message, HintType.Red)
         End Try
     End Sub
@@ -4756,7 +4798,7 @@ ExitRefresh:
     ''' 不管哪条路，最终都显示账户自己的那份副本，不显示共享皮肤缓存里的文件——
     ''' 共享缓存会被「刷新皮肤」清掉或被后台重写，直接指向它有概率让头像突然消失。
     ''' </summary>
-    Private Function GetPoolAccountSkin(Type As McLoginType, Name As String) As String
+    Private Shared Function GetPoolAccountSkin(Type As McLoginType, Name As String) As String
         Try
             '离线账户共用本机选择的离线皮肤，但同样存一份副本再显示
             If Type = McLoginType.Legacy AndAlso SkinLegacy IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(SkinLegacy.Output) Then
@@ -4857,7 +4899,7 @@ ExitRefresh:
     ''' <summary>
     ''' 依据玩家名生成确定的 Steve / Alex 头像兜底。
     ''' </summary>
-    Private Function GetAccountFallbackSkin(Name As String) As String
+    Private Shared Function GetAccountFallbackSkin(Name As String) As String
         Try
             Return PathImage & "Skins/" & McSkinSex(McLoginLegacyUuid(If(Name, ""))) & ".png"
         Catch ex As Exception
@@ -4872,6 +4914,12 @@ ExitRefresh:
     Private Sub PulseAccountCapsule()
         Try
             If BtnAccount Is Nothing Then Return
+            '切换成功后的刷新也会调到这里，和点击瞬间那一次只播一个。
+            '重复调用必须先直接返回：不能先 AniStop / 复位缩放，否则正版账号秒切时
+            '紧接着的 RefreshAccountUi() 会把刚启动的弹跳动画当场掐掉。
+            Dim NowTick As Long = GetTimeMs()
+            If NowTick - _LastAccountPulseTick < 420 Then Return
+            _LastAccountPulseTick = NowTick
             BtnAccount.RenderTransformOrigin = New Point(0.5, 0.5)
             If Not TypeOf BtnAccount.RenderTransform Is ScaleTransform Then
                 BtnAccount.RenderTransform = New ScaleTransform(1, 1)
@@ -4881,10 +4929,6 @@ ExitRefresh:
             Dim PulseScale As ScaleTransform = DirectCast(BtnAccount.RenderTransform, ScaleTransform)
             PulseScale.ScaleX = 1
             PulseScale.ScaleY = 1
-            '切换成功后的刷新也会调到这里，和点击瞬间那一次只播一个
-            Dim NowTick As Long = GetTimeMs()
-            If NowTick - _LastAccountPulseTick < 420 Then Return
-            _LastAccountPulseTick = NowTick
             AniStart({
                 AaScaleTransform(BtnAccount, -0.05, 90, 0, New AniEaseOutFluent(AniEasePower.Weak)),
                 AaScaleTransform(BtnAccount, 0.08, 200, 90, New AniEaseOutBack(AniEasePower.Weak)),
@@ -6038,26 +6082,64 @@ ExitRefresh:
 
     ' ==================== Hero 卡片悬停高亮 ====================
 
-    ''' <summary>悬停：边框细腻提亮 + 卡内径向光晕淡入 + 背景微提亮（均 220~240ms 平滑过渡，零布局位移）。</summary>
-    Private Sub PanHero_MouseEnter(sender As Object, e As MouseEventArgs) Handles PanHero.MouseEnter
+    ''' <summary>悬停层完全收起时的透明度：保留极小值，让位图缓存在页面首次呈现时就建好，悬停起手不再临时栅格化。</summary>
+    Private Const HeroHoverRestOpacity As Double = 0.001
+    Private Const HeroHoverEnterMs As Integer = 240
+    Private Const HeroHoverLeaveMs As Integer = 280
+
+    ''' <summary>
+    ''' 给当前实例卡片的静态卡面与悬停层按屏幕 DPI 建位图缓存。
+    ''' 卡面连同投影只栅格化一次；悬停动画只改悬停层的透明度，不再每帧重算径向渐变和阴影。
+    ''' </summary>
+    Private Sub SetupHeroHoverCaches()
         Try
-            AniStart({
-                AaColor(PanHero, System.Windows.Controls.Control.BorderBrushProperty, "ColorBrush4", 220),
-                AaDouble(RectHeroGlow, System.Windows.UIElement.OpacityProperty, 1 - RectHeroGlow.Opacity, 240, , New AniEaseOutFluent(AniEasePower.Weak)),
-                AaDouble(RectHeroTint, System.Windows.UIElement.OpacityProperty, 0.22 - RectHeroTint.Opacity, 240, , New AniEaseOutFluent(AniEasePower.Weak))
-            }, "Hero Card Hover")
-        Catch
+            If PanHeroBase Is Nothing OrElse PanHeroHover Is Nothing Then Return
+            If TypeOf PanHeroBase.CacheMode Is BitmapCache AndAlso TypeOf PanHeroHover.CacheMode Is BitmapCache Then Return
+            Dim Scale As Double = 1.0
+            Try
+                Scale = Math.Max(1.0, VisualTreeHelper.GetDpi(PanHeroBase).DpiScaleX)
+            Catch
+            End Try
+            PanHeroBase.CacheMode = New BitmapCache() With {.RenderAtScale = Scale, .SnapsToDevicePixels = True, .EnableClearType = False}
+            PanHeroHover.CacheMode = New BitmapCache() With {.RenderAtScale = Scale, .SnapsToDevicePixels = True, .EnableClearType = False}
+        Catch ex As Exception
+            Logger.Warn(ex, "初始化当前实例卡片缓存失败")
         End Try
     End Sub
 
+    ''' <summary>悬停：顶层高亮整层淡入（描边、光晕与底色提亮同步过渡，内容层保持不动）。</summary>
+    Private Sub PanHero_MouseEnter(sender As Object, e As MouseEventArgs) Handles PanHero.MouseEnter
+        AnimateHeroHover(1.0, HeroHoverEnterMs)
+    End Sub
+
     Private Sub PanHero_MouseLeave(sender As Object, e As MouseEventArgs) Handles PanHero.MouseLeave
+        AnimateHeroHover(HeroHoverRestOpacity, HeroHoverLeaveMs)
+    End Sub
+
+    ''' <summary>
+    ''' 从当前实际透明度过渡到目标值：中途移入/移出时接着当前进度走，不会跳回起点。
+    ''' 只动画一个经过缓存的图层，缓动用正弦缓出，起手轻、收尾稳。
+    ''' </summary>
+    Private Sub AnimateHeroHover(Target As Double, DurationMs As Integer)
         Try
-            AniStart({
-                AaColor(PanHero, System.Windows.Controls.Control.BorderBrushProperty, "ColorBrush5", 260),
-                AaDouble(RectHeroGlow, System.Windows.UIElement.OpacityProperty, -RectHeroGlow.Opacity, 280, , New AniEaseOutFluent(AniEasePower.Weak)),
-                AaDouble(RectHeroTint, System.Windows.UIElement.OpacityProperty, 0.35 - RectHeroTint.Opacity, 280, , New AniEaseOutFluent(AniEasePower.Weak))
-            }, "Hero Card Hover")
-        Catch
+            If PanHeroHover Is Nothing Then Return
+            Dim Current As Double = PanHeroHover.Opacity
+            If Math.Abs(Current - Target) < 0.0005 Then Return
+            Dim Anim As New DoubleAnimation() With {
+                .From = Current,
+                .To = Target,
+                .Duration = New Duration(TimeSpan.FromMilliseconds(DurationMs)),
+                .EasingFunction = New SineEase() With {.EasingMode = EasingMode.EaseOut},
+                .FillBehavior = FillBehavior.HoldEnd
+            }
+            PanHeroHover.BeginAnimation(UIElement.OpacityProperty, Anim)
+        Catch ex As Exception
+            Logger.Warn(ex, "当前实例卡片悬停动画失败")
+            Try
+                PanHeroHover.BeginAnimation(UIElement.OpacityProperty, Nothing)
+                PanHeroHover.Opacity = Target
+            Catch
+            End Try
         End Try
     End Sub
 
@@ -6067,14 +6149,15 @@ ExitRefresh:
     Private Sub BtnLaunch_MouseEnter(sender As Object, e As MouseEventArgs) Handles BtnLaunch.MouseEnter
         Try
             If Not BtnLaunch.IsEnabled Then Return
-            HeroBtnLift(-2, 36, 6)
+            '与 MyButton 的悬停变色同长（100ms），按钮、投影和文字保持同一节奏
+            HeroBtnLift(-2, 36, 6, 100)
         Catch
         End Try
     End Sub
 
     Private Sub BtnLaunch_MouseLeave(sender As Object, e As MouseEventArgs) Handles BtnLaunch.MouseLeave
         Try
-            HeroBtnLift(0, 28, 4)
+            HeroBtnLift(0, 28, 4, 200)
         Catch
         End Try
     End Sub
@@ -6083,7 +6166,8 @@ ExitRefresh:
     Private Sub BtnLaunch_PreviewDown(sender As Object, e As MouseButtonEventArgs) Handles BtnLaunch.PreviewMouseLeftButtonDown
         Try
             If Not BtnLaunch.IsEnabled OrElse BtnLaunchState = 4 Then Return
-            HeroBtnLift(0, 14, 2)
+            '与 MyButton 的按下缩放同长（80ms）
+            HeroBtnLift(0, 14, 2, 80)
         Catch
         End Try
     End Sub
@@ -6092,18 +6176,20 @@ ExitRefresh:
     Private Sub BtnLaunch_PreviewUp(sender As Object, e As MouseButtonEventArgs) Handles BtnLaunch.PreviewMouseLeftButtonUp
         Try
             If Not BtnLaunch.IsEnabled OrElse BtnLaunchState = 4 Then Return
-            HeroBtnLift(-2, 26, 6)
+            '与 MyButton 松手回弹同长（300ms）
+            HeroBtnLift(-2, 26, 6, 300)
         Catch
         End Try
     End Sub
 
-    ''' <summary>平滑驱动按钮的上浮位移与投影参数（均为相对当前值的增量）。</summary>
-    Private Sub HeroBtnLift(OffsetY As Double, Blur As Double, Depth As Double)
+    ''' <summary>平滑驱动按钮的上浮位移与投影参数（均为相对当前值的增量），沿用按钮自身的变色 / 缩放时长，避免文字与按钮看起来脱节。</summary>
+    Private Sub HeroBtnLift(OffsetY As Double, Blur As Double, Depth As Double, Time As Integer)
         Dim Trans = CType(HeroBtnBorder.RenderTransform, TranslateTransform)
+        Dim Ease As New AniEaseOutFluent(AniEasePower.Weak)
         AniStart({
-            AaTranslateY(HeroBtnBorder, OffsetY - Trans.Y, 160, , New AniEaseOutFluent(AniEasePower.Weak)),
-            AaDouble(HeroBtnShadow, System.Windows.Media.Effects.DropShadowEffect.BlurRadiusProperty, Blur - HeroBtnShadow.BlurRadius, 180),
-            AaDouble(HeroBtnShadow, System.Windows.Media.Effects.DropShadowEffect.ShadowDepthProperty, Depth - HeroBtnShadow.ShadowDepth, 180)
+            AaTranslateY(HeroBtnBorder, OffsetY - Trans.Y, Time, , Ease),
+            AaDouble(HeroBtnShadow, System.Windows.Media.Effects.DropShadowEffect.BlurRadiusProperty, Blur - HeroBtnShadow.BlurRadius, Time, , Ease),
+            AaDouble(HeroBtnShadow, System.Windows.Media.Effects.DropShadowEffect.ShadowDepthProperty, Depth - HeroBtnShadow.ShadowDepth, Time, , Ease)
         }, "Hero Btn Lift")
     End Sub
 

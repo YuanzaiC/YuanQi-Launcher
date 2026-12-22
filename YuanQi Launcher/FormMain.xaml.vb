@@ -21,6 +21,18 @@ Public Class FormMain
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
         '统计更新日志条目
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 431 Then 'Release 2.16.3.1
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "种子地图入场动画全程保持最终精度，动画结束时画面不再突然跳清晰；「已载入存档种子」提示离开地图页即收起"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "版本图标换成更清晰简洁的素材，主页与各列表清楚不噪，滚动与悬停更流畅"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "当前实例卡片与「开始游戏」按钮悬停、按下、松手时过渡更连贯，按钮和文字同步移动缩放"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "主页可直接拖入整合包安装，不用先选版本，安装进度在任务管理页显示"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "修复左下角消息通知阴影左侧被截断，联机页标题与副标题依次浮入"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "修复左下角头像随当前版本账户变化、切换正版账户没有弹跳反馈的问题"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化皮肤与披风预览展开：头像随背景框放大并渐隐，独立按键图标居中、背景框和外框渐显"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "设置-通用「缓存」改为「占用」，按大小显示全部占用明细，支持单项清理与「清理推荐项」"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "下载页版本筛选改为点击展开，并新增「手动输入」自定义版本"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "内置网页加入「沉浸式翻译」，工具栏「译」键一键开关，设置-通用-启动器可开关浏览器翻译并打开翻译设置"))
+            End If
             If LastVersion < 430 Then 'Release 2.16.3.0
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "种子地图拖动、缩放、切换维度都更跟手，下界与末地不再卡顿，末地缩到很小也流畅"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "未加载区域过渡更柔和，和已加载区域之间不再有硬边与色块"))
@@ -29,9 +41,9 @@ Public Class FormMain
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "修复刚创建 Minecraft 档案后登录，进正版服务器提示「登录失败：无效会话」的问题"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "跳转坐标面板再点一次即收起并带收起动画，第一人称与 3D 预览只能选一个"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "左下角同一按键的状态提示只保留一条，折叠导航栏时不再来回抽搐"))
-                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "添加离线账户时，玩家名含中文或符号会在输入框下方直接提示"))
-                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "打开启动器时鼠标不再短暂卡顿"))
-                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "更换披风页的缩略图改为居中，「无披风」的虚线框更清晰"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "主页可直接拖入整合包安装，不用先选版本；添加离线账户时违规名字会在输入框下方直接提示"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "左下角头像固定显示全局账户，不随当前版本账户变化；切换正版账户时账户卡片恢复弹跳反馈"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "打开启动器时鼠标不再短暂卡顿，更换披风页缩略图居中、无披风虚线框更清楚且不再显示多余说明，当前实例卡片悬停过渡更柔和连贯，皮肤预览展开时头像随框放大并渐隐，下载页版本筛选点开即展开列表、右侧「手动输入」可自定义版本，设置-通用可查看整个启动器与游戏版本的占用分配，按大小排列、隐藏空项，不推荐清理的项目有红色清理按键并会二次确认，「清理推荐项」点一下直接显示清理中与完成、只清理不影响使用的内容，内置网页自带「沉浸式翻译」扩展并预置好默认设置，点工具栏「译」字即可翻译当前网页，再点一次关闭翻译；设置-通用-启动器可开关浏览器翻译并打开翻译设置，按钮随开关渐显渐隐"))
             End If
             If LastVersion < 429 Then 'Release 2.16.2.0
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "下载来源新增「模板 / 自定义」：模板里选国内或全球环境一步配好，自定义保留逐项设置，切回来会记住上次的组合"))
@@ -226,14 +238,25 @@ Public Class FormMain
             '3：BUG+ IMP* FEAT-
             '2：BUG* IMP-
             '1：BUG-
+            If LastVersion < 432 Then 'Snapshot 2.16.3.1
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "种子地图入场全程保持最终精度，动画结束不再瞬间变清晰，存档种子提示离开地图页即收起"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "版本图标更清晰简洁，列表滚动悬停更流畅；当前实例卡片与开始游戏按钮悬停更连贯，按钮与文字同步"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "主页拖入整合包可直接安装；左下角头像固定全局账户，正版账户恢复弹跳反馈"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "通知阴影不再被截断，联机页标题与副标题依次浮入，皮肤披风预览头像随框放大渐隐"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "设置-通用「占用」显示全部明细并可单项清理或清理推荐项；下载页版本筛选支持点击展开与手动输入"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "内置网页加入「沉浸式翻译」，工具栏「译」键开关翻译，设置中可开关浏览器翻译并打开翻译设置"))
+            End If
             If LastVersion < 431 Then 'Snapshot 2.16.3.0
-                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "种子地图更跟手，下界与末地不再卡顿，未加载区域过渡柔和"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "种子地图更跟手，下界与末地不再卡顿，未加载区域过渡柔和，进入页面后画面不再在动画结束时突然变清晰，载入存档种子的提示离开地图页即收起"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "地图从中心向四周加载，结构图标缩小后也立刻刷新、两侧可见"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "网格与史莱姆区块渐显渐隐，清晰度改为横条点亮"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "修复刚建档案后登录进正版服务器提示无效会话"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "跳转面板再点即收起，第一人称与 3D 预览互斥，通知按按键合并"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "主页拖入整合包可直接安装，不必先选版本"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "左下角头像固定显示全局账户，不随版本账户变化；切换正版账户恢复弹跳反馈"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "离线账户名含中文时输入框下方直接提示，打开启动器鼠标不再卡"))
-                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "更换披风页缩略图居中，无披风虚线框更清楚"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "更换披风页缩略图居中，无披风虚线框更清楚且不再显示多余说明，当前实例卡片悬停过渡更柔和连贯，皮肤预览展开时头像随框放大并渐隐"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "下载页版本筛选点一下就能展开列表，右侧「手动输入」可自定义版本；设置-通用可查看整个启动器与游戏版本的占用分配，按大小排列、隐藏空项，不推荐清理的项目有红色清理按键并会二次确认，「清理推荐项」点一下直接显示清理中与完成、只清理不影响使用的内容；内置网页自带「沉浸式翻译」并可一键开关；设置-通用-启动器可开关浏览器翻译并打开翻译设置，按钮渐显渐隐"))
             End If
             If LastVersion < 430 Then 'Snapshot 2.16.2.0
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "下载来源可选模板或自定义，模板选国内或全球环境即可一步配好"))
@@ -2958,7 +2981,7 @@ Public Class FormMain
         If BtnRailToggle IsNot Nothing Then
             BtnRailToggle.ToolTip = If(IsRailCollapsed, "展开导航", "收起导航")
         End If
-        PanHint.Margin = New Thickness(0)
+        PanHint.Margin = New Thickness(HintShadowPad, 0, 0, HintShadowPad)
         '气泡位置统一交给 RepositionHintPopup / ApplyRailWidth 处理：
         '以前这里直接写 HorizontalOffset = RailWidth + 16，与另一处写死的 96 互相打架，
         '折叠时谁后执行谁说了算，画面上就是气泡来回跳。
@@ -3002,7 +3025,7 @@ Public Class FormMain
         '消息气泡也要跟着导航栏走：它挂在 Popup 上，不会自动跟随内容区边距，
         '不在这里逐帧更新的话，折叠 / 展开导航栏时气泡会停在旧位置，再突然跳过去。
         If PopHint IsNot Nothing AndAlso PopHint.IsOpen Then
-            PlacePopupOnContent(PopHint, RailW + HintContentPadding, Math.Max(0, PanForm.ActualHeight - 224))
+            PlacePopupOnContent(PopHint, RailW + HintContentPadding - HintShadowPad, Math.Max(0, PanForm.ActualHeight - 224))
         End If
     End Sub
 
@@ -3050,7 +3073,7 @@ Public Class FormMain
         'Y = 内容区高度 - 224（24 底边距 + 200 气泡容器高）。
         '以前 X 固定 96，收起导航栏时内容区整体左移、气泡却还停在原位，看着就是"瞬移"。
         Dim HintY As Double = Math.Max(0, PanForm.ActualHeight - 224)
-        PlacePopupOnContent(PopHint, HintLeftOffset, HintY)
+        PlacePopupOnContent(PopHint, HintLeftOffset - HintShadowPad, HintY)
         RepositionFloatingBack()
     End Sub
 
@@ -3067,6 +3090,9 @@ Public Class FormMain
 
     ''' <summary>气泡与内容区左边缘之间的距离。</summary>
     Private Const HintContentPadding As Double = 24
+
+    ''' <summary>气泡阴影预留空间：Popup 内容区在左、下各留出这么多像素，避免阴影被窗口边界裁掉。</summary>
+    Private Const HintShadowPad As Double = 16
 
     ''' <summary>上一次用到的窗口位置 / 内容区尺寸，用来判断"要不要重新定位浮层"。</summary>
     Private _PopupAnchorX As Double = Double.NaN
@@ -3247,12 +3273,12 @@ Public Class FormMain
         Logger.Trace($"左侧导航栏{(If(IsRailCollapsed, "收起", "展开"))}")
     End Sub
     ''' <summary>
-    ''' 刷新左侧导航栏的皮肤头像。
+    ''' 刷新左侧导航栏的皮肤头像：固定显示全局账户，不随当前版本选中的账户变化。
     ''' </summary>
     Public Sub RefreshAccountAvatar()
         Try
             If ImgAvatarHead Is Nothing Then Return
-            ImgAvatarHead.SetSkin(PageLaunchLeft.GetAccountSkinAddress())
+            ImgAvatarHead.SetSkin(PageLaunchLeft.GetDefaultAccountSkin())
             '还没选过全局账号时，角落这颗头像的说明直接告诉人去选一个
             Try
                 If BtnAvatar IsNot Nothing Then

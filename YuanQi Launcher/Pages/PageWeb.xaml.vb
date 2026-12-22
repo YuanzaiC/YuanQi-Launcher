@@ -8,12 +8,18 @@ Public Class PageWeb
     Private PendingUrl As String
     Private IsCoreReady As Boolean
     Private IsInitializing As Boolean
+    ''' <summary>这个网页实例是否是为了打开翻译插件设置页而创建的：内核和扩展就绪后直接跳到设置页。</summary>
+    Private OpenTranslationSettingsPending As Boolean = False
     ''' <summary>地址栏是否正在被用户编辑：编辑期间不让网页跳转把输入顶掉。</summary>
     Private AddressEditing As Boolean = False
     ''' <summary>程序自己在改地址栏文字（回填地址），这次的 TextChanged 不算用户输入。</summary>
     Private AddressSyncing As Boolean = False
     ''' <summary>网页是否已成功加载并显示（首次显示由 NavigationCompleted 驱动，规避原生白块与入场动画不匹配）。</summary>
     Private IsBrowserShown As Boolean = False
+    ''' <summary>当前网页是否处于翻译状态（用于点亮工具栏的「译」按钮）。</summary>
+    Private IsTranslationActive As Boolean = False
+    ''' <summary>状态刷新版本号：点击切换或重新导航后，旧的状态查询结果不再覆盖新状态。</summary>
+    Private TranslateStateVersion As Integer = 0
 
     '---- 微软登录：网页顶部的设备代码横幅 ----
     ''' <summary>本次由网页接管的微软登录会话；Nothing 表示当前网页没有在跑登录流程。</summary>
@@ -79,6 +85,7 @@ Public Class PageWeb
 
     Private Sub PageWeb_Loaded() Handles Me.Loaded
         AnimateEnter()
+        If OpenTranslationSettingsPending AndAlso String.IsNullOrWhiteSpace(PendingUrl) Then PendingUrl = "about:blank"
         If Not String.IsNullOrWhiteSpace(PendingUrl) Then
             If IsCoreReady Then
                 DoNavigate()
@@ -93,9 +100,17 @@ Public Class PageWeb
     ''' <summary>网页页组件入场：工具栏各组件与网页卡片依次淡入并上移归位。</summary>
     Private Sub AnimateEnter()
         Try
-            Dim Elems As UIElement() = {BtnBack, BtnForward, BtnRefresh, TxtAddress, BtnExternal, PanWebCard}
+            '翻译开关开启时，「译」按键按工具栏中的位置一起入场，不再等内核和扩展加载完才单独出现
+            Dim Elems As New List(Of UIElement) From {BtnBack, BtnForward, BtnRefresh, TxtAddress}
+            Dim IsLogin As Boolean = PendingLoginSession IsNot Nothing OrElse LoginSession IsNot Nothing
+            If Not IsLogin AndAlso Not OpenTranslationSettingsPending AndAlso Settings.Get(Of Boolean)("UiBrowserTranslate") Then
+                Elems.Add(BtnTranslate)
+            End If
+            Elems.Add(BtnExternal)
+            Elems.Add(PanWebCard)
+
             Dim Anims As New List(Of AniData)
-            For i As Integer = 0 To Elems.Length - 1
+            For i As Integer = 0 To Elems.Count - 1
                 Dim Elem As UIElement = Elems(i)
                 Dim Frame As FrameworkElement = CType(Elem, FrameworkElement)
                 Dim Delay As Integer = i * 45
@@ -118,7 +133,7 @@ Public Class PageWeb
     ''' </summary>
     Public Overrides Sub TriggerExitAnimation(ParamArray Elements As FrameworkElement())
         Try
-            Dim Elems As UIElement() = {BtnBack, BtnForward, BtnRefresh, TxtAddress, BtnExternal, PanWebCard}
+            Dim Elems As UIElement() = {BtnBack, BtnForward, BtnRefresh, TxtAddress, BtnTranslate, BtnExternal, PanWebCard}
             Dim Anims As New List(Of AniData)
             For i As Integer = 0 To Elems.Length - 1
                 Dim Elem As UIElement = Elems(i)
@@ -146,23 +161,31 @@ Public Class PageWeb
     End Sub
 
     ''' <summary>
-    ''' 全局只建一个 WebView2 环境。以前每开一个网页页都 CreateAsync 一次，
-    ''' 每次都要拉起/接管一遍浏览器进程，微软登录页因此要等好几秒才出来；
-    ''' 复用同一个环境后，后续网页直接共享已经跑起来的浏览器进程。
+    ''' 复用 WebView2 环境，避免每次打开网页都重新拉起浏览器进程。
+    ''' 普通网页使用开启扩展的配置目录并加载翻译扩展；微软登录使用独立且不加载扩展的配置目录，
+    ''' 避免第三方扩展接触登录页面。
     ''' </summary>
     Private Shared _CoreEnv As CoreWebView2Environment = Nothing
+    Private Shared _LoginCoreEnv As CoreWebView2Environment = Nothing
     Private Shared ReadOnly CoreEnvLock As New Object
 
-    Private Shared Async Function GetCoreEnvAsync() As System.Threading.Tasks.Task(Of CoreWebView2Environment)
+    Private Shared Async Function GetCoreEnvAsync(UseExtensions As Boolean) As System.Threading.Tasks.Task(Of CoreWebView2Environment)
         Dim Existing As CoreWebView2Environment = Nothing
         SyncLock CoreEnvLock
-            Existing = _CoreEnv
+            Existing = If(UseExtensions, _CoreEnv, _LoginCoreEnv)
         End SyncLock
         If Existing IsNot Nothing Then Return Existing
-        Dim Created As CoreWebView2Environment = Await CoreWebView2Environment.CreateAsync(Nothing, Paths.Base & "YQL\WebView2")
+        Dim Options As New CoreWebView2EnvironmentOptions With {.AreBrowserExtensionsEnabled = UseExtensions}
+        Dim DataDir As String = Paths.Base & If(UseExtensions, "YQL\WebView2", "YQL\WebView2Login")
+        Dim Created As CoreWebView2Environment = Await CoreWebView2Environment.CreateAsync(Nothing, DataDir, Options)
         SyncLock CoreEnvLock
-            If _CoreEnv Is Nothing Then _CoreEnv = Created
-            Return _CoreEnv
+            If UseExtensions Then
+                If _CoreEnv Is Nothing Then _CoreEnv = Created
+                Return _CoreEnv
+            Else
+                If _LoginCoreEnv Is Nothing Then _LoginCoreEnv = Created
+                Return _LoginCoreEnv
+            End If
         End SyncLock
     End Function
 
@@ -172,13 +195,14 @@ Public Class PageWeb
     Private Async Sub InitializeCore()
         If IsCoreReady OrElse IsInitializing Then Return
         IsInitializing = True
+        Dim IsLoginFlow As Boolean = PendingLoginSession IsNot Nothing OrElse LoginSession IsNot Nothing
         Try
             ShowState("正在初始化浏览器内核…")
             '合成控件必须真的挂在视觉树上、参与渲染才能建出内核：
             'Visibility=Collapsed 的元素不参与合成，EnsureCoreWebView2Async 会一直等不到合成器，
             '表现就是永远停在「正在初始化浏览器内核…」。所以它常驻可见，靠透明度藏起来。
             SetBrowserShown(False)
-            Dim Env As CoreWebView2Environment = Await GetCoreEnvAsync()
+            Dim Env As CoreWebView2Environment = Await GetCoreEnvAsync(Not IsLoginFlow)
             Dim InitTask As System.Threading.Tasks.Task = Browser.EnsureCoreWebView2Async(Env)
             Dim Guard As System.Threading.Tasks.Task = Await System.Threading.Tasks.Task.WhenAny(InitTask, System.Threading.Tasks.Task.Delay(15000))
             If Guard IsNot InitTask Then
@@ -202,6 +226,27 @@ Public Class PageWeb
             Catch ex As Exception
                 Logger.Warn(ex, "注入网页外观样式失败")
             End Try
+            '普通网页加载随启动器附带的翻译扩展；微软登录流程使用不带扩展的独立环境，不在这里加载
+            If Not IsLoginFlow Then
+                Try
+                    Await ModWebExtension.LoadBuiltInExtensionsAsync(Browser.CoreWebView2)
+                Catch ex As Exception
+                    Logger.Warn(ex, "加载内置网页扩展失败")
+                End Try
+                '扩展就绪后让工具栏的「译」按键淡入并归位，和其余工具栏按键的入场节奏一致
+                UpdateTranslateButtonVisibility(Animate:=True)
+            End If
+            If OpenTranslationSettingsPending Then
+                OpenTranslationSettingsPending = False
+                Dim SettingsUrl As String = ModWebExtension.GetImmersiveSettingsUrl()
+                If Not String.IsNullOrWhiteSpace(SettingsUrl) Then
+                    PendingUrl = SettingsUrl
+                Else
+                    PendingUrl = ""
+                    ShowState("翻译插件没有准备好，请稍后重试。" & vbCrLf & "可以返回后重新点一次「翻译设置」。", False)
+                    Return
+                End If
+            End If
             '微软登录：把横幅脚本注册成「每个新文档都执行」，这样页面在登录流程中来回跳转也不会丢；
             '注册之后再挂会话，避免第一次注入赶在脚本存在之前
             If PendingLoginSession IsNot Nothing Then
@@ -353,6 +398,9 @@ Public Class PageWeb
         ShowProgress(True)
         '新的一次导航开始了：上一次的「停止」标记到此为止
         _UserStopped = False
+        '新页面还没开始翻译，先取消旧页面的状态刷新并熄灭翻译按钮
+        TranslateStateVersion += 1
+        SetTranslateActive(False)
         Dim Url As String = If(e.Uri, "")
         If Not String.Equals(Url, NavigatingUrl, StringComparison.OrdinalIgnoreCase) Then
             NavigatingUrl = Url
@@ -398,6 +446,8 @@ Public Class PageWeb
             '微软登录：每次导航完成都重新注入横幅（登录流程会在多个页面之间跳转）
             If LoginSession IsNot Nothing Then PushLoginBanner()
             SaveCookiesFrom(Me) '导航完成即保存登录状态（登录跳转完成后会被捕获）
+            '扩展的内容脚本可能稍晚才把翻译状态写进页面，隔几个时间点同步一次按钮状态
+            RefreshTranslateStateAsync(350, 650, 1300)
             'CurseForge 这类站点首次访问可能撞上 Cloudflare 人机验证：盯一下，别让用户对着空白页干等
             CheckVerification(1)
         Else
@@ -515,6 +565,8 @@ Public Class PageWeb
         Try
             If Browser.Source Is Nothing Then Return
             PendingUrl = Browser.Source.ToString
+            '切换网页/扩展设置页时同步翻译按键的显示状态
+            UpdateTranslateButtonVisibility()
             '用户正在地址栏里打字时不回填：否则网页自己跳一次就能把输入清掉
             If AddressEditing Then Return
             SetAddressText(PendingUrl)
@@ -546,6 +598,51 @@ Public Class PageWeb
     End Sub
 
 #End Region
+
+    ''' <summary>
+    ''' 在启动器的内置网页里打开「沉浸式翻译」的设置页。
+    ''' 新开一个网页实例，等内核与扩展加载好之后直接导航到扩展的新版设置页，避免旧入口跳转把导航打断。
+    ''' </summary>
+    Public Shared Sub OpenTranslationSettings()
+        Try
+            If Not Settings.Get(Of Boolean)("UiBrowserTranslate") Then
+                Hint("请先在「设置 - 通用 - 启动器」里开启浏览器翻译", HintType.Blue, False)
+                Return
+            End If
+            Dim Page As New PageWeb
+            Page.OpenTranslationSettingsPending = True
+            Page.PendingUrl = "about:blank"
+            FrmMain.PageChange(New FormMain.PageStackData With {.Page = FormMain.PageType.Web, .Additional = {"翻译设置", Page}})
+        Catch ex As Exception
+            Logger.Warn(ex, "打开翻译插件设置页失败")
+            Hint("打开翻译设置失败，请稍后再试", HintType.Red, False)
+        End Try
+    End Sub
+
+    ''' <summary>浏览器翻译开关变化时，同步所有已打开网页的「译」按钮；关闭时顺手把正在翻译的页面恢复原文。</summary>
+    Public Shared Sub NotifyBrowserTranslateSettingChanged(Enabled As Boolean)
+        Try
+            Dim Pages As PageWeb()
+            SyncLock WebInstances
+                Pages = WebInstances.ToArray()
+            End SyncLock
+            For Each P As PageWeb In Pages
+                Dim Target As PageWeb = P
+                RunInUi(Sub() Target.ApplyBrowserTranslateSetting(Enabled))
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, "同步已打开网页的翻译按钮失败")
+        End Try
+    End Sub
+
+    Private Sub ApplyBrowserTranslateSetting(Enabled As Boolean)
+        Try
+            If Not Enabled Then DisableTranslationOnCurrentPageAsync()
+            UpdateTranslateButtonVisibility(Animate:=False)
+        Catch ex As Exception
+            Logger.Warn(ex, "应用浏览器翻译开关失败")
+        End Try
+    End Sub
 
 #Region "微软登录横幅"
 
@@ -1035,6 +1132,142 @@ Public Class PageWeb
             InitializeCore()
         End If
     End Sub
+
+    ''' <summary>
+    ''' 点击「译」按钮：直接切换当前网页的翻译开关，再点一次关闭翻译。
+    ''' 实际切换由扩展内容脚本执行，宿主侧只通过页面消息触发并同步按钮亮灭状态。
+    ''' </summary>
+    Private Const TranslateToggleScript As String =
+        "(function(){try{window.postMessage({__yqlImmersive:true,action:""toggle""},'*');return 1;}catch(e){return 0;}})()"
+    Private Const TranslateStatusScript As String =
+        "(function(){try{return document.documentElement.getAttribute('data-yql-imt-status')||'Original';}catch(e){return 'Original';}})()"
+
+    Private Sub BtnTranslate_Click() Handles BtnTranslate.Click
+        ToggleTranslationAsync()
+    End Sub
+
+    Private Async Sub ToggleTranslationAsync()
+        Try
+            If Not IsCoreReady OrElse Browser.CoreWebView2 Is Nothing Then Return
+            Dim Raw As String = Await Browser.CoreWebView2.ExecuteScriptAsync(TranslateToggleScript)
+            If UnquoteJsString(Raw) = "1" Then
+                '翻译是异步进行的，稍后几次把按钮亮灭跟真实翻译状态对齐
+                RefreshTranslateStateAsync(180, 450, 900)
+            Else
+                Hint("当前页面暂不支持翻译", HintType.Blue)
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "切换网页翻译失败")
+        End Try
+    End Sub
+
+    ''' <summary>延迟若干毫秒后查询扩展写回页面的翻译状态，并更新按钮外观。</summary>
+    Private Async Sub RefreshTranslateStateAsync(ParamArray DelaysMs As Integer())
+        Try
+            TranslateStateVersion += 1
+            Dim Version As Integer = TranslateStateVersion
+            For Each Delay As Integer In DelaysMs
+                If Delay > 0 Then Await System.Threading.Tasks.Task.Delay(Delay)
+                If Version <> TranslateStateVersion OrElse Not IsCoreReady OrElse Browser.CoreWebView2 Is Nothing Then Return
+                Dim Raw As String = Await Browser.CoreWebView2.ExecuteScriptAsync(TranslateStatusScript)
+                If Version <> TranslateStateVersion OrElse Not IsCoreReady OrElse Browser.CoreWebView2 Is Nothing Then Return
+                Dim Status As String = UnquoteJsString(Raw)
+                Dim Active As Boolean = String.Equals(Status, "Translated", StringComparison.OrdinalIgnoreCase) OrElse
+                                        String.Equals(Status, "Translating", StringComparison.OrdinalIgnoreCase)
+                SetTranslateActive(Active)
+            Next
+        Catch ex As Exception
+            '刷新状态期间可能刚好切页或内核正在关闭，这里不需要打扰用户
+        End Try
+    End Sub
+
+    Private Sub SetTranslateActive(Active As Boolean)
+        Dim ShownActive As Boolean = TranslateActiveLayer IsNot Nothing AndAlso TranslateActiveLayer.Opacity > 0.001
+        If IsTranslationActive = Active AndAlso ShownActive = Active Then Return
+        IsTranslationActive = Active
+        Try
+            If TranslateActiveLayer IsNot Nothing Then
+                Dim Fade As New System.Windows.Media.Animation.DoubleAnimation(If(Active, 0.14, 0.0), New Duration(TimeSpan.FromMilliseconds(140)))
+                TranslateActiveLayer.BeginAnimation(UIElement.OpacityProperty, Fade)
+            End If
+            If TxtTranslate IsNot Nothing Then
+                TxtTranslate.SetResourceReference(TextBlock.ForegroundProperty, If(Active, "ColorBrush3", "BrushText2"))
+            End If
+            If BtnTranslate IsNot Nothing Then
+                BtnTranslate.ToolTip = If(Active, "关闭翻译", "翻译当前网页")
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "更新翻译按钮状态失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 按当前设置、扩展是否就绪和当前网址决定是否显示工具栏「译」按键；
+    ''' 从隐藏变为显示时播放入场动画（淡入并上移归位），关闭开关或进入扩展设置页时收起。
+    ''' </summary>
+    Private Sub UpdateTranslateButtonVisibility(Optional Animate As Boolean = False)
+        Try
+            If BtnTranslate Is Nothing Then Return
+            Dim IsLogin As Boolean = PendingLoginSession IsNot Nothing OrElse LoginSession IsNot Nothing
+            Dim Enabled As Boolean = Settings.Get(Of Boolean)("UiBrowserTranslate")
+            Dim HasExtension As Boolean = Not String.IsNullOrWhiteSpace(ModWebExtension.GetImmersiveExtensionId())
+            Dim CurrentUrl As String = ""
+            Try
+                If IsCoreReady AndAlso Browser.Source IsNot Nothing Then CurrentUrl = Browser.Source.ToString()
+            Catch
+            End Try
+            Dim IsExtensionPage As Boolean = CurrentUrl.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase) OrElse
+                                             CurrentUrl.StartsWith("edge-extension://", StringComparison.OrdinalIgnoreCase)
+            Dim Show As Boolean = Not IsLogin AndAlso Enabled AndAlso HasExtension AndAlso Not IsExtensionPage AndAlso Not OpenTranslationSettingsPending
+            If Show Then
+                If BtnTranslate.Visibility = Visibility.Visible Then Return
+                BtnTranslate.Visibility = Visibility.Visible
+                BtnTranslate.IsHitTestVisible = True
+                If Animate AndAlso IsLoaded Then
+                    AniStop("PageWeb Translate Enter")
+                    BtnTranslate.Opacity = 0
+                    BtnTranslate.RenderTransform = New TranslateTransform(0, 14)
+                    AniStart({
+                        AaOpacity(BtnTranslate, 1, 220, 0, New AniEaseOutFluent(AniEasePower.Weak)),
+                        AaTranslateY(BtnTranslate, -14, 300, 0, New AniEaseOutFluent(AniEasePower.Weak))
+                    }, "PageWeb Translate Enter")
+                Else
+                    BtnTranslate.Opacity = 1
+                    BtnTranslate.RenderTransform = Transform.Identity
+                End If
+            Else
+                If BtnTranslate.Visibility = Visibility.Visible Then AniStop("PageWeb Translate Enter")
+                BtnTranslate.Visibility = Visibility.Collapsed
+                BtnTranslate.Opacity = 1
+                BtnTranslate.RenderTransform = Transform.Identity
+                SetTranslateActive(False)
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "更新翻译按钮显隐失败")
+        End Try
+    End Sub
+
+    Private Async Sub DisableTranslationOnCurrentPageAsync()
+        Try
+            Dim WasActive As Boolean = IsTranslationActive
+            TranslateStateVersion += 1
+            SetTranslateActive(False)
+            If Not WasActive OrElse Not IsCoreReady OrElse Browser.CoreWebView2 Is Nothing Then Return
+            '关闭浏览器翻译时，把当前正在翻译的网页恢复成原文
+            Await Browser.CoreWebView2.ExecuteScriptAsync(TranslateToggleScript)
+        Catch ex As Exception
+            Logger.Warn(ex, "关闭浏览器翻译时恢复原文失败")
+        End Try
+    End Sub
+
+    Private Shared Function UnquoteJsString(Raw As String) As String
+        If String.IsNullOrEmpty(Raw) Then Return ""
+        Dim S As String = Raw.Trim()
+        If S.Length >= 2 AndAlso S(0) = """"c AndAlso S(S.Length - 1) = """"c Then
+            S = S.Substring(1, S.Length - 2)
+        End If
+        Return S
+    End Function
 
     Private Sub BtnExternal_Click() Handles BtnExternal.Click
         Try

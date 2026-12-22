@@ -229,11 +229,13 @@ Public Class MyListItem
                             .SnapsToDevicePixels = True, .UseLayoutRounding = False}
                     RenderOptions.SetBitmapScalingMode(PathLogo, BitmapScalingMode.Linear)
                 ElseIf _Logo.EndsWithF(".png", True) OrElse _Logo.EndsWithF(".jpg", True) OrElse _Logo.EndsWithF(".webp", True) Then
-                    '位图
+                    '位图：列表图标统一用共享的 64px 缩略图冻结画刷，避免每行对原图做软件缩放
+                    Dim LogoBrush As ImageBrush = MyBitmap.GetListIconBrush(_Logo, 64)
+                    If LogoBrush Is Nothing Then LogoBrush = CType(New MyBitmap(_Logo), ImageBrush)
                     PathLogo = New Canvas With {
                             .Tag = Me,
                             .IsHitTestVisible = LogoClickable,
-                            .Background = New MyBitmap(_Logo),
+                            .Background = LogoBrush,
                             .RenderTransformOrigin = New Point(0.5, 0.5),
                             .RenderTransform = New ScaleTransform With {.ScaleX = LogoScale, .ScaleY = LogoScale},
                             .SnapsToDevicePixels = True, .UseLayoutRounding = False,

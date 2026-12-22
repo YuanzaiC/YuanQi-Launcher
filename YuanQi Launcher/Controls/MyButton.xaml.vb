@@ -64,6 +64,34 @@ Public Class MyButton
     ''' </summary>
     Public Property ForceWhiteText As Boolean = False
 
+    Private _SmoothTextTransform As Boolean = False
+    ''' <summary>
+    ''' 文字需要随按钮一起做位移 / 缩放动画时开启：改用矢量文本并关闭像素对齐，
+    ''' 否则 Display 模式会把字形钉在整像素上，按钮已经在平滑移动，文字却一格格跳，看起来像慢半拍。
+    ''' </summary>
+    Public Property SmoothTextTransform As Boolean
+        Get
+            Return _SmoothTextTransform
+        End Get
+        Set(value As Boolean)
+            If _SmoothTextTransform = value Then Return
+            _SmoothTextTransform = value
+            ApplyTextRenderMode()
+        End Set
+    End Property
+
+    Private Sub ApplyTextRenderMode()
+        If LabText Is Nothing Then Return
+        If _SmoothTextTransform Then
+            TextOptions.SetTextFormattingMode(LabText, TextFormattingMode.Ideal)
+            TextOptions.SetTextRenderingMode(LabText, TextRenderingMode.ClearType)
+            LabText.SnapsToDevicePixels = False
+        Else
+            TextOptions.SetTextFormattingMode(LabText, TextFormattingMode.Display)
+            LabText.SnapsToDevicePixels = True
+        End If
+    End Sub
+
     Private _UseGrayDisabledBackground As Boolean = False
     ''' <summary>
     ''' 禁用时使用灰色背景和白色文字，而不是浅色背景和灰色文字。
@@ -193,6 +221,7 @@ Public Class MyButton
     Private Const AnimationColorOut As Integer = 200
     Private Sub RefreshColor(Optional obj = Nothing, Optional e = Nothing) Handles Me.MouseEnter, Me.MouseLeave, Me.Loaded, Me.IsEnabledChanged
         Try
+            ApplyTextRenderMode()
             UpdateAccentShadow(IsMouseOver)
             If UseGrayDisabledBackground Then
                 RefreshGrayDisabledColor(IsLoaded AndAlso AniControlEnabled = 0)

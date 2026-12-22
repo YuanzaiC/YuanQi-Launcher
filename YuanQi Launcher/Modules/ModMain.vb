@@ -176,6 +176,30 @@ EndHint:
         }, "Hint Hide " & Control.Tag(1))
     End Sub
 
+    ''' <summary>
+    ''' 立刻收起指定 Key 的提示气泡（带渐隐），用于只属于某个页面的提示，离开页面时不要带到别的页面。
+    ''' </summary>
+    Public Sub HideHintWithKey(Key As String)
+        If String.IsNullOrEmpty(Key) Then Return
+        Try
+            If FrmMain Is Nothing OrElse FrmMain.PanHint Is Nothing Then Return
+            For Each Control As Border In FrmMain.PanHint.Children.Cast(Of Border)().ToArray()
+                If Control.Tag Is Nothing OrElse Control.Tag.Length < 4 OrElse Not CBool(Control.Tag(0)) Then Continue For
+                If Not String.Equals(CStr(Control.Tag(3)), Key) Then Continue For
+                AniStop("Hint Hide " & Control.Tag(1))
+                Control.IsHitTestVisible = False
+                AniStart({
+                    AaX(Control, -10, 160, , New AniEaseInFluent),
+                    AaOpacity(Control, -1, 140, , New AniEaseInFluent),
+                    AaCode(Sub() Control.Tag(0) = False),
+                    AaCode(Sub() FrmMain.PanHint.Children.Remove(Control), , True)
+                }, "Hint Hide " & Control.Tag(1), True)
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, "按标识收起提示失败")
+        End Try
+    End Sub
+
     Private Sub HideAllHint()
         For Each Control As Border In FrmMain.PanHint.Children.Cast(Of Border)().ToArray()
             Control.IsHitTestVisible = False

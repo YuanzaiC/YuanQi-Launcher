@@ -58,6 +58,39 @@ Public Module ModDropImport
         End Try
     End Function
 
+    ''' <summary>
+    ''' 判断拖入的路径是不是整合包：.mrpack、带整合包清单的 .zip/.文件夹，.rar 交给安装器给出格式提示。
+    ''' 只检查根目录或一层目录里的清单文件，和 ModpackInstall 的识别范围保持一致。
+    ''' </summary>
+    Public Function IsModpackFile(Path As String) As Boolean
+        Try
+            If String.IsNullOrWhiteSpace(Path) Then Return False
+            If DirectoryUtils.Exists(Path) Then
+                Return FileUtils.Exists(IO.Path.Combine(Path, "manifest.json")) OrElse
+                       FileUtils.Exists(IO.Path.Combine(Path, "modrinth.index.json"))
+            End If
+            If Not FileUtils.Exists(Path) Then Return False
+            Dim Ext As String = IO.Path.GetExtension(Path).ToLowerInvariant()
+            If Ext = ".mrpack" OrElse Ext = ".rar" Then Return True
+            If Ext <> ".zip" Then Return False
+            Using Zip As ZipArchive = ZipFile.OpenRead(Path)
+                For Each Entry As ZipArchiveEntry In Zip.Entries
+                    Dim Full As String = Entry.FullName.Replace("\"c, "/"c)
+                    Dim Parts As String() = Full.Split("/"c)
+                    Dim Leaf As String = If(Parts.Length = 1, Parts(0), If(Parts.Length = 2, Parts(1), ""))
+                    If Leaf = "" Then Continue For
+                    Select Case Leaf.ToLowerInvariant()
+                        Case "mcbbs.packmeta", "mmc-pack.json", "modrinth.index.json", "manifest.json", "modpack.json", "modpack.zip", "modpack.mrpack"
+                            Return True
+                    End Select
+                Next
+            End Using
+        Catch ex As Exception
+            Logger.Warn(ex, $"判断整合包文件失败：{Path}")
+        End Try
+        Return False
+    End Function
+
     Private Function DetectFolder(Path As String) As DropKind
         Try
             If FileUtils.Exists(IO.Path.Combine(Path, "level.dat")) Then Return DropKind.Map

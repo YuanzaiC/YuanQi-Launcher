@@ -30,6 +30,14 @@
                     <local:MyCheckBox Text="允许多开启动器" Height="22" x:Name="CheckMultiInstance" local:SettingService.Key="SystemMultiInstance" />
                     <local:MyCheckBox Text="自动设置为中文" Height="22" Margin="0,6,0,0" x:Name="CheckHelpChinese" local:SettingService.Key="ToolHelpChinese"
                                       ToolTip="帮助页面自动切换为中文。" />
+                    <StackPanel Orientation="Horizontal" Height="28" Margin="0,6,0,0">
+                        <local:MyCheckBox Text="浏览器翻译" Height="22" x:Name="CheckBrowserTranslate" local:SettingService.Key="UiBrowserTranslate"
+                                          VerticalAlignment="Center"
+                                          ToolTip="在内置网页中启用「沉浸式翻译」扩展，开启后网页工具栏会显示「译」按钮。" />
+                        <local:MyButton Height="26" x:Name="BtnBrowserTranslateSettings" MinWidth="92" Text="翻译设置" Padding="12,0" Margin="14,0,0,0"
+                                        VerticalAlignment="Center" Visibility="Collapsed"
+                                        ToolTip="打开浏览器翻译插件的设置页。" />
+                    </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,6">
                         <TextBlock Text="皮肤管理入口" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{StaticResource ColorBrushGray2}" />
                         <local:MyComboBox x:Name="ComboSkinEntry" local:SettingService.Key="UiSkinEntry"
@@ -89,30 +97,30 @@
                 </StackPanel>
             </local:MyCard>
 
-            <local:MyCard Margin="0,0,0,15" Title="缓存">
+            <local:MyCard Margin="0,0,0,15" Title="占用">
                 <StackPanel Margin="25,40,25,20">
                     <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="0,0,0,10"
-                        Text="联网数据、地图瓦片、头像与内置网页的数据都缓存在程序目录里。清理后用到时自动重新生成，存档与游戏不受影响。" />
+                        Text="统计启动器目录与当前游戏文件夹的全部占用，明细按占用从大到小排列，不显示没有占用的条目。红色清理按键是不推荐清理的内容，会先确认再清理；「清理推荐项」只清理临时文件、缓存与日志等不影响正常使用的内容。" />
                     <Grid Margin="0,2,0,2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock x:Name="LabCacheTotal" FontSize="13.5" VerticalAlignment="Center" Text="正在统计缓存占用……" />
+                            <TextBlock x:Name="LabCacheTotal" FontSize="13.5" VerticalAlignment="Center" Text="正在统计占用……" />
                             <TextBlock x:Name="LabCacheSub" FontSize="11.5" Margin="10,1,0,0" VerticalAlignment="Center" Foreground="{StaticResource ColorBrushGray4}" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal">
                             <local:MyButton Height="32" x:Name="BtnCacheRefresh" MinWidth="96" Text="重新统计" Padding="13,0" Margin="0,0,10,0"
-                                ToolTip="重新扫描各缓存目录的占用。" />
+                                ToolTip="重新扫描各目录的占用。" />
                             <local:MyButton Height="32" x:Name="BtnCacheOpen" MinWidth="120" Text="打开缓存文件夹" Padding="13,0" Margin="0,0,10,0"
                                 ToolTip="在资源管理器里打开 YQL\Cache。" />
-                            <local:MyButton Height="32" x:Name="BtnCacheClearAll" MinWidth="100" Text="全部清理" Padding="13,0"
-                                ToolTip="清理下面列出的全部缓存，之后用到时自动重新生成。" />
+                            <local:MyButton Height="32" x:Name="BtnCacheClearAll" MinWidth="108" Text="清理推荐项" Padding="13,0"
+                                ToolTip="清理临时文件、缓存与日志等推荐清理的内容，之后用到时会自动重新生成。" />
                         </StackPanel>
                     </Grid>
                     <local:MyButton Height="28" x:Name="BtnCacheExpand" MinWidth="120" HorizontalAlignment="Left" Padding="13,0" Margin="0,10,0,0"
-                        Text="展开各类占用 ▾" ToolTip="按类别查看各部分占用了多少，可以单独清理。" />
+                        Text="展开占用明细 ▾" ToolTip="查看整个启动器的占用分配，可以单独清理各类缓存。" />
                     <StackPanel x:Name="PanCacheList" Margin="0,2,0,0" Visibility="Collapsed" />
                 </StackPanel>
             </local:MyCard>

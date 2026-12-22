@@ -1,8 +1,8 @@
 Imports System.IO
 
 ''' <summary>
-''' 缓存管理：把散落在程序目录里的各类缓存归类、统计占用、按需清理。
-''' 这些内容都在 YQL 下，删掉只会让用到的东西重新生成，不影响存档与游戏本身。
+''' 占用管理：统计整个启动器与当前游戏文件夹的磁盘占用，并把可清理的缓存归类、按需清理。
+''' 推荐清理项只包含删掉后会自动重新生成、不影响正常使用的内容。
 ''' </summary>
 Public Module CacheManager
 
@@ -23,6 +23,22 @@ Public Module CacheManager
         GameLogs
         CrashReports
         LauncherLogs
+        GameVersions
+        GameAssets
+        GameLibraries
+        GameOther
+        LauncherRuntime
+        LauncherExtension
+        LauncherResources
+        LauncherProgram
+        LauncherOther
+    End Enum
+
+    ''' <summary>占用明细里的分组。</summary>
+    Public Enum OccupancyGroup
+        Game = 0
+        Launcher = 1
+        Cleanup = 2
     End Enum
 
     ''' <summary>一类缓存里的一个目标：整个目录（递归），或目录下匹配通配符的文件。</summary>
@@ -34,13 +50,16 @@ Public Module CacheManager
         Public SkipRecentMinutes As Integer
     End Class
 
-    ''' <summary>一类缓存。</summary>
+    ''' <summary>一类占用。</summary>
     Public Class CacheCategory
         Public Kind As CacheKind
+        Public Group As OccupancyGroup
         Public Name As String
         Public Hint As String
         ''' <summary>清理前的确认正文；Nothing 表示不用确认，直接清理。</summary>
         Public Confirm As String
+        ''' <summary>是否属于「清理推荐项」：清理后自动重新生成，不影响启动器正常使用。False 的条目使用红色清理按键。</summary>
+        Public Recommended As Boolean
         Public Targets As New List(Of CacheTarget)
         '以下为统计结果
         Public Bytes As Long
@@ -58,59 +77,99 @@ Public Module CacheManager
         Return New CacheTarget With {.Path = Path, .Pattern = Pattern, .SkipRecentMinutes = SkipRecentMinutes}
     End Function
 
-    Private Function C(Kind As CacheKind, Name As String, Hint As String, Confirm As String, ParamArray Targets As CacheTarget()) As CacheCategory
-        Dim Cat As New CacheCategory With {.Kind = Kind, .Name = Name, .Hint = Hint, .Confirm = Confirm}
-        Cat.Targets.AddRange(Targets)
+    Private Function Build(Kind As CacheKind, Group As OccupancyGroup, Name As String, Hint As String,
+                           Confirm As String, Recommended As Boolean, ParamArray Targets As CacheTarget()) As CacheCategory
+        Dim Cat As New CacheCategory With {.Kind = Kind, .Group = Group, .Name = Name, .Hint = Hint, .Confirm = Confirm, .Recommended = Recommended}
+        If Targets IsNot Nothing Then Cat.Targets.AddRange(Targets)
         Return Cat
     End Function
 
-    ''' <summary>全部缓存分类（不含统计结果），按占用大小的经验顺序排列。</summary>
+    ''' <summary>拼接当前游戏文件夹下的子路径；未选择游戏文件夹时返回空串，避免扫描相对路径。</summary>
+    Private Function McSub(RelativePath As String) As String
+        If String.IsNullOrWhiteSpace(McFolderSelected) Then Return ""
+        Return PathUtils.AddSlashSuffix(McFolderSelected) & RelativePath
+    End Function
+
+    ''' <summary>全部占用分类（不含统计结果）。推荐清理项排在各分组里，非推荐项带红色清理按键和二次确认。</summary>
     Public Function GetCategories() As List(Of CacheCategory)
         Return New List(Of CacheCategory) From {
-            C(CacheKind.SeedMap, "地图瓦片",
-              "查看过的种子地图区域。清理后再次查看会重新计算，存档不受影响。", Nothing,
-              T(SeedMapCache.RootDir())),
-            C(CacheKind.WebData, "内置网页数据",
-              "在启动器里打开网页时浏览器留下的数据，通常是最占空间的一项。清理会退出这些网页的登录状态。",
-              "清理后会退出所有内置网页的登录状态，相关网站需要重新登录。" & vbCrLf & "确定要清理吗？",
+            Build(CacheKind.GameVersions, OccupancyGroup.Game, "游戏版本",
+              "当前游戏文件夹里已安装的各个版本，包含版本隔离的存档、Mod 与配置。",
+              "将删除所有已安装的游戏版本（versions 文件夹），版本隔离的存档、Mod 与配置也会一起消失，无法恢复。" & vbCrLf & "确定要清理吗？", False,
+              T(McSub("versions"))),
+            Build(CacheKind.GameAssets, OccupancyGroup.Game, "游戏资源文件",
+              "游戏音效、语言等资源文件。",
+              "将删除游戏资源文件（assets 文件夹），已安装版本会缺失音效、语言等内容，需要重新下载才能恢复。" & vbCrLf & "确定要清理吗？", False,
+              T(McSub("assets"))),
+            Build(CacheKind.GameLibraries, OccupancyGroup.Game, "游戏运行库",
+              "游戏与加载器运行所需的库文件。",
+              "将删除游戏运行库（libraries 文件夹），已安装版本将无法启动，需要重新下载才能恢复。" & vbCrLf & "确定要清理吗？", False,
+              T(McSub("libraries"))),
+            Build(CacheKind.GameOther, OccupancyGroup.Game, "其他游戏文件",
+              "存档、Mod、资源包、配置等未归入上面几类的游戏文件。",
+              "将删除当前游戏文件夹里未归类的其他游戏文件，其中可能包含存档、Mod、资源包与配置，删除后无法恢复。" & vbCrLf & "确定要清理吗？", False),
+            Build(CacheKind.WebData, OccupancyGroup.Launcher, "内置网页数据",
+              "在启动器里打开网页时浏览器留下的数据，通常很占空间。",
+              "清理后会退出所有内置网页的登录状态，相关网站需要重新登录。" & vbCrLf & "确定要清理吗？", False,
               T(Paths.Base & "YQL\WebView2")),
-            C(CacheKind.NetApi, "联网数据",
-              "版本列表、接口信息等联网结果。清理后下次用到时重新获取。", Nothing,
+            Build(CacheKind.LauncherRuntime, OccupancyGroup.Launcher, "Java 运行环境",
+              "启动器自动下载的 Java 运行环境，用于启动需要该环境的游戏版本。",
+              "将删除启动器下载的 Java 运行环境，需要该环境的游戏版本将无法启动，之后再启动时会重新下载。" & vbCrLf & "确定要清理吗？", False,
+              T(Paths.Base & "YQL\Runtime")),
+            Build(CacheKind.LauncherExtension, OccupancyGroup.Launcher, "浏览器扩展",
+              "内置网页翻译扩展解压出的文件，下次打开内置网页时会重新解压。",
+              "将删除解压出的浏览器翻译扩展文件，下次打开内置网页时会重新解压恢复。" & vbCrLf & "确定要清理吗？", False,
+              T(Paths.Base & "YQL\Extensions")),
+            Build(CacheKind.LauncherResources, OccupancyGroup.Launcher, "启动器资源",
+              "界面图片、视频、联机组件等随启动器附带的资源。",
+              "将删除启动器附带的界面素材与组件资源，部分界面或功能会显示异常，需要重新安装启动器才能恢复。" & vbCrLf & "确定要清理吗？", False,
+              T(Paths.Base & "Resources"), T(Paths.Base & "Videos"), T(Paths.BaseThenName & "Videos"), T(Paths.Base & "Terracotta")),
+            Build(CacheKind.LauncherProgram, OccupancyGroup.Launcher, "启动器程序",
+              "启动器程序本身及其运行所需的组件。",
+              "将删除启动器程序文件，删除后启动器可能无法再次启动，需要重新安装才能恢复。" & vbCrLf & "确定要清理吗？", False),
+            Build(CacheKind.LauncherOther, OccupancyGroup.Launcher, "其他启动器数据",
+              "启动器设置、账号数据与其它未归类的启动器文件。",
+              "将删除启动器设置、账号数据与其他未归类的启动器文件，设置与登录状态可能丢失。" & vbCrLf & "确定要清理吗？", False),
+            Build(CacheKind.SeedMap, OccupancyGroup.Cleanup, "地图瓦片",
+              "查看过的种子地图区域。清理后再次查看会重新计算，存档不受影响。", Nothing, True,
+              T(SeedMapCache.RootDir())),
+            Build(CacheKind.NetApi, OccupancyGroup.Cleanup, "联网数据",
+              "版本列表、接口信息等联网结果。清理后下次用到时重新获取。", Nothing, True,
               T(PathCache & "Net")),
-            C(CacheKind.HelpPage, "帮助页面",
-              "打开过的帮助页内容。清理后再次打开会重新下载。", Nothing,
+            Build(CacheKind.HelpPage, OccupancyGroup.Cleanup, "帮助页面",
+              "打开过的帮助页内容。清理后再次打开会重新下载。", Nothing, True,
               T(PathCache & "Page")),
-            C(CacheKind.CommandIds, "指令数据",
-              "游戏指令的候选列表（物品、方块、实体等）。清理后下次打开指令查询时重新读取。", Nothing,
+            Build(CacheKind.CommandIds, OccupancyGroup.Cleanup, "指令数据",
+              "游戏指令的候选列表（物品、方块、实体等）。清理后下次打开指令查询时重新读取。", Nothing, True,
               T(PathCache & "CommandIds")),
-            C(CacheKind.ResourceSearch, "资源搜索",
-              "资源搜索的第一页结果。清理后重新搜索即可。", Nothing,
+            Build(CacheKind.ResourceSearch, OccupancyGroup.Cleanup, "资源搜索",
+              "资源搜索的第一页结果。清理后重新搜索即可。", Nothing, True,
               T(PathCache & "ResourceSearch")),
-            C(CacheKind.SkinAvatar, "皮肤与头像",
-              "下载过的皮肤与账户头像。清理后会重新下载，网络不好时头像可能短时间内显示为默认头像。", Nothing,
+            Build(CacheKind.SkinAvatar, OccupancyGroup.Cleanup, "皮肤与头像",
+              "下载过的皮肤与账户头像。清理后会重新下载，网络不好时头像可能短时间内显示为默认头像。", Nothing, True,
               T(PathCache & "Skin"), T(PathCache & "Accounts"), T(PathCache & "Uuid")),
-            C(CacheKind.LocalModInfo, "本地 Mod 信息",
-              "识别本地 Mod 文件得到的信息。清理后重新进入 Mod 管理页时会重新识别一次。", Nothing,
+            Build(CacheKind.LocalModInfo, OccupancyGroup.Cleanup, "本地 Mod 信息",
+              "识别本地 Mod 文件得到的信息。清理后重新进入 Mod 管理页时会重新识别一次。", Nothing, True,
               T(PathCache & "LocalMod.json"), T(PathCache & "ModHash.ini")),
-            C(CacheKind.News, "新闻",
-              "主页新闻的最后一版内容。清理后重新获取。", Nothing,
+            Build(CacheKind.News, OccupancyGroup.Cleanup, "新闻",
+              "主页新闻的最后一版内容。清理后重新获取。", Nothing, True,
               T(PathCache & "NewsLatest.json")),
-            C(CacheKind.UpdateNotes, "更新说明",
-              "更新完成后弹窗用过的说明文件，清理没有副作用。", Nothing,
+            Build(CacheKind.UpdateNotes, OccupancyGroup.Cleanup, "更新说明",
+              "更新完成后弹窗用过的说明文件，清理没有副作用。", Nothing, True,
               T(PathCache & "Update")),
-            C(CacheKind.TempFiles, "临时文件",
-              "下载中转与临时解压的内容。开始新任务时会清理上次遗留的临时目录；手动清理时会保留最近半小时内改动过的文件。", Nothing,
+            Build(CacheKind.TempFiles, OccupancyGroup.Cleanup, "临时文件",
+              "下载中转与临时解压的内容。手动清理时会保留最近半小时内改动过的文件。", Nothing, True,
               T(PathTemp, Nothing, 30)),
-            C(CacheKind.GameLogs, "游戏日志",
-              "当前文件夹里游戏的 logs 目录，每次启动都会重写。清理不影响游戏与存档。", Nothing,
-              T(McFolderSelected & "logs")),
-            C(CacheKind.CrashReports, "崩溃报告",
-              "游戏崩溃后生成的报告，反馈问题时可能要用到。",
-              "崩溃报告是排查问题的依据，清理后就没法回溯了。" & vbCrLf & "确定要清理吗？",
-              T(McFolderSelected & "crash-reports")),
-            C(CacheKind.LauncherLogs, "启动器日志",
-              "每次启动写下的 Log1~Log5。反馈问题时要用到，平时可以清理。",
-              "清理后以前的启动日志就找不回来了，反馈问题前请不要清理。" & vbCrLf & "确定要清理吗？",
+            Build(CacheKind.GameLogs, OccupancyGroup.Cleanup, "游戏日志",
+              "当前文件夹里游戏的 logs 目录，每次启动都会重写。清理不影响游戏与存档。", Nothing, True,
+              T(McSub("logs"))),
+            Build(CacheKind.CrashReports, OccupancyGroup.Cleanup, "崩溃报告",
+              "游戏崩溃后生成的报告。",
+              "崩溃报告是排查问题的依据，清理后就没法回溯了。" & vbCrLf & "确定要清理吗？", False,
+              T(McSub("crash-reports"))),
+            Build(CacheKind.LauncherLogs, OccupancyGroup.Cleanup, "启动器日志",
+              "每次启动写下的 Log1~Log5。",
+              "清理后以前的启动日志就找不回来了，反馈问题前请不要清理。" & vbCrLf & "确定要清理吗？", False,
               T(Paths.BaseThenName, "Log*.txt"))
         }
     End Function
@@ -119,12 +178,12 @@ Public Module CacheManager
 
 #Region "统计"
 
-    ''' <summary>统计单类缓存的占用。</summary>
+    ''' <summary>统计单类占用的占用。</summary>
     Public Sub Measure(Cat As CacheCategory)
         Dim Bytes As Long = 0
         Dim Count As Integer = 0
         For Each Target In Cat.Targets
-            For Each Info In CollectFiles(Target)
+            For Each Info In CollectFiles(Target, True)
                 Bytes += Info.Length
                 Count += 1
             Next
@@ -133,18 +192,251 @@ Public Module CacheManager
         Cat.Files = Count
     End Sub
 
-    ''' <summary>统计全部缓存分类的占用。可以在后台线程调用。</summary>
+    Private Sub AddFileSize(FilePath As String, ByRef Bytes As Long, ByRef Files As Integer)
+        Try
+            Dim Info As New IO.FileInfo(FilePath)
+            If Info.Exists Then
+                Bytes += Info.Length
+                Files += 1
+            End If
+        Catch ex As Exception
+            '单个文件读不到属性就跳过
+        End Try
+    End Sub
+
+    Private Function TryFileInfo(FilePath As String) As IO.FileInfo
+        Try
+            Dim Info As New IO.FileInfo(FilePath)
+            If Info.Exists Then Return Info
+        Catch ex As Exception
+            '单个文件读不到属性就跳过
+        End Try
+        Return Nothing
+    End Function
+
+    Private Function IsPathUnderOrSame(Path As String, Root As String) As Boolean
+        If String.IsNullOrWhiteSpace(Path) OrElse String.IsNullOrWhiteSpace(Root) Then Return False
+        Return PathUtils.IsSame(Path, Root) OrElse PathUtils.IsParentOf(Root, Path)
+    End Function
+
+    Private Function IsAnyPathUnderOrSame(Path As String, Roots As IEnumerable(Of String)) As Boolean
+        If Roots Is Nothing Then Return False
+        For Each Root As String In Roots
+            If IsPathUnderOrSame(Path, Root) Then Return True
+        Next
+        Return False
+    End Function
+
+    Private Function GameOtherExcludedSubfolders() As String()
+        Return {McSub("versions"), McSub("libraries"), McSub("assets"), McSub("logs"), McSub("crash-reports")}
+    End Function
+
+    ''' <summary>收集一个文件夹下除指定直接子文件夹以外的全部文件（含根目录第一层文件）。</summary>
+    Private Function CollectFolderExcludingSubfolders(Root As String, ExcludedSubfolders As String()) As List(Of IO.FileInfo)
+        Dim Result As New List(Of IO.FileInfo)
+        If String.IsNullOrWhiteSpace(Root) OrElse Not DirectoryUtils.Exists(Root) Then Return Result
+        Try
+            For Each SubDir As String In DirectoryUtils.EnumerateDirectories(Root, False)
+                Dim Skip As Boolean = False
+                If ExcludedSubfolders IsNot Nothing Then
+                    For Each Ex As String In ExcludedSubfolders
+                        If Not String.IsNullOrWhiteSpace(Ex) AndAlso PathUtils.IsSame(SubDir, Ex) Then
+                            Skip = True
+                            Exit For
+                        End If
+                    Next
+                End If
+                If Skip Then Continue For
+                For Each FilePath As String In DirectoryUtils.EnumerateFiles(SubDir, True)
+                    Dim Info As IO.FileInfo = TryFileInfo(FilePath)
+                    If Info IsNot Nothing Then Result.Add(Info)
+                Next
+            Next
+            For Each FilePath As String In DirectoryUtils.EnumerateFiles(Root, False)
+                Dim Info As IO.FileInfo = TryFileInfo(FilePath)
+                If Info IsNot Nothing Then Result.Add(Info)
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, $"统计目录占用失败：{Root}")
+        End Try
+        Return Result
+    End Function
+
+    Private Function CollectTopLevelFiles(Root As String) As List(Of IO.FileInfo)
+        Dim Result As New List(Of IO.FileInfo)
+        If String.IsNullOrWhiteSpace(Root) OrElse Not DirectoryUtils.Exists(Root) Then Return Result
+        Try
+            For Each FilePath As String In DirectoryUtils.EnumerateFiles(Root, False)
+                Dim Info As IO.FileInfo = TryFileInfo(FilePath)
+                If Info IsNot Nothing Then Result.Add(Info)
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, $"枚举目录文件失败：{Root}")
+        End Try
+        Return Result
+    End Function
+
+    ''' <summary>把文件列表汇总到分类的统计结果里。</summary>
+    Private Sub ApplyFilesToCategory(Cat As CacheCategory, Files As List(Of IO.FileInfo))
+        Dim Bytes As Long = 0
+        For Each Info In Files
+            Bytes += Info.Length
+        Next
+        Cat.Bytes = Bytes
+        Cat.Files = Files.Count
+    End Sub
+
+    ''' <summary>其他游戏文件：当前游戏文件夹里除版本、运行库、资源、日志、崩溃报告以外的文件。</summary>
+    Private Sub MeasureGameOther(Cat As CacheCategory)
+        ApplyFilesToCategory(Cat, CollectFolderExcludingSubfolders(McFolderSelected, GameOtherExcludedSubfolders()))
+    End Sub
+
+    Private Function IsLauncherLogName(FileName As String) As Boolean
+        Return FileName Like "Log*.txt"
+    End Function
+
+    ''' <summary>启动器程序：程序目录第一层的文件。</summary>
+    Private Sub MeasureLauncherProgram(Cat As CacheCategory)
+        ApplyFilesToCategory(Cat, CollectTopLevelFiles(Paths.Base))
+    End Sub
+
+    ''' <summary>统计程序目录内、但不在当前游戏文件夹里的全部文件（含程序自己与 YQL）。</summary>
+    Private Sub MeasureBaseExcludingMc(ByRef Bytes As Long, ByRef Files As Integer)
+        Bytes = 0
+        Files = 0
+        Try
+            If String.IsNullOrWhiteSpace(Paths.Base) OrElse Not DirectoryUtils.Exists(Paths.Base) Then Return
+            Dim McFolder As String = If(McFolderSelected, "").Trim()
+            Dim HasMc As Boolean = McFolder <> "" AndAlso DirectoryUtils.Exists(McFolder)
+            For Each SubDir As String In DirectoryUtils.EnumerateDirectories(Paths.Base, False)
+                Try
+                    '当前游戏文件夹整个跳过，它由游戏相关的几类单独统计
+                    If HasMc AndAlso (PathUtils.IsSame(SubDir, McFolder) OrElse PathUtils.IsParentOf(McFolder, SubDir)) Then Continue For
+                    For Each FilePath As String In DirectoryUtils.EnumerateFiles(SubDir, True)
+                        If HasMc AndAlso PathUtils.IsParentOf(McFolder, FilePath) Then Continue For
+                        AddFileSize(FilePath, Bytes, Files)
+                    Next
+                Catch ex As Exception
+                    Logger.Warn(ex, $"统计启动器目录占用失败：{SubDir}")
+                End Try
+            Next
+            For Each FilePath As String In DirectoryUtils.EnumerateFiles(Paths.Base, False)
+                AddFileSize(FilePath, Bytes, Files)
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, "统计启动器目录占用失败")
+        End Try
+    End Sub
+
+    ''' <summary>其他启动器数据：程序目录里除游戏文件夹、根目录文件、已单独分类的启动器内容以外剩下的文件。</summary>
+    Private Function CollectLauncherOtherFiles() As List(Of IO.FileInfo)
+        Dim Result As New List(Of IO.FileInfo)
+        If String.IsNullOrWhiteSpace(Paths.Base) OrElse Not DirectoryUtils.Exists(Paths.Base) Then Return Result
+        Try
+            Dim McFolder As String = If(McFolderSelected, "").Trim()
+            Dim ExcludedRoots As New List(Of String) From {
+                McFolder,
+                Paths.Base & "YQL\WebView2",
+                Paths.Base & "YQL\Runtime",
+                Paths.Base & "YQL\Extensions",
+                Paths.BaseThenName & "Videos",
+                Paths.Base & "Resources",
+                Paths.Base & "Videos",
+                Paths.Base & "Terracotta",
+                PathTemp,
+                SeedMapCache.RootDir(),
+                PathCache & "Net",
+                PathCache & "Page",
+                PathCache & "CommandIds",
+                PathCache & "ResourceSearch",
+                PathCache & "Skin",
+                PathCache & "Accounts",
+                PathCache & "Uuid",
+                PathCache & "Update"
+            }
+            Dim ExcludedFiles As New List(Of String) From {
+                PathCache & "LocalMod.json",
+                PathCache & "ModHash.ini",
+                PathCache & "NewsLatest.json"
+            }
+            Dim LogFolder As String = Paths.BaseThenName
+            For Each SubDir As String In DirectoryUtils.EnumerateDirectories(Paths.Base, False)
+                If IsAnyPathUnderOrSame(SubDir, ExcludedRoots) Then Continue For
+                For Each FilePath As String In DirectoryUtils.EnumerateFiles(SubDir, True)
+                    If IsAnyPathUnderOrSame(FilePath, ExcludedRoots) Then Continue For
+                    Dim IsExcludedFile As Boolean = False
+                    For Each ExFile As String In ExcludedFiles
+                        If Not String.IsNullOrWhiteSpace(ExFile) AndAlso PathUtils.IsSame(FilePath, ExFile) Then
+                            IsExcludedFile = True
+                            Exit For
+                        End If
+                    Next
+                    If IsExcludedFile Then Continue For
+                    If PathUtils.IsSame(IO.Path.GetDirectoryName(FilePath), LogFolder) AndAlso IsLauncherLogName(IO.Path.GetFileName(FilePath)) Then Continue For
+                    Dim Info As IO.FileInfo = TryFileInfo(FilePath)
+                    If Info IsNot Nothing Then Result.Add(Info)
+                Next
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, "枚举其他启动器数据失败")
+        End Try
+        Return Result
+    End Function
+
+    ''' <summary>其他启动器数据：程序目录里扣除游戏文件夹与已经单独统计的启动器分类后剩下的部分。</summary>
+    Private Sub MeasureLauncherOther(Categories As List(Of CacheCategory))
+        If Categories Is Nothing Then Return
+        Dim Other As CacheCategory = Nothing
+        For Each Cat In Categories
+            If Cat.Kind = CacheKind.LauncherOther Then
+                Other = Cat
+                Exit For
+            End If
+        Next
+        If Other Is Nothing Then Return
+        Dim Bytes As Long = 0
+        Dim Count As Integer = 0
+        MeasureBaseExcludingMc(Bytes, Count)
+        For Each Cat In Categories
+            Select Case Cat.Kind
+                Case CacheKind.LauncherOther, CacheKind.GameVersions, CacheKind.GameAssets, CacheKind.GameLibraries,
+                     CacheKind.GameOther, CacheKind.GameLogs, CacheKind.CrashReports
+                    Continue For
+            End Select
+            Bytes -= Cat.Bytes
+            Count -= Cat.Files
+        Next
+        Other.Bytes = Math.Max(0, Bytes)
+        Other.Files = Math.Max(0, Count)
+    End Sub
+
+    ''' <summary>统计全部占用分类。可以在后台线程调用。</summary>
     Public Sub MeasureAll(Categories As List(Of CacheCategory))
         If Categories Is Nothing Then Return
         For Each Cat In Categories
             Try
-                Measure(Cat)
+                Select Case Cat.Kind
+                    Case CacheKind.GameOther
+                        MeasureGameOther(Cat)
+                    Case CacheKind.LauncherProgram
+                        MeasureLauncherProgram(Cat)
+                    Case CacheKind.LauncherOther
+                        Cat.Bytes = 0
+                        Cat.Files = 0
+                    Case Else
+                        Measure(Cat)
+                End Select
             Catch ex As Exception
                 Cat.Bytes = 0
                 Cat.Files = 0
-                Logger.Warn(ex, $"统计缓存占用失败：{Cat.Name}")
+                Logger.Warn(ex, $"统计占用失败：{Cat.Name}")
             End Try
         Next
+        Try
+            MeasureLauncherOther(Categories)
+        Catch ex As Exception
+            Logger.Warn(ex, "统计其他启动器文件占用失败")
+        End Try
     End Sub
 
     Public Function TotalBytes(Categories As List(Of CacheCategory)) As Long
@@ -165,15 +457,15 @@ Public Module CacheManager
         Return Total
     End Function
 
-    ''' <summary>列出一个目标下应当清理的文件。</summary>
-    Private Function CollectFiles(Target As CacheTarget) As List(Of IO.FileInfo)
+    ''' <summary>列出一个目标下的文件。IgnoreSkipRecent 为 True 时用于统计，连最近临时文件也一起计入占用。</summary>
+    Private Function CollectFiles(Target As CacheTarget, Optional IgnoreSkipRecent As Boolean = False) As List(Of IO.FileInfo)
         Dim Result As New List(Of IO.FileInfo)
         Try
             If Target Is Nothing OrElse String.IsNullOrWhiteSpace(Target.Path) Then Return Result
             '目标本身就是一个文件（LocalMod.json、NewsLatest.json 这类）
             If IO.File.Exists(Target.Path) Then
                 Dim Single_ As New IO.FileInfo(Target.Path)
-                If Target.SkipRecentMinutes = 0 OrElse (Date.Now - Single_.LastWriteTime).TotalMinutes >= Target.SkipRecentMinutes Then Result.Add(Single_)
+                If IgnoreSkipRecent OrElse Target.SkipRecentMinutes = 0 OrElse (Date.Now - Single_.LastWriteTime).TotalMinutes >= Target.SkipRecentMinutes Then Result.Add(Single_)
                 Return Result
             End If
             Dim Folder As String = Target.Path
@@ -183,7 +475,7 @@ Public Module CacheManager
                 Try
                     Dim Info As New IO.FileInfo(FilePath)
                     If Not Info.Exists Then Continue For
-                    If Target.SkipRecentMinutes > 0 AndAlso (Date.Now - Info.LastWriteTime).TotalMinutes < Target.SkipRecentMinutes Then Continue For
+                    If Not IgnoreSkipRecent AndAlso Target.SkipRecentMinutes > 0 AndAlso (Date.Now - Info.LastWriteTime).TotalMinutes < Target.SkipRecentMinutes Then Continue For
                     If Not Recursive AndAlso Not (IO.Path.GetFileName(FilePath) Like Target.Pattern) Then Continue For
                     Result.Add(Info)
                 Catch ex As Exception
@@ -200,31 +492,47 @@ Public Module CacheManager
 
 #Region "清理"
 
-    ''' <summary>清理单类缓存，返回实际删掉的文件数。被占用的文件会跳过。</summary>
+    ''' <summary>清理单类内容，返回实际删掉的文件数。被占用的文件会跳过。</summary>
     Public Function Clear(Cat As CacheCategory) As Integer
         If Cat Is Nothing Then Return 0
+        Dim FilesToDelete As List(Of IO.FileInfo)
+        Dim IsSpecial As Boolean = True
+        Select Case Cat.Kind
+            Case CacheKind.GameOther
+                FilesToDelete = CollectFolderExcludingSubfolders(McFolderSelected, GameOtherExcludedSubfolders())
+            Case CacheKind.LauncherProgram
+                FilesToDelete = CollectTopLevelFiles(Paths.Base)
+            Case CacheKind.LauncherOther
+                FilesToDelete = CollectLauncherOtherFiles()
+            Case Else
+                IsSpecial = False
+                FilesToDelete = New List(Of IO.FileInfo)
+                For Each Target In Cat.Targets
+                    FilesToDelete.AddRange(CollectFiles(Target))
+                Next
+        End Select
         Dim Count As Integer = 0
-        For Each Target In Cat.Targets
-            For Each Info In CollectFiles(Target)
-                Try
-                    FileUtils.Delete(Info.FullName)
-                    Count += 1
-                Catch ex As Exception
-                    '被占用（正在写入的日志、正在下载的临时文件等）就留着
-                End Try
+        For Each Info In FilesToDelete
+            Try
+                FileUtils.Delete(Info.FullName)
+                Count += 1
+            Catch ex As Exception
+                '被占用（正在写入的日志、正在下载的临时文件等）就留着
+            End Try
+        Next
+        If Not IsSpecial Then
+            '整个目录的目标顺手把空文件夹也收掉，免得列表里全是空壳
+            For Each Target In Cat.Targets
+                If Target IsNot Nothing AndAlso Target.Pattern Is Nothing Then RemoveEmptyFolders(Target.Path)
             Next
-        Next
-        '整个目录的目标顺手把空文件夹也收掉，免得列表里全是空壳
-        For Each Target In Cat.Targets
-            If Target IsNot Nothing AndAlso Target.Pattern Is Nothing Then RemoveEmptyFolders(Target.Path)
-        Next
+        End If
         '帮助页有两层内存缓存，磁盘清了内存里还留着旧内容，会看起来「没生效」
         If Cat.Kind = CacheKind.HelpPage Then PageOtherHelpDetail.ClearMemoryCache()
-        Logger.Info($"已清理缓存（{Cat.Name}）：{Count} 个文件")
+        Logger.Info($"已清理占用（{Cat.Name}）：{Count} 个文件")
         Return Count
     End Function
 
-    ''' <summary>清理全部缓存，返回实际删掉的文件数。</summary>
+    ''' <summary>清理全部内容，返回实际删掉的文件数。</summary>
     Public Function ClearAll(Categories As List(Of CacheCategory)) As Integer
         Dim Count As Integer = 0
         If Categories Is Nothing Then Return Count
@@ -232,7 +540,7 @@ Public Module CacheManager
             Try
                 Count += Clear(Cat)
             Catch ex As Exception
-                Logger.Warn(ex, $"清理缓存失败：{Cat.Name}")
+                Logger.Warn(ex, $"清理占用失败：{Cat.Name}")
             End Try
         Next
         Return Count

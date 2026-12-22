@@ -54,6 +54,12 @@ Public Class MySkinCapeDialog
     }
     Private ReadOnly PanStage As New Canvas With {.ClipToBounds = False}
     Private ReadOnly PanFrame As New Border
+    ''' <summary>打开/收起时代表触发入口的那颗图标：从账户处一路飞到预览区，途中逐渐透明。</summary>
+    Private ReadOnly GhostIcon As New Image With {
+        .Stretch = Stretch.Fill,
+        .IsHitTestVisible = False,
+        .Visibility = Visibility.Collapsed
+    }
     Private ReadOnly PanClip As New Grid With {.ClipToBounds = True}
     Private ReadOnly PanBody As New Grid
     Private ReadOnly PanBodyScale As New ScaleTransform(1, 1)
@@ -61,6 +67,8 @@ Public Class MySkinCapeDialog
     Private ReadOnly GhostLabel As New TextBlock
 
     Private ReadOnly FrameFill As New SolidColorBrush(Color.FromRgb(&HFF, &HFF, &HFF))
+    ''' <summary>外框描边单独一份画刷：独立图标按键展开时和白色底一起渐显，不能影响全局资源。</summary>
+    Private ReadOnly FrameBorder As New SolidColorBrush(Color.FromRgb(&HE5, &HE5, &HE5))
 
     Private _Anchor As FrameworkElement
     Private _Closing As Boolean
@@ -72,6 +80,12 @@ Public Class MySkinCapeDialog
     ''' <summary>打开前就量好的触发元素矩形（相对窗口）。
     ''' 挂上浮层之后再量会受宿主布局变化影响，先量后挂保证起点就是触发元素本身。</summary>
     Private _PreRect As Rect? = Nothing
+    ''' <summary>本次打开是否成功截下了入口图标（截取失败则退回原来的原地淡出）。</summary>
+    Private _HasGhost As Boolean = False
+    ''' <summary>入口原本的圆角半径：展开第一帧要和入口一模一样，之后才随背景框一起变化。</summary>
+    Private _AnchorR As Double = 4
+    ''' <summary>头像入口随背景框铺满放大；独立的图标按键不拉伸，只把原尺寸图标摆在背景框中心。</summary>
+    Private _GhostStretch As Boolean = True
 
 #End Region
 
@@ -141,7 +155,9 @@ Public Class MySkinCapeDialog
         FrameShadow.RenderingBias = RenderingBias.Performance
 
         PanFrame.Background = FrameFill
-        PanFrame.BorderBrush = FindResource("BrushBorder")
+        Dim BorderRes As SolidColorBrush = TryCast(FindResource("BrushBorder"), SolidColorBrush)
+        If BorderRes IsNot Nothing Then FrameBorder.Color = BorderRes.Color
+        PanFrame.BorderBrush = FrameBorder
         PanFrame.BorderThickness = New Thickness(1)
         PanFrame.CornerRadius = New CornerRadius(4)
         PanFrame.Width = 1
@@ -152,6 +168,7 @@ Public Class MySkinCapeDialog
         PanFrame.HorizontalAlignment = HorizontalAlignment.Left
         PanFrame.VerticalAlignment = VerticalAlignment.Top
         PanStage.Children.Add(PanFrame)
+        PanStage.Children.Add(GhostIcon)
 
         PanFrame.Child = PanClip
         PanClip.Children.Add(PanBody)
@@ -536,7 +553,7 @@ Public Class MySkinCapeDialog
         Try
             PanCapeList.Children.Clear()
 
-            PanCapeList.Children.Add(BuildCapeRow("", "无披风", "不佩戴披风", Nothing,
+            PanCapeList.Children.Add(BuildCapeRow("", "无披风", "", Nothing,
                                                   Not _Capes.Any(Function(c) c.Active)))
 
             If _Capes.Count = 0 Then
@@ -720,6 +737,10 @@ Public Class MySkinCapeDialog
             _LayoutRetry = 0
             _MorphP = 0
             _Generation += 1
+            _AnchorR = 4
+            _GhostStretch = TypeOf Anchor Is MySkinHead
+            Dim AnchorHead As MySkinHead = TryCast(Anchor, MySkinHead)
+            If AnchorHead IsNot Nothing Then _AnchorR = Math.Max(0, AnchorHead.CornerRadius)
             _Page = 0
             _Busy = False
             _Capes = New List(Of ModSkinApi.CapeInfo)
@@ -735,6 +756,17 @@ Public Class MySkinCapeDialog
             Catch ex As Exception
                 Logger.Warn(ex, "预量皮肤浮层起点失败")
             End Try
+            '在入口还完整显示时截下它的样子：展开时由这张图代替入口飞向预览区并慢慢淡出
+            GhostIcon.Source = Nothing
+            _HasGhost = False
+            GhostIcon.Visibility = Visibility.Collapsed
+            If Anchor IsNot Nothing Then
+                Dim Shot As ImageSource = CaptureAnchorVisual(Anchor)
+                If Shot IsNot Nothing Then
+                    GhostIcon.Source = Shot
+                    _HasGhost = True
+                End If
+            End If
             ApplyTabVisual(0, True)
             PanSkinPage.Visibility = Visibility.Visible
             PanSkinPage.Opacity = 1
@@ -847,6 +879,11 @@ Public Class MySkinCapeDialog
             GhostLabel.FontSize = 13
             PanDim.Opacity = 0
             PanFrame.Visibility = Visibility.Visible
+            If _HasGhost Then
+                GhostIcon.Visibility = Visibility.Visible
+            Else
+                GhostIcon.Visibility = Visibility.Collapsed
+            End If
             MorphStep(0)
 
             If AniControlEnabled <> 0 Then
@@ -887,16 +924,34 @@ Public Class MySkinCapeDialog
             Dim CX As Double = SrcCX + (DstCX - SrcCX) * Pos
             Dim CY As Double = SrcCY + (DstCY - SrcCY) * Pos
 
-            SetFrame(CX - W / 2, CY - H / 2, W, H, 4 + 10 * Math.Pow(P, 0.82) + 4 * Math.Sin(Math.PI * P))
+            Dim FrameX As Double = CX - W / 2
+            Dim FrameY As Double = CY - H / 2
+            Dim FrameR As Double = _AnchorR + (14 - _AnchorR) * Math.Pow(P, 0.82) + 4 * Math.Sin(Math.PI * P)
+            SetFrame(FrameX, FrameY, W, H, FrameR)
 
-            '触发元素与浮层白底的透明度互补着走（两者之和恒为 1）：
-            '浮层第一帧就精确盖在触发元素上，若白底一开始就不透明，触发元素会被"啪"地盖住，
-            '任何淡出动画都看不见。白底从透明起步、随浮层长大渐渐显形，触发元素同步隐去，
-            '看起来是它"融进"了浮层；收起（P 1→0）时同一条曲线反向走，它再慢慢显回来。
+            '有头像图标快照时，入口立刻让位、由图标自己飞向预览区；浮层白底从一开始就是实心的，不再先透明再显形。
+            '没有快照（截取失败）时退回原来的互补淡出：触发元素渐隐、白底同时渐显，保证开合都不闪。
             If _Anchor IsNot Nothing Then
-                _Anchor.Opacity = 1 - SmoothStep(Fade(P, 0.04, 0.5))
+                If _HasGhost Then
+                    _Anchor.Opacity = 0
+                Else
+                    _Anchor.Opacity = 1 - SmoothStep(Fade(P, 0.04, 0.5))
+                End If
             End If
-            FrameFill.Opacity = SmoothStep(Fade(P, 0.04, 0.5))
+            UpdateGhost(P, FrameX, FrameY, W, H, FrameR)
+            Dim FrameA As Double
+            If _HasGhost Then
+                '头像入口的白底从一开始就是实心；独立图标按键的白底和外框描边则一起从透明逐渐显出来
+                If _GhostStretch Then
+                    FrameA = 1
+                Else
+                    FrameA = SmoothStep(Fade(P, 0.0, 0.5))
+                End If
+            Else
+                FrameA = SmoothStep(Fade(P, 0.04, 0.5))
+            End If
+            FrameFill.Opacity = FrameA
+            FrameBorder.Opacity = FrameA
             PanFrame.Opacity = 1
             GhostLabel.Opacity = 1 - SmoothStep(Fade(P, 0, 0.06))
             FrameShadow.Opacity = 0.16 * SmoothStep(Fade(P, 0.18, 1))
@@ -907,6 +962,85 @@ Public Class MySkinCapeDialog
             PanBodyScale.ScaleY = Scale
         Catch ex As Exception
             Logger.Warn(ex, "皮肤浮层变形出错")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 把触发元素当前显示的样子（头像或皮肤入口图标）截成一张带透明通道的小位图。
+    ''' 截取时临时去掉圆角裁切，让贴图铺满整块矩形：之后它要随背景框一起放大，不能被原来的小圆角带出缺口。
+    ''' 浮层挂上之后要靠它来做「头像随背景框展开」的动画；失败时返回 Nothing，由调用方退回原地淡出。
+    ''' </summary>
+    Private Shared Function CaptureAnchorVisual(Anchor As FrameworkElement) As ImageSource
+        Try
+            If Anchor Is Nothing Then Return Nothing
+            Dim W As Double = Anchor.ActualWidth
+            Dim H As Double = Anchor.ActualHeight
+            If W < 1 OrElse H < 1 Then Return Nothing
+            Dim Scale As Double = 1.0
+            Try
+                Scale = Math.Max(1.0, VisualTreeHelper.GetDpi(Anchor).DpiScaleX)
+            Catch
+            End Try
+            '头像本身带圆角裁切，直接用它自动生成无圆角的完整脸图画布，避免去改原控件的 Clip 导致点击瞬间闪方角
+            Dim Head As MySkinHead = TryCast(Anchor, MySkinHead)
+            If Head IsNot Nothing Then
+                Dim HeadShot As ImageSource = Head.CaptureFlatSnapshot(Scale)
+                If HeadShot IsNot Nothing Then Return HeadShot
+            End If
+            Dim PxW As Integer = Math.Max(1, CInt(Math.Ceiling(W * Scale)))
+            Dim PxH As Integer = Math.Max(1, CInt(Math.Ceiling(H * Scale)))
+            Dim Brush As New VisualBrush(Anchor) With {
+                .Stretch = Stretch.Fill,
+                .ViewboxUnits = BrushMappingMode.Absolute,
+                .Viewbox = New Rect(0, 0, W, H),
+                .AlignmentX = AlignmentX.Left,
+                .AlignmentY = AlignmentY.Top
+            }
+            Dim DV As New DrawingVisual()
+            Using DC As DrawingContext = DV.RenderOpen()
+                DC.DrawRectangle(Brush, Nothing, New Rect(0, 0, W, H))
+            End Using
+            Dim Shot As New RenderTargetBitmap(PxW, PxH, 96.0 * Scale, 96.0 * Scale, PixelFormats.Pbgra32)
+            Shot.Render(DV)
+            Shot.Freeze()
+            Return Shot
+        Catch ex As Exception
+            Logger.Warn(ex, "截取皮肤预览入口图标失败")
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 头像随背景框一起展开：位置、宽高和圆角完全跟着当前外框走（一开始和入口等大，之后铺满整块背景框），
+    ''' 展开过程中宽高始终与背景框一致，头像随框一起放大并逐渐淡出；收起时 P 反向走，头像跟着缩回入口并渐渐显出来。
+    ''' </summary>
+    Private Sub UpdateGhost(P As Double, FrameX As Double, FrameY As Double, FrameW As Double, FrameH As Double, FrameR As Double)
+        Try
+            If Not _HasGhost OrElse GhostIcon Is Nothing Then Return
+            P = Math.Max(0, Math.Min(1, P))
+            Dim W As Double = Math.Max(1, FrameW)
+            Dim H As Double = Math.Max(1, FrameH)
+            Dim R As Double = Math.Max(0, FrameR)
+            If _GhostStretch Then
+                Canvas.SetLeft(GhostIcon, FrameX)
+                Canvas.SetTop(GhostIcon, FrameY)
+                GhostIcon.Width = W
+                GhostIcon.Height = H
+                GhostIcon.Clip = New RectangleGeometry(New Rect(0, 0, W, H), R, R)
+            Else
+                '独立按键上的小图标保持原尺寸，只跟着背景框中心移动，不跟着拉大
+                Dim GW As Double = Math.Max(1, _SrcW)
+                Dim GH As Double = Math.Max(1, _SrcH)
+                Canvas.SetLeft(GhostIcon, FrameX + (W - GW) / 2)
+                Canvas.SetTop(GhostIcon, FrameY + (H - GH) / 2)
+                GhostIcon.Width = GW
+                GhostIcon.Height = GH
+                GhostIcon.Clip = Nothing
+            End If
+            '从点击图标开始匀速淡出，展开到约三分之一时完全透明
+            GhostIcon.Opacity = 1 - Fade(P, 0.0, 0.36)
+        Catch ex As Exception
+            Logger.Warn(ex, "更新皮肤预览头像展开动画失败")
         End Try
     End Sub
 
@@ -984,6 +1118,9 @@ Public Class MySkinCapeDialog
     Private Sub FinishAndRemove()
         Try
             If _Anchor IsNot Nothing Then _Anchor.Opacity = 1
+            GhostIcon.Visibility = Visibility.Collapsed
+            GhostIcon.Source = Nothing
+            _HasGhost = False
             PanFrame.Visibility = Visibility.Collapsed
             If Me.Parent IsNot Nothing Then FrmMain.ClearOverlay()
         Catch ex As Exception

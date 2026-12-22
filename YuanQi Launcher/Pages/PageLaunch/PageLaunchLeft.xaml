@@ -231,32 +231,40 @@
                             <RowDefinition Height="1*" />
                         </Grid.RowDefinitions>
 
-                        <!-- Hero：当前实例（主题色描边 + 主题色深投影 + 淡主题底，凸显启动主模块） -->
-                        <Border Grid.Row="0" x:Name="PanHero" VerticalAlignment="Top" Style="{StaticResource Card}" Padding="22,16,22,16" Margin="0,0,0,12"
-                                BorderBrush="{DynamicResource ColorBrush5}">
-                            <Border.Effect>
-                                <DropShadowEffect BlurRadius="12" ShadowDepth="3" Direction="270" Opacity="0.2" Color="{DynamicResource ColorObject2}" RenderingBias="Performance" />
-                            </Border.Effect>
-                                        <Grid x:Name="PanHeroContent">
+                        <!-- Hero：当前实例（主题色描边 + 主题色深投影 + 淡主题底，凸显启动主模块）
+                             卡面与投影单独成层并缓存，悬停只淡入顶层高亮，不再每帧重算阴影 -->
+                        <Grid Grid.Row="0" x:Name="PanHero" VerticalAlignment="Top" Margin="0,0,0,12" Background="Transparent"
+                              SnapsToDevicePixels="True" UseLayoutRounding="True">
+                            <!-- 底层：静态卡面（底色 + 淡主题底 + 描边 + 投影），整层缓存为位图 -->
+                            <Border x:Name="PanHeroBase" Background="{DynamicResource BrushSurface}" BorderBrush="{DynamicResource ColorBrush5}" BorderThickness="1"
+                                    CornerRadius="8" SnapsToDevicePixels="True" UseLayoutRounding="True" IsHitTestVisible="False">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="12" ShadowDepth="3" Direction="270" Opacity="0.2" Color="{DynamicResource ColorObject2}" RenderingBias="Performance" />
+                                </Border.Effect>
+                                <Rectangle Fill="{DynamicResource ColorBrush6}" Opacity="0.35" RadiusX="8" RadiusY="8" />
+                            </Border>
+                            <!-- 顶层：悬停高亮（微提亮 + 径向光晕 + 主题色描边），整体只做透明度过渡 -->
+                            <Grid x:Name="PanHeroHover" IsHitTestVisible="False" Opacity="0.001">
+                                <Border Background="{DynamicResource BrushSurface}" Opacity="0.3714" CornerRadius="8" />
+                                <Border CornerRadius="8">
+                                    <Border.Background>
+                                        <RadialGradientBrush GradientOrigin="0.22,0.62" Center="0.22,0.62" RadiusX="0.6" RadiusY="0.95">
+                                            <GradientStop Color="{DynamicResource ColorObject5}" Offset="0" />
+                                            <GradientStop Color="Transparent" Offset="1" />
+                                        </RadialGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                                <Border BorderBrush="{DynamicResource ColorBrush4}" BorderThickness="1" CornerRadius="8" />
+                            </Grid>
+                            <!-- 内容层：位于高亮层之上，文字与按钮不会被光晕染色 -->
+                            <Border Padding="22,16,22,16" BorderThickness="1" Background="Transparent">
+                                <Grid x:Name="PanHeroContent">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
-
-                                    <!-- 全卡淡绿底（随主题色联动）：让 Hero 与其余纯白卡片明显区分 -->
-                                    <Rectangle x:Name="RectHeroTint" Grid.Row="0" Grid.RowSpan="4" Margin="-22,-16,-22,-16" RadiusX="8" RadiusY="8" IsHitTestVisible="False"
-                                               Fill="{DynamicResource ColorBrush6}" Opacity="0.35" />
-                                    <!-- 悬停径向光晕：鼠标进入时淡入，中心偏向启动按钮（不参与布局） -->
-                                    <Rectangle x:Name="RectHeroGlow" Grid.Row="0" Grid.RowSpan="4" Margin="-22,-16,-22,-16" RadiusX="8" RadiusY="8" IsHitTestVisible="False" Opacity="0">
-                                        <Rectangle.Fill>
-                                            <RadialGradientBrush GradientOrigin="0.22,0.62" Center="0.22,0.62" RadiusX="0.6" RadiusY="0.95">
-                                                        <GradientStop Color="{DynamicResource ColorObject5}" Offset="0" />
-                                                <GradientStop Color="Transparent" Offset="1" />
-                                            </RadialGradientBrush>
-                                        </Rectangle.Fill>
-                                    </Rectangle>
 
                                     <!-- 环境信息行：左侧标签 + 右侧环境胶囊 -->
                                     <Grid Grid.Row="0" x:Name="PanInstanceEnvRow">
@@ -331,7 +339,7 @@
                                                     <DropShadowEffect x:Name="HeroBtnShadow" Color="#26200F0A" BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="1" RenderingBias="Performance" />
                                                 </Border.Effect>
                                                 <local:MyButton x:Name="BtnLaunch" Height="60" MinWidth="284" Text="正在加载" ColorType="Highlight"
-                                                                ForceWhiteText="True" AccentShadow="True" IsEnabled="False" TextPadding="12,0,0,0" TextFontSize="17" TextFontWeight="Bold"
+                                                                ForceWhiteText="True" SmoothTextTransform="True" AccentShadow="True" IsEnabled="False" TextPadding="12,0,0,0" TextFontSize="17" TextFontWeight="Bold"
                                                                 Logo="M6.8,4.4 L15.4,10 L6.8,15.6 Z" LogoScale="0.92" />
                                             </Border>
                                         </Grid>
@@ -385,7 +393,8 @@
                                         </Button>
                                     </StackPanel>
                                 </Grid>
-                        </Border>
+                            </Border>
+                        </Grid>
 
                         <!-- 存档 -->
                         <Border Grid.Row="1" x:Name="PanSavesCard" Style="{StaticResource CardFlat}" Padding="14,12,14,10" Margin="0,0,0,12">

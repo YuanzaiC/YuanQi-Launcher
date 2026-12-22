@@ -189,6 +189,7 @@ Public Class Settings
         New Setting("UpdateAutoInstall", False, Source:=Sources.Registry), '下载完成后直接安装并重启，不再询问
         New Setting("UiSwapWebClick", False), '网页入口是否交换鼠标左右键（默认左键在启动器内打开、右键用系统浏览器）
         New Setting("UiWebClickGesture", -1), '网页打开手势：0 = 左键启动器内/右键浏览器，1 = 相反；-1 表示还没迁移，跟旧的 UiSwapWebClick 走
+        New Setting("UiBrowserTranslate", True, OnChanged:=AddressOf ModWebExtension.OnBrowserTranslateSettingChanged), '内置网页是否启用浏览器翻译（沉浸式翻译扩展）并显示工具栏「译」按钮
         New Setting("UiUiScale", 100), '界面缩放百分比
         New Setting("UiGreetingNameMode", 0), '主页问候语显示的名字：0=当前实例账户 1=全局账户 2=自定义
         New Setting("UiGreetingNameCustom", ""), '主页问候语的自定义名字

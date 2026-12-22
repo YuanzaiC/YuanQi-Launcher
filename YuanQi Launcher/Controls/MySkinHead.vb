@@ -131,6 +131,33 @@ Public Class MySkinHead
         End Try
     End Sub
 
+    ''' <summary>
+    ''' 按当前显示的样子生成一张没有圆角裁切的矩形快照（脸一层、帽子一层直接画满整块），
+    ''' 供皮肤/披风浮层展开时做头像过渡用。不会修改控件本身的 Clip，点击瞬间不会闪一下方角。
+    ''' </summary>
+    Public Function CaptureFlatSnapshot(Scale As Double) As ImageSource
+        Try
+            Dim W As Double = ActualWidth
+            Dim H As Double = ActualHeight
+            If W < 1 OrElse H < 1 Then Return Nothing
+            Scale = Math.Max(1.0, Scale)
+            Dim PxW As Integer = Math.Max(1, CInt(Math.Ceiling(W * Scale)))
+            Dim PxH As Integer = Math.Max(1, CInt(Math.Ceiling(H * Scale)))
+            Dim DV As New DrawingVisual()
+            RenderOptions.SetBitmapScalingMode(DV, BitmapScalingMode.NearestNeighbor)
+            Using DC As DrawingContext = DV.RenderOpen()
+                If ImgFace.Source IsNot Nothing Then DC.DrawImage(ImgFace.Source, New Rect(0, 0, W, H))
+                If ImgHat.Source IsNot Nothing Then DC.DrawImage(ImgHat.Source, New Rect(0, 0, W, H))
+            End Using
+            Dim Shot As New RenderTargetBitmap(PxW, PxH, 96.0 * Scale, 96.0 * Scale, PixelFormats.Pbgra32)
+            Shot.Render(DV)
+            Shot.Freeze()
+            Return Shot
+        Catch ex As Exception
+            Return Nothing
+        End Try
+    End Function
+
     ''' <summary>隔 160 ms 再试一次加载，给对方线程把文件写完的时间。</summary>
     Private Sub ScheduleRetry(Address As String)
         Try

@@ -320,8 +320,19 @@ Public Class PageSeedMap
         If _3DVbW <> OldW OrElse _3DVbH <> OldH Then Render3D()
     End Sub
 
+    ''' <summary>
+    ''' 用户开始操作地图（拖动、缩放、换种子/维度）后，解除入场期间为防换档保留的精度锁。
+    ''' 入场结束正常情况锁已经清零；只有最终视口算出的档位与入场锁不一致时才会保留到这里。
+    ''' </summary>
+    Private Sub ReleaseSeedMapEntryLevelLock()
+        If _SeedMapEntryViewportPinned Then Return
+        If _SeedMapEntryLevelLock <= 0 Then Return
+        _SeedMapEntryLevelLock = 0
+    End Sub
+
     Private Sub PageSeedMap_SizeChanged(sender As Object, e As SizeChangedEventArgs) Handles Me.SizeChanged
         If _HostEntryLayoutFrozen OrElse _SeedMapEntryViewportPinned Then Return
+        ReleaseSeedMapEntryLevelLock()
         '视口尺寸改变时保持视野中心不动。旧实现保持 MapPos.X/Y 不变，
         '宽度每变一次中心就会漂半个差值；进入页面的布局过渡会被放大成地图抖动。
         Dim OldW As Double = e.PreviousSize.Width
@@ -1084,6 +1095,8 @@ Public Class PageSeedMap
     Private ReadOnly GhostTimeoutTimer As New DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(1200)}
     ''' <summary>本次切换是否已经把"旧图"冻结好了（避免重复冻结把新画面拍进去）。</summary>
     Private _SeedMapGhostArmed As Boolean = False
+    ''' <summary>冻结"旧图"时使用的缩放；新旧缩放不同时旧图尺寸对不上，不再拿它垫底。</summary>
+    Private _SeedMapGhostZoom As Double = 0
     ''' <summary>旧图兜底已经宽限了几轮：一直铺不满时最多再等几轮，避免旧图永远挂着。</summary>
     Private _GhostTimeoutExtends As Integer = 0
     ''' <summary>当前是否停留在种子地图页面：离开后要停止一切瓦片请求和重绘，否则后台一直空转。
@@ -1179,6 +1192,9 @@ Public Class PageSeedMap
         '表现就是"缩放到点了精度却没跟着变"。
         Dim LvNow As Integer = CurrentLevel()
         If LvNow <> LastUsedLevel Then
+            If LastUsedLevel > 0 Then
+                Logger.Info($"种子地图精度档位：{LastUsedLevel} → {LvNow} 格（锁定 {_SeedMapEntryLevelLock}，视口 {MapViewportWidth():0}x{MapViewportHeight():0}）")
+            End If
             LastUsedLevel = LvNow
             Force = True
         End If
@@ -1891,6 +1907,7 @@ Public Class PageSeedMap
             Next
             PanTilesGhost.Opacity = 1
             PanTilesGhost.Visibility = If(PanTilesGhost.Children.Count > 0, Visibility.Visible, Visibility.Collapsed)
+            _SeedMapGhostZoom = Zoom
         Catch ex As Exception
             Logger.Warn(ex, "复制种子地图底图失败")
         End Try
@@ -1923,6 +1940,7 @@ Public Class PageSeedMap
         Try
             GhostTimeoutTimer.Stop()
             _SeedMapGhostArmed = False
+            _SeedMapGhostZoom = 0
             If PanTilesGhost Is Nothing Then Return
             AniStop("SeedMap Tile Ghost")
             PanTilesGhost.Children.Clear()
@@ -2518,10 +2536,21 @@ Public Class PageSeedMap
     ''' 逐块淡入盖上去（换种子 / 换维度用），不会出现"闪一下"。
     ''' </summary>
     Private Sub RegenerateAll(Recenter As Boolean, Optional Progressive As Boolean = False)
+        ReleaseSeedMapEntryLevelLock()
         'Progressive 只是"允许"渐进；真正能不能用还要看有没有可冻结的旧画面。
         '注意：不能拿 _SeedMapEntryRevealStarted 当条件——它进入页面后就一直是 True，
         '以前那样写等于让渐进过渡永远不生效，于是每次都还是闪一下。
         Dim AllowProgressive As Boolean = Progressive AndAlso BeginSeedMapProgressiveSwitch()
+        '冻结的旧图是按旧缩放拍的：如果这次切换会换缩放（回默认视野、切维度读回各自视野），
+        '旧图的格子和新画面大小对不上，继续垫在下面会一直看到一版"低精度旧地图"，
+        '等新瓦片铺完旧图突然撤掉，就像动画结束时画面猛地变清晰。直接不用这层旧图。
+        If AllowProgressive AndAlso _SeedMapGhostZoom > 0 Then
+            Dim TargetZoom As Double = If(Recenter, DefaultZoomForDim(Dimension), Zoom)
+            If Math.Abs(TargetZoom - _SeedMapGhostZoom) > 0.01 Then
+                ClearSeedMapTileGhost()
+                AllowProgressive = False
+            End If
+        End If
         MapPrepared = False
         _SeedMapShownOnce = False
         If Not ModuleSeedMap.IsNativeAvailable Then
@@ -3156,6 +3185,7 @@ Public Class PageSeedMap
 
     ''' <summary>带滑动过渡的缩放：以 Anchor（屏幕坐标）为中心动画到目标倍率。</summary>
     Private Sub ZoomTo(TargetZoom As Double, Anchor As Point)
+        ReleaseSeedMapEntryLevelLock()
         TargetZoom = ClampD(TargetZoom, ZoomMinimum(), InitialZoom * 14)
         If Math.Abs(TargetZoom - Zoom) < 0.0001 Then Return
         AniStop("SeedMap Zoom")
@@ -3196,6 +3226,7 @@ Public Class PageSeedMap
         _3DSuppressOpenThisClick = _3DCloseTick <> 0 AndAlso CLng(Environment.TickCount) - _3DCloseTick < 400
         If _3DSuppressOpenThisClick Then _3DCloseTick = 0
         If Select3DMode Then Return '框选模式：不拖动地图
+        ReleaseSeedMapEntryLevelLock()
         IsDragging = True
         DragLast = e.GetPosition(PanMapViewport)
         PanMapViewport.CaptureMouse()
@@ -3325,6 +3356,7 @@ Public Class PageSeedMap
 
     ''' <summary>复位：回到出生点（主世界）/ 原点，恢复初始缩放。</summary>
     Private Sub ResetView()
+        ReleaseSeedMapEntryLevelLock()
         EnsureInitialView()
         Dim Target As New Point(0, 0)
         If Dimension = 0 AndAlso ModuleSeedMap.IsNativeAvailable Then Target = GetSpawnCached()
@@ -3381,6 +3413,8 @@ Public Class PageSeedMap
     Private SeedAutoFilledValue As String = Nothing
     ''' <summary>XAML 里的占位默认种子：只有它还没被改过时，才允许替换成存档种子。</summary>
     Private Const SeedDefaultInXaml As String = "7906073100618442319"
+    ''' <summary>进入地图页时"已载入存档种子"提示的标识；离开页面时按它把提示一并收掉。</summary>
+    Private Const SeedMapSeedHintKey As String = "SeedMapSaveSeed"
 
     ''' <summary>外部（存档详情页「地图」按钮）请求打开时携带的种子与游戏版本，消费后清空。</summary>
     Public Shared PendingSeed As String = Nothing
@@ -3411,7 +3445,7 @@ Public Class PageSeedMap
                 End If
             End If
             If Regenerate Then RegenerateAll(True)
-            Hint("已载入存档种子", HintType.Blue)
+            Hint("已载入存档种子", HintType.Blue, Key:=SeedMapSeedHintKey)
             Return True
         Catch ex As Exception
             Logger.Warn(ex, "应用存档种子失败")
@@ -3457,7 +3491,7 @@ Public Class PageSeedMap
             VersionText = "，版本 " & ModuleSeedMap.VersionNames(VI)
         End If
         If IsLoaded Then
-            Hint($"已载入存档「{McColorText.StripColorCodes(Info.SaveName)}」的种子{VersionText}", HintType.Blue)
+            Hint($"已载入存档「{McColorText.StripColorCodes(Info.SaveName)}」的种子{VersionText}", HintType.Blue, Key:=SeedMapSeedHintKey)
         End If
         Return True
     End Function
@@ -4711,6 +4745,9 @@ Public Class PageSeedMap
     ''' <summary>导航栏到达最终宽度后解除临时视口和精度锁定，恢复普通窗口自适应。</summary>
     Public Sub CompleteSeedMapHostTransition()
         If Not _SeedMapEntryViewportPinned Then Return
+        Dim LockedLevel As Integer = _SeedMapEntryLevelLock
+        Dim PinnedWidth As Double = _SeedMapEntryFrameWidth
+        Dim PinnedHeight As Double = _SeedMapEntryFrameHeight
         _SeedMapEntryViewportPinned = False
         PanMapViewport.ClearValue(FrameworkElement.WidthProperty)
         PanMapViewport.ClearValue(FrameworkElement.HeightProperty)
@@ -4718,8 +4755,18 @@ Public Class PageSeedMap
         PanMapViewport.VerticalAlignment = VerticalAlignment.Stretch
         Dispatcher.BeginInvoke(New Action(
             Sub()
-                _SeedMapEntryLevelLock = 0
                 If Not PageActive Then Return
+                Dim FinalW As Double = MapViewportWidth()
+                Dim FinalH As Double = MapViewportHeight()
+                Dim FinalLevel As Integer = ViewportLevel(FinalW, FinalH, Zoom, MapPos.X, MapPos.Y)
+                If LockedLevel > 0 AndAlso FinalLevel <> LockedLevel Then
+                    '动画收尾这一刻不改精度：保持入场时已经铺好的那一档，
+                    '否则瓦片会在这里突然整屏重建，看起来就是动画结束后精度跳了一下。
+                    _SeedMapEntryLevelLock = LockedLevel
+                    Logger.Info($"种子地图入场精度：保持 {LockedLevel} 格（最终视口 {FinalW:0}x{FinalH:0} 计算为 {FinalLevel} 格，入场锁定 {PinnedWidth:0}x{PinnedHeight:0}）")
+                Else
+                    _SeedMapEntryLevelLock = 0
+                End If
                 RefreshTiles(True)
                 StartTileWorker()
             End Sub), DispatcherPriority.Loaded)
@@ -4889,6 +4936,8 @@ Public Class PageSeedMap
         AniStart(EntryAnims, "PageRight PageChange " & PageUuid, True)
     End Sub
     Public Overrides Sub TriggerExitAnimation(ParamArray Elements As FrameworkElement())
+        '存档种子提示属于地图页：离开页面就淡出收掉，不跟到其他页面
+        HideHintWithKey(SeedMapSeedHintKey)
         AniStop("PageRight PageChange " & PageUuid)
         CompleteSeedMapHostTransition()
         RevealSeedMapHostSurface()
@@ -5006,6 +5055,7 @@ Public Class PageSeedMap
 
     ''' <summary>浮雕开关：切换后作废旧瓦片并重新生成。</summary>
     Private Sub BtnToolRelief_Click(sender As Object, e As RoutedEventArgs) Handles BtnToolRelief.Click
+        ReleaseSeedMapEntryLevelLock()
         ReliefEnabled = Not ReliefEnabled
         If ReliefEnabled Then
             BtnToolRelief.Background = TryCast(FindResource("BrushAccentSoft"), Brush)

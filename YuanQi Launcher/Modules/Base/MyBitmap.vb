@@ -27,6 +27,12 @@ Public Class MyBitmap
     ''' 以前每次都要重新 LockBits 一遍位图再复制一份像素；现在按路径缓存冻结结果。
     ''' </summary>
     Private Shared ReadOnly ResourceSourceCache As New Concurrent.ConcurrentDictionary(Of String, ImageSource)
+    ''' <summary>
+    ''' 列表小图标画刷缓存：键为「路径 + 目标尺寸 + 文件指纹」，值为已冻结的缩略图 ImageBrush。
+    ''' 列表每行复用同一张缩略图和冻结画刷，避免软件渲染下对 128px 原图逐行缩放。
+    ''' </summary>
+    Private Shared ReadOnly ListIconBrushCache As New Concurrent.ConcurrentDictionary(Of String, ImageBrush)
+    Private Const ListIconBrushLimit As Integer = 400
     ''' <summary>内置资源 ImageSource 缓存的键前缀，用来和本地文件缓存区分。</summary>
     Private Const ResourceKeyPrefix As String = "res|"
     Private Shared ReadOnly LocalCacheLock As New Object
@@ -127,6 +133,70 @@ Public Class MyBitmap
         If Image Is Nothing Then Return Nothing
         Return New ImageBrush(New MyBitmap(Image.Pic))
     End Operator
+
+    ''' <summary>
+    ''' 获取列表图标用的共享冻结画刷：先把原图按比例缩到最长边 PixelSize 的小图并缓存，
+    ''' 同一图标在列表里重复出现时复用同一个小纹理和冻结画刷，不再每一行都对大图做一次软件缩放。
+    ''' 缩略图只在首次使用时生成一次；失败时退回普通画刷，保证不影响原有显示。
+    ''' </summary>
+    Public Shared Function GetListIconBrush(FilePath As String, PixelSize As Integer) As ImageBrush
+        If String.IsNullOrEmpty(FilePath) OrElse PixelSize <= 0 Then Return Nothing
+        Dim Bmp As MyBitmap
+        Try
+            Bmp = New MyBitmap(FilePath)
+        Catch ex As Exception
+            Return Nothing
+        End Try
+        If Bmp.Pic Is Nothing Then Return Nothing
+        Dim NormalizedPath As String = FilePath.Replace("pack://application:,,,/images/", PathImage).ToLowerInvariant()
+        Dim Key As String = NormalizedPath & "|s" & PixelSize.ToString()
+        If Bmp.SourceKey IsNot Nothing Then Key &= "|" & Bmp.SourceKey
+        Dim Cached As ImageBrush = Nothing
+        If ListIconBrushCache.TryGetValue(Key, Cached) AndAlso Cached IsNot Nothing Then Return Cached
+        Try
+            Dim Source As ImageSource
+            Dim Pic As System.Drawing.Bitmap = Bmp.Pic
+            If Math.Max(Pic.Width, Pic.Height) <= PixelSize Then
+                Source = CType(Bmp, ImageSource)
+            Else
+                Dim Scale As Double = PixelSize / Math.Max(Pic.Width, Pic.Height)
+                Dim Tw As Integer = Math.Max(1, CInt(Math.Round(Pic.Width * Scale)))
+                Dim Th As Integer = Math.Max(1, CInt(Math.Round(Pic.Height * Scale)))
+                Dim Thumb As New System.Drawing.Bitmap(Tw, Th, PixelFormat.Format32bppArgb)
+                Try
+                    SyncLock BitmapAccessLock
+                        Using G As System.Drawing.Graphics = System.Drawing.Graphics.FromImage(Thumb)
+                            G.Clear(System.Drawing.Color.Transparent)
+                            G.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic
+                            G.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality
+                            G.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality
+                            G.DrawImage(Pic, New System.Drawing.Rectangle(0, 0, Tw, Th), 0, 0, Pic.Width, Pic.Height, System.Drawing.GraphicsUnit.Pixel)
+                        End Using
+                    End SyncLock
+                    Dim Temp As New MyBitmap(Thumb)
+                    Source = CType(Temp, ImageSource)
+                Finally
+                    Thumb.Dispose()
+                End Try
+            End If
+            Dim Brush As New ImageBrush(Source)
+            Brush.Freeze()
+            If ListIconBrushCache.Count > ListIconBrushLimit Then ListIconBrushCache.Clear()
+            ListIconBrushCache(Key) = Brush
+            Return Brush
+        Catch ex As Exception
+            '缩略图失败不影响正常显示，退回原图冻结画刷
+            Dim Source As ImageSource = Nothing
+            Try
+                Source = CType(Bmp, ImageSource)
+            Catch
+                Return Nothing
+            End Try
+            Dim Brush As New ImageBrush(Source)
+            Brush.Freeze()
+            Return Brush
+        End Try
+    End Function
 
     '构造函数
     Public Sub New()

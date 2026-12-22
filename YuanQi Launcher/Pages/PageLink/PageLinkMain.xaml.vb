@@ -71,6 +71,7 @@ Public Class PageLinkMain
     Private Sub LoaderInit() Handles Me.Initialized
         '本页不用框架的"加载面板/内容面板"切换（那会把整块界面换掉、看起来像跳页面），
         '改为同一张卡片内部三层互换，所以这里只接管加载器事件。
+        If LabSubtitle IsNot Nothing Then DisabledPageAnimControls.Add(LabSubtitle) '由 PlayTabTitlesEnter 统一做进入动画，避免被通用动画重复接管
         PanSelect.Visibility = Visibility.Visible
         PanRoom.Visibility = Visibility.Collapsed
         PanDone.Visibility = Visibility.Collapsed
@@ -98,6 +99,7 @@ Public Class PageLinkMain
         End Try
         SetTabEmphasis(Not _TransferMode, False)
         SetSubtitleDirect(_TransferMode)
+        PlayTabTitlesEnter()
         SetFooterVisible(Not _TransferMode, False)
         '停在文件传输页时离开再回来，仍回这一页：两页的状态彼此独立
         If _TransferMode Then
@@ -1803,6 +1805,60 @@ Public Class PageLinkMain
             Logger.Warn(ex, "切换器选中态失败")
         End Try
     End Sub
+
+    ''' <summary>进页面时两行页名与副标题依次浮入：标题行先出现，第二行跟进，副标题最后补上。</summary>
+    Private Sub PlayTabTitlesEnter()
+        Try
+            AniStop("Link Tab Enter")
+            If LabTabTop Is Nothing OrElse LabTabBottom Is Nothing Then Return
+            Dim TopMove As TranslateTransform = EnsureTabTitleTranslate(LabTabTop)
+            Dim BottomMove As TranslateTransform = EnsureTabTitleTranslate(LabTabBottom)
+            Dim SubMove As TranslateTransform = Nothing
+            If LabSubtitle IsNot Nothing Then SubMove = EnsureTabTitleTranslate(LabSubtitle)
+            If Not IsLoaded OrElse AniControlEnabled <> 0 Then
+                LabTabTop.Opacity = 1
+                LabTabBottom.Opacity = 1
+                TopMove.Y = 0
+                BottomMove.Y = 0
+                If LabSubtitle IsNot Nothing Then
+                    LabSubtitle.Opacity = 1
+                    SubMove.Y = 0
+                End If
+                Return
+            End If
+            LabTabTop.Opacity = 0
+            LabTabBottom.Opacity = 0
+            TopMove.Y = 8
+            BottomMove.Y = 8
+            If LabSubtitle IsNot Nothing Then
+                LabSubtitle.Opacity = 0
+                SubMove.Y = 8
+            End If
+            Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Middle)
+            Dim Ani As New List(Of AniData) From {
+                AaOpacity(LabTabTop, 1, 240, 40, Ease),
+                AaTranslateY(LabTabTop, -8, 320, 40, Ease),
+                AaOpacity(LabTabBottom, 1, 240, 105, Ease),
+                AaTranslateY(LabTabBottom, -8, 320, 105, Ease)
+            }
+            If LabSubtitle IsNot Nothing Then
+                Ani.Add(AaOpacity(LabSubtitle, 1, 240, 170, Ease))
+                Ani.Add(AaTranslateY(LabSubtitle, -8, 320, 170, Ease))
+            End If
+            AniStart(Ani, "Link Tab Enter")
+        Catch ex As Exception
+            Logger.Warn(ex, "联机页标题进入动画失败")
+        End Try
+    End Sub
+
+    Private Function EnsureTabTitleTranslate(Target As TextBlock) As TranslateTransform
+        Dim Move As TranslateTransform = TryCast(Target.RenderTransform, TranslateTransform)
+        If Move Is Nothing Then
+            Move = New TranslateTransform(0, 0)
+            Target.RenderTransform = Move
+        End If
+        Return Move
+    End Function
 
     Private Function SubtitleText(InTransfer As Boolean) As String
         Return If(InTransfer, "局域网内直接传，不经过服务器", "局域网与远程联机")

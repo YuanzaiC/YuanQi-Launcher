@@ -275,10 +275,11 @@
                           Width="9" Height="15" Stretch="Uniform" />
                     </Button>
                 </Popup>
+                <!-- 外层容器比气泡可视区多出 16px（左、下），给阴影留出绘制空间，避免被 Popup 窗口边界截断 -->
                 <Popup x:Name="PopHint" AllowsTransparency="True" Placement="Bottom" PlacementTarget="{Binding ElementName=PanForm}"
-                       HorizontalOffset="96" VerticalOffset="-224" StaysOpen="True" IsOpen="True">
-                    <Grid Width="480" Height="200" IsHitTestVisible="False" UseLayoutRounding="True" SnapsToDevicePixels="True">
-                        <StackPanel x:Name="PanHint" IsHitTestVisible="False" VerticalAlignment="Bottom" />
+                       HorizontalOffset="80" VerticalOffset="-224" StaysOpen="True" IsOpen="True">
+                    <Grid Width="496" Height="216" IsHitTestVisible="False" UseLayoutRounding="True" SnapsToDevicePixels="True">
+                        <StackPanel x:Name="PanHint" IsHitTestVisible="False" VerticalAlignment="Bottom" Margin="16,0,0,16" />
                     </Grid>
                 </Popup>
                 <StackPanel x:Name="PanExtraButtons" HorizontalAlignment="Right" VerticalAlignment="Bottom" Grid.Row="1" Margin="15">

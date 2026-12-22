@@ -168,6 +168,23 @@ Public Module ModRenderPerf
         If Element.ActualWidth * Element.ActualHeight > MaxPixels Then Return False
         '元素自己已经指定了缓存策略就不覆盖
         If Element.CacheMode IsNot Nothing Then Return False
+        '带投影等效果的元素不挂动画位图缓存：缓存会把阴影裁成硬边，
+        '而且内部颜色/文字同时变化时缓存每帧失效重画，文字看起来会慢半拍
+        If Element.Effect IsNot Nothing Then Return False
+        '位图缓存按每 DIP 一像素光栅化。元素本身若是像素密度高于屏幕显示尺寸的位图
+        '（例如种子地图 64×64 采样的地形瓦片，布局宽度只有 32 单位，再由地图缩放放大到屏幕），
+        '挂缓存会先把原图降采样成缓存尺寸，动画期间整片地图变糊，动画结束撤掉缓存又瞬间变清晰。
+        '这类位图跳过缓存，直接按原图绘制。
+        Dim Img As System.Windows.Controls.Image = TryCast(Element, System.Windows.Controls.Image)
+        If Img IsNot Nothing AndAlso Img.Source IsNot Nothing Then
+            Dim Src As System.Windows.Media.Imaging.BitmapSource = TryCast(Img.Source, System.Windows.Media.Imaging.BitmapSource)
+            If Src IsNot Nothing Then
+                Dim Dpi = VisualTreeHelper.GetDpi(Img)
+                Dim NeedW As Double = Element.ActualWidth * Dpi.DpiScaleX
+                Dim NeedH As Double = Element.ActualHeight * Dpi.DpiScaleY
+                If Src.PixelWidth > NeedW + 1 OrElse Src.PixelHeight > NeedH + 1 Then Return False
+            End If
+        End If
         Return True
     End Function
 

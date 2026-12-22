@@ -237,6 +237,10 @@
     <Content Include="Resources\CommandIds.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- 内置浏览器附带的翻译扩展安装包：运行时解压到 YQL\Extensions 后加载 -->
+    <Content Include="Resources\Extensions\ImmersiveTranslate.crx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Terracotta\*.exe;Terracotta\*.dll">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
@@ -298,6 +302,7 @@
     <Compile Include="Modules\ModEvent.vb" />
     <Compile Include="Modules\CacheManager.vb" />
     <Compile Include="Modules\ModTools.vb" />
+    <Compile Include="Modules\ModWebExtension.vb" />
     <Compile Include="Modules\ModDropImport.vb" />
     <Compile Include="Modules\ModLanTransfer.vb" />
     <Compile Include="Modules\AccountPool.vb" />

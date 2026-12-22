@@ -102,13 +102,26 @@
             <local:MyTextBox x:Name="TxtAddress" Grid.Column="1" Height="34" Margin="10,0,10,0" CornerRadius="9"
                              HintText="输入网址或搜索词，回车访问" />
 
-            <Button x:Name="BtnExternal" Grid.Column="2" Style="{StaticResource BtnWebIcon}"
-                    VerticalAlignment="Center" ToolTip="用系统默认浏览器打开当前网页">
-                <Path Width="16" Height="16" Stretch="None"
-                      Data="M10.6,9.2 L10.6,13 L3.8,13 L3.8,5.2 L6.6,5.2 M8.6,8.6 L12.8,4.4 M10.4,4.4 L12.8,4.4 L12.8,6.8"
-                      Stroke="{DynamicResource BrushText2}" StrokeThickness="1.5"
-                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
-            </Button>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- 内置翻译插件开关：扩展加载就绪后才显示；正在翻译当前网页时亮起 -->
+                <Button x:Name="BtnTranslate" Style="{StaticResource BtnWebIcon}"
+                        ToolTip="翻译当前网页" Visibility="Hidden">
+                    <Grid Width="34" Height="34">
+                        <Border x:Name="TranslateActiveLayer" CornerRadius="9"
+                                Background="{DynamicResource ColorBrush3}" Opacity="0" IsHitTestVisible="False" />
+                        <TextBlock x:Name="TxtTranslate" Text="译" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource BrushText2}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                </Button>
+                <Button x:Name="BtnExternal" Style="{StaticResource BtnWebIcon}" Margin="3,0,0,0"
+                        ToolTip="用系统默认浏览器打开当前网页">
+                    <Path Width="16" Height="16" Stretch="None"
+                          Data="M10.6,9.2 L10.6,13 L3.8,13 L3.8,5.2 L6.6,5.2 M8.6,8.6 L12.8,4.4 M10.4,4.4 L12.8,4.4 L12.8,6.8"
+                          Stroke="{DynamicResource BrushText2}" StrokeThickness="1.5"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                </Button>
+            </StackPanel>
         </Grid>
 
         <!-- ==================== 网页本体 ====================

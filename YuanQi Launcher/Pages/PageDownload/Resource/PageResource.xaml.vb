@@ -115,8 +115,8 @@ Public Class PageResource
         '不知道从 Initialized 改成 Loaded 会不会有问题，但用 Initialized 会导致初始的筛选器修改被覆盖回默认值
         If TargetInstance IsNot Nothing Then
             '设置目标
+            Dim TargetVersion As String = TargetInstance.Version.VanillaName
             ResetFilter() '重置筛选器
-            TextSearchVersion.Text = TargetInstance.Version.VanillaName
             Dim GetTargetItemByName =
             Function(Name As String) As MyComboBoxItem
                 For Each Item As MyComboBoxItem In ComboSearchLoader.Items
@@ -137,7 +137,7 @@ Public Class PageResource
                 TargetName = Nothing
             End If
             '标注并优先选中「所选版本」
-            UpdateSelectedVersionFilter()
+            UpdateSelectedVersionFilter(TargetVersion)
             '如果已经完成请求，则重新开始
             If IsFirstLoaded Then StartNewSearch()
             ScrollToHome()
@@ -156,6 +156,10 @@ Public Class PageResource
     End Sub
     ''' <summary>版本筛选里「所选版本」的后缀。</summary>
     Public Const SelectedVersionSuffix As String = "（所选版本）"
+    ''' <summary>版本筛选里「不限版本」的显示文本。</summary>
+    Public Const AllVersionText As String = "全部"
+    ''' <summary>手动输入的临时版本项标记。</summary>
+    Private Const ManualVersionTag As String = "ManualVersion"
 
     ''' <summary>主页当前选择的实例版本（没有实例时返回空串）。</summary>
     Public Shared Function GetSelectedInstanceVersion() As String
@@ -171,33 +175,78 @@ Public Class PageResource
     ''' 把「主页当前选择的版本」加进版本筛选下拉，并标注（所选版本）后优先选中；
     ''' 比列表里原有的「当前版本」项优先级更高。
     ''' </summary>
-    Private Sub UpdateSelectedVersionFilter()
+    Private Sub UpdateSelectedVersionFilter(Optional VersionOverride As String = Nothing)
         Try
             If TextSearchVersion Is Nothing Then Return
-            Dim Ver As String = GetSelectedInstanceVersion()
-            If String.IsNullOrWhiteSpace(Ver) Then Return
+            Dim Ver As String = If(String.IsNullOrWhiteSpace(VersionOverride), GetSelectedInstanceVersion(), VersionOverride)
+            Ver = If(Ver, "").Trim()
+            If Ver = "" Then Return
             '先移除旧的（所选版本）项，避免重复
             For i = TextSearchVersion.Items.Count - 1 To 1 Step -1
                 Dim Old = TryCast(TextSearchVersion.Items(i), MyComboBoxItem)
                 If Old IsNot Nothing AndAlso Old.Content IsNot Nothing AndAlso
                    Old.Content.ToString().EndsWithF(SelectedVersionSuffix, True) Then TextSearchVersion.Items.RemoveAt(i)
             Next
-            '插到「全部」后面
-            TextSearchVersion.Items.Insert(1, New MyComboBoxItem With {.Content = Ver & SelectedVersionSuffix})
-            '默认选中它：除非当前文本框里已经是用户手动输入的其它版本
-            Dim Current As String = If(TextSearchVersion.Text, "").Trim()
-            Dim UserPicked As Boolean = Current.Contains(".") OrElse Current.Contains("w")
-            If Not UserPicked Then TextSearchVersion.Text = Ver & SelectedVersionSuffix
+            '插到「全部」后面并选中
+            Dim Selected As New MyComboBoxItem With {.Content = Ver & SelectedVersionSuffix}
+            TextSearchVersion.Items.Insert(1, Selected)
+            TextSearchVersion.SelectedItem = Selected
+            UpdateSearchLoaderVisibility()
         Catch ex As Exception
             Logger.Warn(ex, "更新所选版本筛选项失败")
         End Try
+    End Sub
+
+    ''' <summary>移除手动输入版本时插入的临时下拉项。</summary>
+    Private Sub RemoveManualVersionItem()
+        If TextSearchVersion Is Nothing Then Return
+        For i = TextSearchVersion.Items.Count - 1 To 0 Step -1
+            Dim Item = TryCast(TextSearchVersion.Items(i), MyComboBoxItem)
+            If Item IsNot Nothing AndAlso String.Equals(Item.Tag?.ToString(), ManualVersionTag) Then
+                TextSearchVersion.Items.RemoveAt(i)
+            End If
+        Next
+    End Sub
+
+    ''' <summary>按文本选中版本筛选项；找不到对应项时插入临时项，留空或「全部」表示不限版本。</summary>
+    Private Sub SelectVersionFilter(VersionText As String)
+        If TextSearchVersion Is Nothing Then Return
+        Dim Target As String = If(VersionText, "").Trim()
+        RemoveManualVersionItem()
+        If Target = "" OrElse Target = AllVersionText OrElse Target.StartsWith("全部", StringComparison.Ordinal) Then
+            TextSearchVersion.SelectedIndex = 0
+        Else
+            Dim Matched As MyComboBoxItem = Nothing
+            Dim MatchByStripped As MyComboBoxItem = Nothing
+            For i = 1 To TextSearchVersion.Items.Count - 1
+                Dim Item = TryCast(TextSearchVersion.Items(i), MyComboBoxItem)
+                If Item Is Nothing OrElse Item.Content Is Nothing Then Continue For
+                Dim ItemText As String = Item.Content.ToString()
+                If String.Equals(ItemText, Target, StringComparison.OrdinalIgnoreCase) Then
+                    Matched = Item
+                    Exit For
+                End If
+                If MatchByStripped Is Nothing AndAlso
+                   String.Equals(ItemText.Replace(SelectedVersionSuffix, "").Trim(), Target, StringComparison.OrdinalIgnoreCase) Then
+                    MatchByStripped = Item
+                End If
+            Next
+            If Matched Is Nothing Then Matched = MatchByStripped
+            If Matched Is Nothing Then
+                Matched = New MyComboBoxItem With {.Content = Target, .Tag = ManualVersionTag}
+                TextSearchVersion.Items.Insert(1, Matched)
+            End If
+            TextSearchVersion.SelectedItem = Matched
+        End If
+        UpdateSearchLoaderVisibility()
     End Sub
 
     Private Function LoaderInput() As ResourceSearcher.SearchRequest
         Dim Request As New ResourceSearcher.SearchRequest(PageType, Storage, (Page + 1) * PAGE_SIZE)
         '去掉（所选版本）标注后再当作版本号使用
         Dim VersionText As String = If(TextSearchVersion.Text, "").Replace(SelectedVersionSuffix, "").Trim()
-        Dim GameVersion As String = If(VersionText = "全部 (也可自行输入)" OrElse VersionText = "", Nothing,
+        Dim IsAllVersion As Boolean = VersionText = "" OrElse VersionText = AllVersionText OrElse VersionText.StartsWith("全部", StringComparison.Ordinal)
+        Dim GameVersion As String = If(IsAllVersion, Nothing,
             If(VersionText.Contains(".") OrElse VersionText.Contains("w"), VersionText, Nothing))
         With Request
             .SearchText = TextSearchName.Text
@@ -327,13 +376,28 @@ Public Class PageResource
     '重置按钮
     Private Sub ResetFilter() Handles BtnSearchReset.Click
         TextSearchName.Text = ""
-        TextSearchVersion.Text = "全部 (也可自行输入)"
+        RemoveManualVersionItem()
         TextSearchVersion.SelectedIndex = 0
         ComboSearchSource.SelectedIndex = 0
         ComboSearchTag.SelectedIndex = 0
         ComboSearchLoader.SelectedIndex = 0
+        UpdateSearchLoaderVisibility()
         UpdateSelectedVersionFilter()
         Loader.LastFinishedTime = 0 '要求强制重新开始
+    End Sub
+
+    '手动输入版本按键
+    Private Sub BtnSearchVersionInput_Click(sender As Object, e As MouseButtonEventArgs) Handles BtnSearchVersionInput.Click
+        Try
+            Dim CurrentVersion As String = If(TextSearchVersion.Text, "").Replace(SelectedVersionSuffix, "").Trim()
+            If CurrentVersion.StartsWith("全部", StringComparison.Ordinal) Then CurrentVersion = ""
+            Dim InputVersion As String = MyMsgBoxInput("手动输入版本", "输入要筛选的游戏版本号，留空表示全部版本。", CurrentVersion,
+                                                       HintText:="例如：1.20.1", Button1:="确定", Button2:="取消")
+            If InputVersion Is Nothing Then Return
+            SelectVersionFilter(InputVersion.Trim())
+        Catch ex As Exception
+            Logger.Warn(ex, "手动输入版本筛选失败")
+        End Try
     End Sub
 
     '版本选择
@@ -341,8 +405,11 @@ Public Class PageResource
     Private Sub TextSearchVersion_TextChanged() Handles TextSearchVersion.TextChanged
         If Not TextSearchVersion.IsDropDownOpen Then UpdateSearchLoaderVisibility()
     End Sub
-    Private Sub UpdateSearchLoaderVisibility() Handles TextSearchVersion.DropDownClosed
-        If PageType = ResourceTypes.Mod AndAlso (TextSearchVersion.Text.Contains(".") OrElse TextSearchVersion.Text.Contains("w")) Then
+    Private Sub UpdateSearchLoaderVisibility() Handles TextSearchVersion.DropDownClosed, TextSearchVersion.SelectionChanged
+        If ComboSearchLoader Is Nothing OrElse TextSearchVersion Is Nothing Then Return
+        If TextSearchVersion.IsDropDownOpen Then Return
+        Dim VersionText As String = TextSearchVersion.Text
+        If PageType = ResourceTypes.Mod AndAlso (VersionText.Contains(".") OrElse VersionText.Contains("w")) Then
             ComboSearchLoader.Visibility = Visibility.Visible
             Grid.SetColumnSpan(TextSearchVersion, 1)
         Else
