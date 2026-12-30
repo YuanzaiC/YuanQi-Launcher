@@ -21,6 +21,23 @@ Public Class FormMain
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
         '统计更新日志条目
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 433 Then 'Release 2.16.3.3
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "联机页左上角改为横向「联机 / 文件传输」大标题，下方绿色指示条跟着点击滑动伸缩；切换卡片时整页横向推移不糊字，房间状态变化由新内容从下方推上来，高度平滑变化"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "彩色文字预览切换聊天 / MotD / 标题时改为左右翻页，翻页边界保持圆角不露直角；聊天、MotD、标题与输出格式按钮的选中底色会跟着点击左右滑动，输出格式内容也轻滑淡入"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "彩色文字预览的阴影开关改为渐隐渐显，深 / 浅底色切换改为交叉淡入；实时预览改用更细致的 Minecraft 风格像素字体，并重做 MotD 与标题预览画面：状态信息不再挤压截断，标题改为像素山丘场景并自动适配长标题"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "内置浏览器页面主体一就绪就立即显示，不再等慢子资源全部加载完；遇到人机验证时页面保持可操作，可自己点击完成"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "正版账户的皮肤详情页打开时直接显示上次缓存的名字与披风，同时在后台获取最新档案，有变化再平滑替换，不再先显示「正在读取」或清空披风列表"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "游戏统计在「近 1 月」与「自定义」之间新增「全部」，显示从首次打开启动器至今的全部数据，游玩记录不再只保留最近 120 天"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "已经开启过隐藏入口后，再连续点击作者头像不再弹出密码输入框"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "加入房间时邀请码有误不再弹出消息，改为输入行抖动、描边变红并在输入框下方直接显示错误原因"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "下载 Mod 时前置检查更可靠：Fabric API 等常见前置也会检查，已装前置识别更准，按当前游戏版本与加载器挑前置，检查移入后台不卡界面"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "工具箱「模组翻译」页面改版：左侧模组列表与等待队列，支持搜索筛选、展开词条明细，「翻译全部」把剩余模组排入队列，逐项停止或移出队列、顶部「停止全部」一次停止所有任务；右侧「资源包管理」查看覆盖率并逐个开关控制哪些模组的译文保留在资源包内；底部实时日志默认收起，可展开、复制、清空；设置 - 工具仍可选微软或 AI 翻译并开关联网 CFPA 匹配"))
+            End If
+            If LastVersion < 432 Then 'Release 2.16.3.2
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "彩色文字实时预览更接近游戏内效果：聊天与 MotD 使用场景化底色，标题铺上草方块纹理背景，并新增阴影开关与深/浅底色切换"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "优化彩色文字预览刷新与 §k 乱码动画：连续输入时只重建当前场景，主层与阴影层乱码保持同步且不破坏换行"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "切换聊天、MotD、标题场景时加入轻微上浮淡入过渡，预览框高度保持一致"))
+            End If
             If LastVersion < 431 Then 'Release 2.16.3.1
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "种子地图入场动画全程保持最终精度，动画结束时画面不再突然跳清晰；「已载入存档种子」提示离开地图页即收起"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "版本图标换成更清晰简洁的素材，主页与各列表清楚不噪，滚动与悬停更流畅"))
@@ -238,6 +255,22 @@ Public Class FormMain
             '3：BUG+ IMP* FEAT-
             '2：BUG* IMP-
             '1：BUG-
+            If LastVersion < 434 Then 'Snapshot 2.16.3.3
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "联机页改为横向「联机 / 文件传输」大标题与滑动伸缩的绿色指示条；卡片切换整页横向推移，房间状态变化由新内容从下方推上来并平滑变高"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "彩色文字预览切换类型左右翻页，边界保持圆角；场景与输出格式按钮的选中底色跟着点击滑动，格式内容轻滑淡入"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "阴影开关渐隐渐显、深浅底色交叉淡入；实时预览换成更细致的 Minecraft 风格像素字体，重做 MotD 与标题预览画面，标题自动适配长文本"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "内置浏览器页面主体就绪就立即显示，遇到人机验证可自己点击完成，不再一直停在加载中"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "正版皮肤详情打开即显示上次缓存的名字与披风，后台取到最新档案有变化再平滑替换"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "游戏统计新增「全部」范围，显示首次打开启动器至今的数据并完整保留游玩记录"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "已开启隐藏入口后再次连点作者头像不再弹密码框"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "加入房间邀请码有误时改为抖动、描边变红并就地显示原因，不再弹消息"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "下载 Mod 前置检查更稳：常见前置与已装识别更准，按当前实例挑版本，检查放后台不卡界面"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "工具箱「模组翻译」页面改版：左侧模组列表与等待队列，支持搜索筛选与展开词条明细，「翻译全部」自动排队，可逐项停止或移出队列、顶部「停止全部」一次停止；右侧管理资源包内容，可逐个开关模组译文并实时更新覆盖率；底部实时日志默认收起可展开、复制与清空"))
+            End If
+            If LastVersion < 433 Then 'Snapshot 2.16.3.2
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "彩色文字实时预览更贴近游戏内效果：聊天与 MotD 场景化底色、标题草方块纹理背景，新增阴影开关与深浅底色切换"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "预览连续输入只重建当前场景，§k 乱码与阴影同步且保留换行，场景切换带轻微上浮淡入"))
+            End If
             If LastVersion < 432 Then 'Snapshot 2.16.3.1
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "种子地图入场全程保持最终精度，动画结束不再瞬间变清晰，存档种子提示离开地图页即收起"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "版本图标更清晰简洁，列表滚动悬停更流畅；当前实例卡片与开始游戏按钮悬停更连贯，按钮与文字同步"))
@@ -608,6 +641,8 @@ Public Class FormMain
         '顺便把可能被一起带过来的「新手引导已完成」清掉：新用户第一次打开一定要看到引导。
         IsFirstUseRun = LastVersion <= 0
         If IsFirstUseRun Then ResetFirstUseFlags()
+        '记下首次打开启动器的日期（只写一次，老用户从现有记录与设置文件创建时间推算），供游戏统计「全部」使用
+        PlayLogModule.EnsureFirstLaunchDate()
         If LastVersion < VersionCode Then
             '触发升级
             UpgradeSub(LastVersion)
@@ -4162,6 +4197,7 @@ Public Class FormMain
         OtherCommandQuery = 5
         OtherDownload = 6
         OtherBrewingGuide = 7
+        OtherModTranslate = 8
         InstanceOverall = 0
         InstanceSetup = 1
         InstanceModify = 2

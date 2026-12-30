@@ -72,10 +72,17 @@ Public Class PageLinkMain
         '本页不用框架的"加载面板/内容面板"切换（那会把整块界面换掉、看起来像跳页面），
         '改为同一张卡片内部三层互换，所以这里只接管加载器事件。
         If LabSubtitle IsNot Nothing Then DisabledPageAnimControls.Add(LabSubtitle) '由 PlayTabTitlesEnter 统一做进入动画，避免被通用动画重复接管
+        If LabSubtitleOld IsNot Nothing Then DisabledPageAnimControls.Add(LabSubtitleOld) '旧副标题叠层只由换字动画控制
+        Try
+            ' 与方案 B 预览一致：卡片宽 604、圆角 15
+            CardMain.CornerRadius = New CornerRadius(15)
+        Catch ex As Exception
+        End Try
         PanSelect.Visibility = Visibility.Visible
         PanRoom.Visibility = Visibility.Collapsed
         PanDone.Visibility = Visibility.Collapsed
         PanAlways.Visibility = Visibility.Visible
+        _ActiveLayer = PanSelect
         AddHandler LinkLoader.OnStateChangedUi,
         Sub(Loader As LoaderBase, NewState As LoadState, OldState As LoadState)
             If CancelRequested Then Return '用户已取消，忽略后续状态
@@ -97,9 +104,9 @@ Public Class PageLinkMain
             FinishSwapRun()
         Catch ex As Exception
         End Try
+        ClearJoinError(False)
         SetTabEmphasis(Not _TransferMode, False)
         SetSubtitleDirect(_TransferMode)
-        PlayTabTitlesEnter()
         SetFooterVisible(Not _TransferMode, False)
         '停在文件传输页时离开再回来，仍回这一页：两页的状态彼此独立
         If _TransferMode Then
@@ -114,6 +121,103 @@ Public Class PageLinkMain
             Case LinkStates.Finished
                 PlaceLayer(PanDone)
         End Select
+    End Sub
+
+    ''' <summary>
+    ''' 接管整页入场：不再走 MyPageRight 的通用逐控件下落动画。
+    ''' 通用动画会把上方标题、卡片、副标题的变换/透明度重新覆盖一遍，
+    ''' 和方案 B 自己的标题浮入、卡片入场打架，肉眼看到的就是「点了没预览里的那种效果」。
+    ''' </summary>
+    Public Overrides Sub TriggerEnterAnimation(ParamArray Elements As FrameworkElement())
+        Try
+            For Each Element As FrameworkElement In Elements
+                If Element Is Nothing Then Continue For
+                Element.Visibility = Visibility.Visible
+                Element.Opacity = 1
+                '把上一次退场留在控件上的位移与不可点击状态清干净（与通用入场做同样的善后）
+                For Each Control As FrameworkElement In GetAllAnimControls(Element, True)
+                    Control.IsHitTestVisible = True
+                    If Control.RenderTransform IsNot Nothing AndAlso TypeOf Control.RenderTransform Is TranslateTransform Then
+                        Control.RenderTransform = Nothing
+                    End If
+                Next
+            Next
+            AniStop("Link Page Enter")
+            PlayTabTitlesEnter()
+            PlayPageEnter(Not _TransferMode)
+            '沿用页面状态机的收尾回调，动画结束后把 PageState 推进到 ContentStay
+            AniStart(AaCode(
+                Sub()
+                    Try
+                        PageOnEnterAnimationFinished()
+                    Catch ex As Exception
+                        Logger.Warn(ex, "联机页入场收尾失败")
+                    End Try
+                End Sub, 380), "PageRight PageChange " & PageUuid)
+        Catch ex As Exception
+            Logger.Warn(ex, "联机页入场动画失败")
+            Try
+                PageOnEnterAnimationFinished()
+            Catch ex2 As Exception
+            End Try
+        End Try
+    End Sub
+
+    ''' <summary>方案 B 的页面入场：卡片轻轻上浮淡入，上方标题各自错峰浮入，页脚延后淡入。</summary>
+    Private Sub PlayPageEnter(ShowFooter As Boolean)
+        Try
+            AniStop("Link Page Enter")
+            If CardMain Is Nothing Then Return
+            If Not IsLoaded OrElse AniControlEnabled <> 0 Then
+                CardMain.Opacity = 1
+                CardMain.RenderTransform = Nothing
+                If PanAlways IsNot Nothing Then PanAlways.Opacity = If(ShowFooter, FooterBaseOpacity, 0)
+                Return
+            End If
+            CardMain.Opacity = 0
+            CardMain.RenderTransformOrigin = New Point(0.5, 0.5)
+            Dim Move As New TranslateTransform(0, 10)
+            Dim Scale As New ScaleTransform(0.992, 0.992)
+            Dim Group As New TransformGroup()
+            Group.Children.Add(Scale)
+            Group.Children.Add(Move)
+            CardMain.RenderTransform = Group
+            If PanAlways IsNot Nothing Then PanAlways.Opacity = 0
+            Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Middle)
+            Dim Ani As New List(Of AniData) From {
+                AaOpacity(CardMain, 1, 260, 30, Ease),
+                AaDouble(Move, TranslateTransform.YProperty, -10, 340, 30, Ease),
+                AaDouble(Scale, ScaleTransform.ScaleXProperty, 0.008, 340, 30, Ease),
+                AaDouble(Scale, ScaleTransform.ScaleYProperty, 0.008, 340, 30, Ease)
+            }
+            Dim FooterTarget As Double = If(ShowFooter, FooterBaseOpacity, 0)
+            If ShowFooter AndAlso PanAlways IsNot Nothing Then
+                Ani.Add(AaOpacity(PanAlways, FooterTarget, 240, 140, Ease))
+            End If
+            Dim CaptureCard As MyCard = CardMain
+            Dim CaptureFooter As Grid = PanAlways
+            Ani.Add(AaCode(
+                Sub()
+                    Try
+                        CaptureCard.Opacity = 1
+                        CaptureCard.RenderTransform = Nothing
+                        If CaptureFooter IsNot Nothing Then CaptureFooter.Opacity = FooterTarget
+                    Catch ex As Exception
+                    End Try
+                End Sub, 390))
+            AniStart(Ani, "Link Page Enter")
+        Catch ex As Exception
+            Logger.Warn(ex, "联机页卡片入场失败")
+            If CardMain IsNot Nothing Then
+                CardMain.Opacity = 1
+                CardMain.RenderTransform = Nothing
+            End If
+        End Try
+    End Sub
+
+    '离开页面时先停掉自己的入场动画，避免它的收尾回调清掉通用退场正在用的变换
+    Private Sub PageLinkMain_PageExit() Handles Me.PageExit
+        AniStop("Link Page Enter")
     End Sub
 
 #End Region
@@ -135,7 +239,8 @@ Public Class PageLinkMain
         FailCount = 0
         '页面切换
         '回到"选择联机方式"层（同一张卡片内切换，用更短的时长）
-        ShowLayer(PanSelect, Fast:=True)
+        '停在文件传输页时不要被拉回联机页：等用户自己切回联机标签时再显示等待层
+        If Not _TransferMode Then ShowLayer(PanSelect, Fast:=True)
     End Sub
 
     '===============================
@@ -145,6 +250,7 @@ Public Class PageLinkMain
     '创建房间
     Private Sub Create_MouseLeftButtonUp() Handles PanSelectCreate.MouseLeftButtonUp
         '陶瓦会自动扫描本机 Minecraft 端口，因此不需要玩家填写端口号
+        ClearJoinError()
         JoinNodesFromInvite = False '建房时按自己的设置走
         IsServerSide = True
         RoomCode = Nothing
@@ -187,11 +293,15 @@ Public Class PageLinkMain
     Private Sub JoinFromInput()
         Dim Code As String = If(TextJoinCode Is Nothing, "", TextJoinCode.Text)
         If String.IsNullOrWhiteSpace(Code) Then
-            Hint("请先粘贴房主发来的邀请码", HintType.Blue)
+            ShowJoinError("请先粘贴房主发来的邀请码")
             If TextJoinCode IsNot Nothing Then TextJoinCode.Focus()
             Return
         End If
         JoinInternal(Code)
+    End Sub
+
+    Private Sub TextJoinCode_TextChanged(sender As Object, e As TextChangedEventArgs) Handles TextJoinCode.TextChanged
+        If LabJoinError IsNot Nothing AndAlso LabJoinError.Visibility = Visibility.Visible Then ClearJoinError()
     End Sub
 
     Private Sub BtnJoinInline_Click(sender As Object, e As MouseButtonEventArgs) Handles BtnJoinInline.Click
@@ -227,9 +337,11 @@ Public Class PageLinkMain
         '基础格式校验
         Dim ValidateResult = ValidateCodeFormat(Code)
         If ValidateResult IsNot Nothing Then
-            Hint(ValidateResult, HintType.Red)
+            ShowJoinError(ValidateResult)
+            If TextJoinCode IsNot Nothing Then TextJoinCode.Focus()
             Return
         End If
+        ClearJoinError()
         Code = FixCodeFormat(Code)
         Logger.Info($"实际使用的邀请码：{Code}")
         '基础信息
@@ -239,6 +351,192 @@ Public Class PageLinkMain
         '启动
         ChangeState(LinkStates.Loading)
     End Sub
+    '===== 加入房间：邀请码错误时就地反馈（不弹消息） =====
+
+    Private Const JoinErrorRed As String = "#E05555"
+
+    ''' <summary>在当前选择页上就地显示邀请码错误：文字展开、外框与输入框描边变红、输入行抖动一下。</summary>
+    Private Sub ShowJoinError(Message As String)
+        Try
+            If LabJoinError Is Nothing Then Return
+            Message = If(String.IsNullOrWhiteSpace(Message), "邀请码有误，请检查后重试！", Message.TrimStart("$"))
+            AniStop("Link Join Error Text")
+            AniStop("Link Join Error Shake")
+            ResetJoinInputShake()
+            LabJoinError.Text = Message
+            Dim Width As Double = If(PanStage IsNot Nothing AndAlso PanStage.ActualWidth > 1, PanStage.ActualWidth, 548)
+            LabJoinError.Height = Double.NaN
+            LabJoinError.Visibility = Visibility.Visible
+            LabJoinError.Measure(New Size(Math.Max(Width - 2, 120), Double.PositiveInfinity))
+            Dim TargetH As Double = Math.Max(LabJoinError.DesiredSize.Height, 16)
+            If AniControlEnabled <> 0 OrElse Not IsLoaded Then
+                LabJoinError.Height = Double.NaN
+                LabJoinError.Opacity = 1
+            Else
+                LabJoinError.Opacity = 0
+                LabJoinError.Height = 0
+                Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Middle)
+                AniStart({
+                    AaOpacity(LabJoinError, 1, 170, 0, Ease),
+                    AaDouble(LabJoinError, FrameworkElement.HeightProperty, TargetH, 190, 0, Ease)
+                }, "Link Join Error Text")
+            End If
+            SetJoinErrorRed(True)
+            StartJoinErrorShake(0)
+        Catch ex As Exception
+            Logger.Warn(ex, "显示邀请码错误失败")
+        End Try
+    End Sub
+
+    ''' <summary>在面板重新入位前先把错误行摆好（不带动画），这样目标高度测量会把它算进去。</summary>
+    Private Sub PrepareJoinError(Message As String)
+        Try
+            If LabJoinError Is Nothing Then Return
+            Message = If(String.IsNullOrWhiteSpace(Message), "邀请码有误，请检查后重试！", Message.TrimStart("$"))
+            AniStop("Link Join Error Text")
+            AniStop("Link Join Error Shake")
+            ResetJoinInputShake()
+            LabJoinError.Text = Message
+            LabJoinError.Height = Double.NaN
+            LabJoinError.Opacity = 1
+            LabJoinError.Visibility = Visibility.Visible
+            SetJoinErrorRed(True)
+        Catch ex As Exception
+            Logger.Warn(ex, "准备邀请码错误提示失败")
+        End Try
+    End Sub
+
+    ''' <summary>清掉邀请码错误反馈（用户改输入 / 再次提交 / 切换页时调用）。</summary>
+    Private Sub ClearJoinError(Optional Animate As Boolean = True)
+        Try
+            AniStop("Link Join Error Shake")
+            ResetJoinInputShake()
+            SetJoinErrorRed(False)
+            If LabJoinError Is Nothing OrElse LabJoinError.Visibility <> Visibility.Visible Then
+                If LabJoinError IsNot Nothing Then
+                    LabJoinError.Height = Double.NaN
+                    LabJoinError.Opacity = 0
+                End If
+                Return
+            End If
+            AniStop("Link Join Error Text")
+            If Not Animate OrElse AniControlEnabled <> 0 OrElse Not IsLoaded Then
+                LabJoinError.Visibility = Visibility.Collapsed
+                LabJoinError.Height = Double.NaN
+                LabJoinError.Opacity = 0
+                Return
+            End If
+            Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Weak)
+            If Double.IsNaN(LabJoinError.Height) Then LabJoinError.Height = LabJoinError.ActualHeight
+            Dim Capture As TextBlock = LabJoinError
+            AniStart({
+                AaOpacity(LabJoinError, -LabJoinError.Opacity, 130, 0, Ease),
+                AaDouble(LabJoinError, FrameworkElement.HeightProperty, -LabJoinError.Height, 150, 0, Ease),
+                AaCode(
+                    Sub()
+                        Try
+                            Capture.Visibility = Visibility.Collapsed
+                            Capture.Height = Double.NaN
+                            Capture.Opacity = 0
+                        Catch ex As Exception
+                        End Try
+                    End Sub, 0, True)
+            }, "Link Join Error Text")
+        Catch ex As Exception
+            Logger.Warn(ex, "清除邀请码错误失败")
+        End Try
+    End Sub
+
+    Private Sub SetJoinErrorRed(ShowError As Boolean)
+        Try
+            If PanSelectJoin Is Nothing Then Return
+            If ShowError Then
+                AniStop("Link Hover Join Border")
+                AniStop("Link Join Error Block")
+                AniStop("Link Join Error Code")
+                If AniControlEnabled <> 0 OrElse Not IsLoaded Then
+                    PanSelectJoin.BorderBrush = New MyColor(JoinErrorRed)
+                    If JoinCodeErrorBorder IsNot Nothing Then JoinCodeErrorBorder.BorderBrush = New MyColor(JoinErrorRed)
+                    Return
+                End If
+                Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Weak)
+                Dim BlockCur As MyColor = BrushColor(TryCast(PanSelectJoin.GetValue(Border.BorderBrushProperty), Brush))
+                AniStart(AaColor(PanSelectJoin, Border.BorderBrushProperty, New MyColor(JoinErrorRed) - BlockCur, 170, 0, Ease), "Link Join Error Block")
+                If JoinCodeErrorBorder IsNot Nothing Then
+                    Dim CodeCur As MyColor = BrushColor(TryCast(JoinCodeErrorBorder.GetValue(Border.BorderBrushProperty), Brush))
+                    AniStart(AaColor(JoinCodeErrorBorder, Border.BorderBrushProperty, New MyColor(JoinErrorRed) - CodeCur, 170, 0, Ease), "Link Join Error Code")
+                End If
+            Else
+                AniStop("Link Join Error Block")
+                If AniControlEnabled <> 0 OrElse Not IsLoaded Then
+                    If PanSelectJoin.IsMouseOver Then
+                        PanSelectJoin.BorderBrush = New MyColor("#D4E2CB")
+                    Else
+                        PanSelectJoin.SetResourceReference(Border.BorderBrushProperty, "BrushBorder")
+                    End If
+                    If JoinCodeErrorBorder IsNot Nothing Then JoinCodeErrorBorder.BorderBrush = Brushes.Transparent
+                    Return
+                End If
+                AnimateHoverBorder(PanSelectJoin, PanSelectJoin.IsMouseOver, "#D4E2CB", "BrushBorder", "Link Hover Join Border")
+                If JoinCodeErrorBorder IsNot Nothing Then
+                    AniStop("Link Join Error Code")
+                    Dim CodeCur As MyColor = BrushColor(TryCast(JoinCodeErrorBorder.GetValue(Border.BorderBrushProperty), Brush))
+                    If CodeCur.A > 0.01 Then
+                        AniStart(AaColor(JoinCodeErrorBorder, Border.BorderBrushProperty, New MyColor(0, 0, 0, 0) - CodeCur, 170, 0, New AniEaseOutFluent(AniEasePower.Weak)), "Link Join Error Code")
+                    End If
+                End If
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "更新邀请码错误描边失败")
+        End Try
+    End Sub
+
+    Private Sub ResetJoinInputShake()
+        Try
+            If JoinInputRow Is Nothing Then Return
+            Dim T As TranslateTransform = TryCast(JoinInputRow.RenderTransform, TranslateTransform)
+            If T IsNot Nothing Then T.X = 0
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>输入行左右快速衰减抖动（0 → +8 → -7 → +4 → -4 → +1 → -2 → 0）。</summary>
+    Private Sub StartJoinErrorShake(Optional Delay As Integer = 0)
+        Try
+            If JoinInputRow Is Nothing Then Return
+            ResetJoinInputShake()
+            If AniControlEnabled <> 0 OrElse Not IsLoaded Then Return
+            Dim T As TranslateTransform = EnsureTranslateX(JoinInputRow)
+            Dim Linear As AniEase = New AniEaseLinear
+            AniStart({
+                AaDouble(T, TranslateTransform.XProperty, 8, 50, Delay, Linear),
+                AaDouble(T, TranslateTransform.XProperty, -15, 60, Delay + 50, Linear),
+                AaDouble(T, TranslateTransform.XProperty, 11, 60, Delay + 110, Linear),
+                AaDouble(T, TranslateTransform.XProperty, -8, 55, Delay + 170, Linear),
+                AaDouble(T, TranslateTransform.XProperty, 5, 50, Delay + 225, Linear),
+                AaDouble(T, TranslateTransform.XProperty, -3, 45, Delay + 275, Linear),
+                AaDouble(T, TranslateTransform.XProperty, 2, 45, Delay + 320, Linear)
+            }, "Link Join Error Shake")
+        Catch ex As Exception
+            Logger.Warn(ex, "邀请码输入抖动失败")
+        End Try
+    End Sub
+
+    ''' <summary>服务端判定邀请码无效：退回选择页，在输入框上直接抖红并显示原因。</summary>
+    Private Sub ReturnToJoinWithError(Message As String)
+        Try
+            PrepareJoinError(Message)
+            BackToWaiting()
+            If TextJoinCode IsNot Nothing Then
+                TextJoinCode.Focus()
+                TextJoinCode.SelectAll()
+            End If
+            StartJoinErrorShake(160)
+        Catch ex As Exception
+            Logger.Warn(ex, "返回邀请码输入失败")
+        End Try
+    End Sub
+
     ''' <summary>
     ''' 校验邀请码格式。格式正确时返回 Nothing，否则返回错误原因。
     ''' </summary>
@@ -314,21 +612,35 @@ Public Class PageLinkMain
         CurrentState = Nothing
         '加载器与进程状态
         LinkLoader.Start(IsForceRestart:=True)
-        '页面切换会由 Loader 调用 MyPageRight 来触发
-        'UI 更新
+        '页面切换会由卡片内过渡完成
+        'UI 更新（先就位再切换，测量高度和分块入场都按加载态来）
         UpdateProgressBar(0)
         LinkStartTick = GetTimeMs()
         SetLoadDescStyle(True)
         If BtnLoadCancel IsNot Nothing Then BtnLoadCancel.Visibility = Visibility.Visible
         If PanLoadRetryGroup IsNot Nothing Then PanLoadRetryGroup.Visibility = Visibility.Collapsed
-        ShowLayer(PanRoom)
-        StartLyricTimer()
-        LabLoadTitle.Text = If(IsServerSide, "房间创建", "加入房间")
+        LabLoadTitle.Text = If(IsServerSide, "创建房间", "加入房间")
         UpdateLoadingPage("正在准备联机模块……", "准备联机模块")
+        StartLyricTimer()
+        If Not _TransferMode Then ShowLayer(PanRoom)
     End Sub
 
     ''' <summary>由 Loading 切换到 Failed。</summary>
     Private Sub SwitchToFailed(OldState As LinkStates)
+        '先取出写给玩家的原因：如果服务端判定邀请码无效，直接退回选择页在输入框上就地提示，不再进入失败面板
+        Dim Brief As String = LinkLoader.Error.GetDisplay(False)
+        Dim InnerEx As Exception = LinkLoader.Error
+        If InnerEx.Message.StartsWithF("$") Then Brief = InnerEx.Message
+        Do While InnerEx.InnerException IsNot Nothing
+            InnerEx = InnerEx.InnerException
+            If InnerEx.Message.StartsWithF("$") Then Brief = InnerEx.Message
+        Loop
+        If Not IsServerSide AndAlso Brief.StartsWithF("$") AndAlso Brief.Contains("邀请码无效") Then
+            Dim FirstLine As String = Brief.TrimStart("$").Split(New String() {vbCrLf}, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()
+            If String.IsNullOrWhiteSpace(FirstLine) Then FirstLine = "邀请码无效，或者房间已经过期。"
+            ReturnToJoinWithError(FirstLine)
+            Return
+        End If
         '加载器与进程状态（失败时彻底停止模块，避免残留异常状态影响下次建房）
         LinkLoader.Cancel()
         '不要立刻杀掉模块：它在退出时才会把 application.log 写完。
@@ -360,9 +672,6 @@ Public Class PageLinkMain
         ModTerracotta.DumpModuleLog()
         '显示错误信息
         LabLoadTitle.Text = FailReason
-        Dim Brief As String = LinkLoader.Error.GetDisplay(False)
-        Dim InnerEx As Exception = LinkLoader.Error
-        If InnerEx.Message.StartsWithF("$") Then Brief = InnerEx.Message
         '取出最内层带 $ 前缀的那句，它才是写给玩家看的
         Do While InnerEx.InnerException IsNot Nothing
             InnerEx = InnerEx.InnerException
@@ -979,49 +1288,296 @@ Public Class PageLinkMain
         End Try
     End Sub
     ''' <summary>
-    ''' 在同一张卡片里换内容：旧层淡出+微缩，新层微缩到正常大小并淡入，卡片外框完全不动。
+    ''' 合成位移 + 缩放状态：层本身用 TransformGroup（先缩放再平移），分块只用平移。
     ''' </summary>
-    Public Sub ShowLayer(Target As FrameworkElement, Optional Fast As Boolean = False, Optional ScaleFrom As Double = -1)
+    Private Class LayerMotion
+        Public Scale As ScaleTransform
+        Public Move As TranslateTransform
+    End Class
+
+    Private Function EnsureLayerMotion(Element As FrameworkElement) As LayerMotion
+        Dim Group As TransformGroup = TryCast(Element.RenderTransform, TransformGroup)
+        Dim S As ScaleTransform = Nothing
+        Dim T As TranslateTransform = Nothing
+        If Group IsNot Nothing Then
+            For Each Tr As Transform In Group.Children
+                If TypeOf Tr Is ScaleTransform AndAlso S Is Nothing Then S = CType(Tr, ScaleTransform)
+                If TypeOf Tr Is TranslateTransform AndAlso T Is Nothing Then T = CType(Tr, TranslateTransform)
+            Next
+        End If
+        If S Is Nothing OrElse T Is Nothing Then
+            S = New ScaleTransform(1, 1)
+            T = New TranslateTransform(0, 0)
+            Group = New TransformGroup()
+            Group.Children.Add(S)
+            Group.Children.Add(T)
+            Element.RenderTransform = Group
+        End If
+        Element.RenderTransformOrigin = New Point(0.5, 0.5)
+        Return New LayerMotion With {.Scale = S, .Move = T}
+    End Function
+
+    Private Function GetBlockMove(Block As FrameworkElement) As TranslateTransform
+        Dim T As TranslateTransform = TryCast(Block.RenderTransform, TranslateTransform)
+        If T Is Nothing Then
+            T = New TranslateTransform(0, 0)
+            Block.RenderTransform = T
+        End If
+        Return T
+    End Function
+
+    Private Function EnsureBlockMove(Block As FrameworkElement) As TranslateTransform
+        Dim T As TranslateTransform = GetBlockMove(Block)
+        T.X = 0
+        T.Y = 0
+        Return T
+    End Function
+
+    ''' <summary>层在 PanStage 里的叠放顺序（0 选择 / 1 连接中 / 2 已连接 / 3 文件传输），也决定谁盖着谁。</summary>
+    Private Function LayerOrder(Layer As FrameworkElement) As Integer
+        Try
+            If Layer Is Nothing OrElse PanStage Is Nothing Then Return 0
+            Return PanStage.Children.IndexOf(Layer)
+        Catch ex As Exception
+            Return 0
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 参与错峰入场的块：选择页是两块操作，传输页是两块操作，
+    ''' 连接中 / 已连接按根面板里可见的直接子元素逐块跟进。
+    ''' </summary>
+    Private Function CollectAnimBlocks(Layer As FrameworkElement) As List(Of FrameworkElement)
+        Dim Result As New List(Of FrameworkElement)
+        If Layer Is Nothing Then Return Result
+        If Layer Is PanSelect Then
+            If PanSelectCreate IsNot Nothing Then Result.Add(PanSelectCreate)
+            If PanSelectJoin IsNot Nothing Then Result.Add(PanSelectJoin)
+            Return Result
+        End If
+        If Layer Is PanTransfer Then
+            If PanSendBlock IsNot Nothing Then Result.Add(PanSendBlock)
+            If PanRecvBlock IsNot Nothing Then Result.Add(PanRecvBlock)
+            Return Result
+        End If
+        Dim Root As Panel = TryCast(Layer, Panel)
+        If Root IsNot Nothing Then
+            For Each Child As UIElement In Root.Children
+                Dim FE As FrameworkElement = TryCast(Child, FrameworkElement)
+                If FE IsNot Nothing AndAlso FE.Visibility = Visibility.Visible AndAlso TypeOf FE IsNot Canvas Then Result.Add(FE)
+            Next
+        End If
+        If Result.Count = 0 Then Result.Add(Layer)
+        Return Result
+    End Function
+
+    Private Sub ResetLayerVisual(Layer As FrameworkElement)
+        If Layer Is Nothing Then Return
+        Layer.Opacity = 1
+        Dim M As LayerMotion = EnsureLayerMotion(Layer)
+        M.Scale.ScaleX = 1
+        M.Scale.ScaleY = 1
+        M.Move.X = 0
+        M.Move.Y = 0
+        For Each B As FrameworkElement In CollectAnimBlocks(Layer)
+            B.Opacity = 1
+            EnsureBlockMove(B)
+        Next
+    End Sub
+
+    Private Sub HideLayerClean(Layer As FrameworkElement)
+        If Layer Is Nothing Then Return
+        Try
+            AniStop("Link Layer " & Layer.Name)
+            Layer.Visibility = Visibility.Collapsed
+            ResetLayerVisual(Layer)
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 同一张卡片内换核心内容：
+    ''' · 联机 ⇄ 文件传输：整幅横向推页，旧层和新层都是不透明白底、并排贴合一起平移一整幅宽度，不再靠半透明交叉淡化；
+    ''' · 联机内部状态切换：向前（选择→连接中→已连接）由新层从下方整幅推上来盖住旧层；
+    '''   向后则由旧层向下滑走露出已就位的新层。全程只动位置与高度，不做半透明文字叠影；
+    ''' · 内部块顺着推进方向错开 8–10px 错峰追到位，卡片高度同节奏变形，末尾扫过一道更轻更短的柔光。
+    ''' <para/>Direction：+1 联机 → 文件传输，-1 文件传输 → 联机，0 表示同一页内的状态切换。
+    ''' </summary>
+    Public Sub ShowLayer(Target As FrameworkElement, Optional Fast As Boolean = False, Optional ScaleFrom As Double = -1, Optional Direction As Integer = 0)
         Try
             If Target Is Nothing Then Return
-            '返回选择界面时用更短的时长：卡片需要缩回较小高度，慢了会显得拖沓
-            Dim TimeOut As Integer = If(Fast, 80, 150)
-            Dim TimeIn As Integer = If(Fast, 170, 300)
-            Dim TimeDelay As Integer = If(Fast, 20, 70)
-            '默认缩放决定「看得出在变形」的程度：四层（选择 / 连接中 / 已连接 / 文件传输）统一用同一档
-            Dim FromScale As Double = If(ScaleFrom > 0, ScaleFrom, If(Fast, 0.97, 0.94))
-            '外框的变形时长跟内容的节奏对齐：返回选择页时内容淡入更快，外框也收得利索些，
-            '否则会出现「字已经出来了、框还在慢慢缩」的错位感
-            If CardMain IsNot Nothing Then CardMain.MorphTime = If(Fast, 200, 300)
+            If AniControlEnabled <> 0 OrElse Not IsLoaded Then
+                PlaceLayer(Target)
+                Return
+            End If
+
             For Each Layer As FrameworkElement In New FrameworkElement() {PanSelect, PanRoom, PanDone, PanTransfer}
-                If Layer Is Nothing OrElse Layer Is Target Then Continue For
-                If Layer.Visibility = Visibility.Visible Then
-                    AniStop("Link Layer " & Layer.Name)
-                    If Fast Then
-                        '回退到选择层时旧层直接收起：淡出 80ms + 延后 20ms 塌陷，外框得等这 100ms
-                        '才开始缩，看着就是"已经回到选择页了，框过一会才收"。
-                        '直接隐藏后高度在点击当帧就变了，外框从第一帧起就在缩。
-                        Layer.Visibility = Visibility.Collapsed
-                        Layer.Opacity = 1
-                    Else
-                        AniStart({
-                            AaOpacity(Layer, -Layer.Opacity, TimeOut, 0, New AniEaseOutFluent),
-                            AaCode(Sub() Layer.Visibility = Visibility.Collapsed, TimeOut + 20)
-                        }, "Link Layer " & Layer.Name)
-                    End If
-                End If
+                If Layer IsNot Nothing Then AniStop("Link Layer " & Layer.Name)
             Next
-            AniStop("Link Layer " & Target.Name)
+            AniStop("Link Swap")
+
+            Dim OldLayer As FrameworkElement = If(_ActiveLayer, VisibleLayer())
+            If OldLayer Is Nothing OrElse OldLayer Is Target Then
+                PlaceLayer(Target)
+                Return
+            End If
+
+            '上一次切换还没收尾时目标层可能还露在视野里，这时要顺着它当前的位置继续动，不能瞬间跳回起点
+            Dim TargetWasVisible As Boolean = Target.Visibility = Visibility.Visible AndAlso Target.Opacity > 0.01
+
+            For Each Layer As FrameworkElement In New FrameworkElement() {PanSelect, PanRoom, PanDone, PanTransfer}
+                If Layer Is Nothing OrElse Layer Is OldLayer OrElse Layer Is Target Then Continue For
+                HideLayerClean(Layer)
+            Next
+
+            OldLayer.Visibility = Visibility.Visible
+            OldLayer.Opacity = 1
+
+            Dim OldHeight As Double = If(Not Double.IsNaN(PanStage.Height) AndAlso PanStage.Height > 0, PanStage.Height, 0)
+            If OldHeight <= 0 Then OldHeight = OldLayer.ActualHeight
+
+            Dim W As Double = If(PanStage.ActualWidth > 1, PanStage.ActualWidth, Math.Max(CardMain.ActualWidth - 56, 548))
             Target.Visibility = Visibility.Visible
-            Target.RenderTransformOrigin = New Point(0.5, 0.5)
-            Target.RenderTransform = New ScaleTransform(FromScale, FromScale)
-            Target.Opacity = 0
-            AniStart({
-                AaOpacity(Target, 1, TimeIn, TimeDelay, New AniEaseOutFluent),
-                AaScaleTransform(Target, 1 - FromScale, TimeIn + 30, TimeDelay, New AniEaseOutFluent(AniEasePower.Middle))
-            }, "Link Layer " & Target.Name)
+            If Not TargetWasVisible Then ResetLayerVisual(Target)
+            Target.Opacity = 1
+            Target.Measure(New Size(W, Double.PositiveInfinity))
+            Dim TargetHeight As Double = Target.DesiredSize.Height
+            If TargetHeight < 1 Then TargetHeight = Math.Max(Target.ActualHeight, 1)
+            If OldHeight < 1 Then OldHeight = TargetHeight
+            PanStage.Height = OldHeight
+            _ActiveLayer = Target
+
+            Dim IsMode As Boolean = Direction <> 0
+            Dim D As Double = If(IsMode, Math.Sign(Direction), 1)
+            Dim Forward As Boolean = If(IsMode, True, LayerOrder(Target) >= LayerOrder(OldLayer))
+            Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Strong)
+            Dim MoveMs As Integer = If(Fast, 280, If(IsMode, 340, 370))
+            Dim MorphMs As Integer = If(Fast, 240, If(IsMode, 320, 350))
+            Dim BlockBase As Integer = If(Fast, 14, 24)
+            Dim BlockStep As Integer = If(Fast, 24, 34)
+            Dim BlockMs As Integer = If(Fast, 220, 280)
+            Dim CleanupMs As Integer = If(Fast, 370, 480)
+            Dim Ani As New List(Of AniData)
+
+            If Math.Abs(TargetHeight - OldHeight) > 0.5 Then
+                Ani.Add(AaDouble(PanStage, FrameworkElement.HeightProperty, TargetHeight - OldHeight, MorphMs, 0, Ease))
+            End If
+
+            Dim OM As LayerMotion = EnsureLayerMotion(OldLayer)
+            Dim TM As LayerMotion = EnsureLayerMotion(Target)
+
+            If IsMode Then
+                '===== 整幅横向推页：两层白底并排、中间留出 40px 间隔，以同一缓动和时间一起平移 =====
+                Dim PageGap As Double = 40.0
+                Dim Travel As Double = W + PageGap
+                Dim OutX As Double = -D * Travel
+                OM.Scale.ScaleX = 1
+                OM.Scale.ScaleY = 1
+                If Math.Abs(OM.Move.Y) > 0.01 Then
+                    Ani.Add(AaDouble(OM.Move, TranslateTransform.YProperty, -OM.Move.Y, MoveMs, 0, Ease))
+                End If
+                Ani.Add(AaDouble(OM.Move, TranslateTransform.XProperty, OutX - OM.Move.X, MoveMs, 0, Ease))
+
+                TM.Scale.ScaleX = 1
+                TM.Scale.ScaleY = 1
+                TM.Move.Y = 0
+                If Not TargetWasVisible Then TM.Move.X = D * Travel
+                If Math.Abs(TM.Move.X) > 0.01 Then
+                    Ani.Add(AaDouble(TM.Move, TranslateTransform.XProperty, -TM.Move.X, MoveMs, 0, Ease))
+                End If
+
+                Dim Blocks As List(Of FrameworkElement) = CollectAnimBlocks(Target)
+                For i As Integer = 0 To Blocks.Count - 1
+                    Dim B As FrameworkElement = Blocks(i)
+                    Dim BT As TranslateTransform = GetBlockMove(B)
+                    If Not TargetWasVisible Then
+                        BT.X = 10 * D
+                        BT.Y = 0
+                    End If
+                    Dim Delay As Integer = If(TargetWasVisible, 0, BlockBase + i * BlockStep)
+                    If Math.Abs(BT.X) > 0.01 Then Ani.Add(AaDouble(BT, TranslateTransform.XProperty, -BT.X, BlockMs, Delay, Ease))
+                    If Math.Abs(BT.Y) > 0.01 Then Ani.Add(AaDouble(BT, TranslateTransform.YProperty, -BT.Y, BlockMs, Delay, Ease))
+                Next
+            ElseIf Forward Then
+                '===== 向前：旧层不动被盖住，新层从视口下方整幅推上来 =====
+                OM.Scale.ScaleX = 1
+                OM.Scale.ScaleY = 1
+                If Math.Abs(OM.Move.X) > 0.01 Then Ani.Add(AaDouble(OM.Move, TranslateTransform.XProperty, -OM.Move.X, MoveMs, 0, Ease))
+                If Math.Abs(OM.Move.Y) > 0.01 Then Ani.Add(AaDouble(OM.Move, TranslateTransform.YProperty, -OM.Move.Y, MoveMs, 0, Ease))
+
+                TM.Scale.ScaleX = 1
+                TM.Scale.ScaleY = 1
+                TM.Move.X = 0
+                If Not TargetWasVisible Then TM.Move.Y = OldHeight
+                If Math.Abs(TM.Move.Y) > 0.01 Then
+                    Ani.Add(AaDouble(TM.Move, TranslateTransform.YProperty, -TM.Move.Y, MoveMs, 0, Ease))
+                End If
+
+                Dim Blocks As List(Of FrameworkElement) = CollectAnimBlocks(Target)
+                For i As Integer = 0 To Blocks.Count - 1
+                    Dim B As FrameworkElement = Blocks(i)
+                    Dim BT As TranslateTransform = GetBlockMove(B)
+                    If Not TargetWasVisible Then
+                        BT.Y = 9
+                        BT.X = 0
+                    End If
+                    Dim Delay As Integer = If(TargetWasVisible, 0, BlockBase + i * BlockStep)
+                    If Math.Abs(BT.X) > 0.01 Then Ani.Add(AaDouble(BT, TranslateTransform.XProperty, -BT.X, BlockMs, Delay, Ease))
+                    If Math.Abs(BT.Y) > 0.01 Then Ani.Add(AaDouble(BT, TranslateTransform.YProperty, -BT.Y, BlockMs, Delay, Ease))
+                Next
+            Else
+                '===== 向后：旧层向下整幅滑走，把后面的新层完整露出来 =====
+                Dim ExitY As Double = Math.Max(OldHeight, TargetHeight)
+                OM.Scale.ScaleX = 1
+                OM.Scale.ScaleY = 1
+                If Math.Abs(OM.Move.X) > 0.01 Then Ani.Add(AaDouble(OM.Move, TranslateTransform.XProperty, -OM.Move.X, MoveMs, 0, Ease))
+                Ani.Add(AaDouble(OM.Move, TranslateTransform.YProperty, ExitY - OM.Move.Y, MoveMs, 0, Ease))
+
+                TM.Scale.ScaleX = 1
+                TM.Scale.ScaleY = 1
+                TM.Move.X = 0
+                If Math.Abs(TM.Move.Y) > 0.01 Then
+                    Ani.Add(AaDouble(TM.Move, TranslateTransform.YProperty, -TM.Move.Y, CInt(MoveMs * 0.85), 0, Ease))
+                End If
+
+                Dim Blocks As List(Of FrameworkElement) = CollectAnimBlocks(Target)
+                For i As Integer = 0 To Blocks.Count - 1
+                    Dim B As FrameworkElement = Blocks(i)
+                    Dim BT As TranslateTransform = GetBlockMove(B)
+                    If Not TargetWasVisible Then
+                        BT.Y = -8
+                        BT.X = 0
+                    End If
+                    Dim Delay As Integer = If(TargetWasVisible, 0, BlockBase + i * BlockStep)
+                    If Math.Abs(BT.X) > 0.01 Then Ani.Add(AaDouble(BT, TranslateTransform.XProperty, -BT.X, BlockMs, Delay, Ease))
+                    If Math.Abs(BT.Y) > 0.01 Then Ani.Add(AaDouble(BT, TranslateTransform.YProperty, -BT.Y, BlockMs, Delay, Ease))
+                Next
+            End If
+
+            '收尾：高度交还自动测量，清掉旧层与残留位移
+            Dim CaptureTarget As FrameworkElement = Target
+            Ani.Add(AaCode(
+                Sub()
+                    Try
+                        PanStage.Height = Double.NaN
+                        If _ActiveLayer Is CaptureTarget Then
+                            ResetLayerVisual(CaptureTarget)
+                            CaptureTarget.Visibility = Visibility.Visible
+                        End If
+                        For Each L As FrameworkElement In New FrameworkElement() {PanSelect, PanRoom, PanDone, PanTransfer}
+                            If L IsNot CaptureTarget Then HideLayerClean(L)
+                        Next
+                    Catch ex As Exception
+                    End Try
+                End Sub, CleanupMs))
+
+            AniStart(Ani, "Link Swap")
         Catch ex As Exception
             Logger.Warn(ex, "切换联机界面层失败")
+            Try
+                PlaceLayer(Target)
+            Catch ex2 As Exception
+            End Try
         End Try
     End Sub
 
@@ -1090,11 +1646,8 @@ Public Class PageLinkMain
 
     '由 Loading 状态切换到 Finished
     Private Sub SwitchToFinished(OldState As LinkStates)
-        '由于只可能从加载器的完成事件触发，不需要管加载器
-        UpdatePanelVisibility() '页面的实际切换会由 Loader 调用 MyPageRight 来触发
-
-        'UI 更新
-        ShowLayer(PanDone)
+        '先把完成态的内容、显隐全部就位，再开始卡片内过渡：
+        '这样高度和错峰分块都是按最终内容来的，不会先量到矮的一版再突然长高
         Dim CostText As String = ""
         If LinkStartTick > 0 Then CostText = $"{vbCrLf}连接耗时：{(GetTimeMs() - LinkStartTick) / 1000.0:0.0} 秒"
         If IsServerSide Then
@@ -1132,6 +1685,8 @@ Public Class PageLinkMain
         StopLyricTimer()
         '立即刷新（不使用网络请求，避免阻塞 UI 线程）
         If CurrentState IsNot Nothing Then RefreshFinishedUi(CurrentState)
+        '停在文件传输页时只更新数据，等用户切回联机标签再显示完成层
+        If Not _TransferMode Then ShowLayer(PanDone)
     End Sub
 
     '===============================
@@ -1615,6 +2170,17 @@ Public Class PageLinkMain
     End Sub
     Private _MorphProfileApplied As Boolean = False
 
+    ''' <summary>卡片内容按外框圆角裁切：翻页时滑到边缘的内容和扫光都不会露出方角。</summary>
+    Private Sub CardRoot_SizeChanged(sender As Object, e As SizeChangedEventArgs) Handles CardRoot.SizeChanged
+        Try
+            Dim Radius As Double = 8
+            If CardMain IsNot Nothing Then Radius = Math.Max(CardMain.CornerRadius.TopLeft, 0)
+            CardRoot.Clip = New RectangleGeometry(New Rect(0, 0, e.NewSize.Width, e.NewSize.Height), Radius, Radius)
+        Catch ex As Exception
+            Logger.Warn(ex, "裁切联机页卡片圆角失败")
+        End Try
+    End Sub
+
     Private Sub StartTimerThread() Handles Me.Loaded
         Static IsTimerStarted As Boolean = False
         If IsTimerStarted Then Return
@@ -1742,17 +2308,138 @@ Public Class PageLinkMain
         If Not _TransferMode Then SlideSwapTo(True)
     End Sub
 
-    '===============================
-    '  切换器
-    '===============================
-    '一上一下两行页名，选中行的左侧亮一根强调竖条；未选中那行压暗、缩小一号。
-    '切换只动三样：竖条位移、两行颜色、两行字号——全部插值，没有换字，没有空帧。
-    '字号动画打在 TextBlock.FontSize 上（布局动画，不会被位图缓存接走，文字全程清晰），
-    '两行文字都垂直居中在各自固定高度的行盒里，字号变化不会带歪任何别的元素。
+    '未选中标签的悬停反馈（预览：#91988f → #61695f，180ms 过渡）
+    Private Sub TabTop_MouseEnter(sender As Object, e As MouseEventArgs) Handles TabTop.MouseEnter
+        PlayTabHover(True, True)
+    End Sub
+    Private Sub TabTop_MouseLeave(sender As Object, e As MouseEventArgs) Handles TabTop.MouseLeave
+        PlayTabHover(True, False)
+    End Sub
+    Private Sub TabBottom_MouseEnter(sender As Object, e As MouseEventArgs) Handles TabBottom.MouseEnter
+        PlayTabHover(False, True)
+    End Sub
+    Private Sub TabBottom_MouseLeave(sender As Object, e As MouseEventArgs) Handles TabBottom.MouseLeave
+        PlayTabHover(False, False)
+    End Sub
+    Private Sub PlayTabHover(IsTop As Boolean, Enter As Boolean)
+        Try
+            If Not IsLoaded OrElse AniControlEnabled <> 0 Then Return
+            Dim Label As TextBlock = If(IsTop, LabTabTop, LabTabBottom)
+            If Label Is Nothing Then Return
+            Dim IsActive As Boolean = If(IsTop, Not _TransferMode, _TransferMode)
+            Dim Group As String = "Link Tab Hover " & If(IsTop, "Top", "Bottom")
+            AniStop(Group)
+            If IsActive Then Return
+            Dim Res As String = If(Enter, "BrushText2", "BrushText3")
+            AniStart(AaColor(Label, TextBlock.ForegroundProperty, Res, 180, 0, New AniEaseOutFluent(AniEasePower.Weak)), Group)
+        Catch ex As Exception
+        End Try
+    End Sub
 
-    ''' <summary>竖条在两行的落点（相对切换器顶部）：标题行中线 / 第二行中线。</summary>
-    Private Const TabMarkTop As Double = 7.5
-    Private Const TabMarkBottom As Double = 49.5
+    '卡片内主/次操作块的悬停反馈（对齐方案 B 预览：底色/描边颜色过渡 + 箭头右移 3px）
+    Private Sub PanSelectCreate_MouseEnter(sender As Object, e As MouseEventArgs) Handles PanSelectCreate.MouseEnter
+        AnimateHoverFill(PanSelectCreate, True, "#D9E9CF", "BrushAccentSoft", "Link Hover Create Fill")
+        AnimateHoverArrow(PathCreateArrow, True, "Link Hover Create Arrow")
+    End Sub
+    Private Sub PanSelectCreate_MouseLeave(sender As Object, e As MouseEventArgs) Handles PanSelectCreate.MouseLeave
+        AnimateHoverFill(PanSelectCreate, False, "#D9E9CF", "BrushAccentSoft", "Link Hover Create Fill")
+        AnimateHoverArrow(PathCreateArrow, False, "Link Hover Create Arrow")
+    End Sub
+    Private Sub PanSendBlock_MouseEnter(sender As Object, e As MouseEventArgs) Handles PanSendBlock.MouseEnter
+        AnimateHoverFill(PanSendBlock, True, "#D9E9CF", "BrushAccentSoft", "Link Hover Send Fill")
+        AnimateHoverArrow(PathSendArrow, True, "Link Hover Send Arrow")
+    End Sub
+    Private Sub PanSendBlock_MouseLeave(sender As Object, e As MouseEventArgs) Handles PanSendBlock.MouseLeave
+        AnimateHoverFill(PanSendBlock, False, "#D9E9CF", "BrushAccentSoft", "Link Hover Send Fill")
+        AnimateHoverArrow(PathSendArrow, False, "Link Hover Send Arrow")
+    End Sub
+    Private Sub PanSelectJoin_MouseEnter(sender As Object, e As MouseEventArgs) Handles PanSelectJoin.MouseEnter
+        If LabJoinError IsNot Nothing AndAlso LabJoinError.Visibility = Visibility.Visible Then Return
+        AnimateHoverBorder(PanSelectJoin, True, "#D4E2CB", "BrushBorder", "Link Hover Join Border")
+    End Sub
+    Private Sub PanSelectJoin_MouseLeave(sender As Object, e As MouseEventArgs) Handles PanSelectJoin.MouseLeave
+        If LabJoinError IsNot Nothing AndAlso LabJoinError.Visibility = Visibility.Visible Then Return
+        AnimateHoverBorder(PanSelectJoin, False, "#D4E2CB", "BrushBorder", "Link Hover Join Border")
+    End Sub
+    Private Sub PanRecvBlock_MouseEnter(sender As Object, e As MouseEventArgs) Handles PanRecvBlock.MouseEnter
+        AnimateHoverBorder(PanRecvBlock, True, "#D4E2CB", "BrushBorder", "Link Hover Recv Border")
+    End Sub
+    Private Sub PanRecvBlock_MouseLeave(sender As Object, e As MouseEventArgs) Handles PanRecvBlock.MouseLeave
+        AnimateHoverBorder(PanRecvBlock, False, "#D4E2CB", "BrushBorder", "Link Hover Recv Border")
+    End Sub
+
+    Private Function BrushColor(B As Brush) As MyColor
+        Try
+            Dim SB As SolidColorBrush = TryCast(B, SolidColorBrush)
+            If SB IsNot Nothing Then Return New MyColor(SB.Color)
+        Catch ex As Exception
+        End Try
+        Return New MyColor(Colors.Transparent)
+    End Function
+
+    Private Sub AnimateHoverFill(Target As Border, Enter As Boolean, HoverHex As String, ResKey As String, Group As String)
+        Try
+            AniStop(Group)
+            If Target Is Nothing OrElse Not IsLoaded OrElse AniControlEnabled <> 0 Then Return
+            Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Weak)
+            If Enter Then
+                Dim Current As MyColor = BrushColor(TryCast(Target.GetValue(Border.BackgroundProperty), Brush))
+                Dim Delta As MyColor = New MyColor(HoverHex) - Current
+                If Math.Abs(Delta.R) + Math.Abs(Delta.G) + Math.Abs(Delta.B) < 0.01 Then Return
+                AniStart(AaColor(Target, Border.BackgroundProperty, Delta, 200, 0, Ease), Group)
+            Else
+                AniStart(AaColor(Target, Border.BackgroundProperty, ResKey, 200, 0, Ease), Group)
+            End If
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    Private Sub AnimateHoverBorder(Target As Border, Enter As Boolean, HoverHex As String, ResKey As String, Group As String)
+        Try
+            AniStop(Group)
+            If Target Is Nothing OrElse Not IsLoaded OrElse AniControlEnabled <> 0 Then Return
+            Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Weak)
+            If Enter Then
+                Dim Current As MyColor = BrushColor(TryCast(Target.GetValue(Border.BorderBrushProperty), Brush))
+                Dim Delta As MyColor = New MyColor(HoverHex) - Current
+                If Math.Abs(Delta.R) + Math.Abs(Delta.G) + Math.Abs(Delta.B) < 0.01 Then Return
+                AniStart(AaColor(Target, Border.BorderBrushProperty, Delta, 200, 0, Ease), Group)
+            Else
+                AniStart(AaColor(Target, Border.BorderBrushProperty, ResKey, 200, 0, Ease), Group)
+            End If
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    Private Sub AnimateHoverArrow(Arrow As FrameworkElement, Enter As Boolean, Group As String)
+        Try
+            AniStop(Group)
+            If Arrow Is Nothing OrElse Not IsLoaded OrElse AniControlEnabled <> 0 Then Return
+            Dim T As TranslateTransform = TryCast(Arrow.RenderTransform, TranslateTransform)
+            If T Is Nothing Then
+                T = New TranslateTransform(0, 0)
+                Arrow.RenderTransform = T
+            End If
+            Dim TargetX As Double = If(Enter, 3, 0)
+            Dim Delta As Double = TargetX - T.X
+            If Math.Abs(Delta) < 0.01 Then Return
+            AniStart(AaDouble(T, TranslateTransform.XProperty, Delta, 240, 0, New AniEaseOutFluent(AniEasePower.Middle)), Group)
+        Catch ex As Exception
+        End Try
+    End Sub
+
+    '===============================
+    '  切换器（方案 B：横向大标题 + 流体指示条）
+    '===============================
+    '两个页名横向并排，选中项 21 号半粗主色、未选中项 15 号次要色；
+    '指示条在文字下方，切换时宽度与 X 同时插值，像流体一样吸附到目标标签下面；
+    '副标题在下一行，跟随切换方向左右淡入淡出。
+
+    Private Const TabLinkWidth As Double = 58.0
+    Private Const TabTransferWidth As Double = 104.0
+    Private Const TabGap As Double = 12.0
+    Private Const TabActiveSize As Double = 21.0
+    Private Const TabInactiveSize As Double = 15.0
 
     Private Function EnsureMarkTranslate() As TranslateTransform
         Dim T As TranslateTransform = TryCast(BarTabMark.RenderTransform, TranslateTransform)
@@ -1763,50 +2450,78 @@ Public Class PageLinkMain
         Return T
     End Function
 
+    ''' <summary>指示条在指定选中态下的目标宽度和 X（相对 PanSwitcher）。</summary>
+    Private Sub GetTabIndicatorTarget(LinkSelected As Boolean, ByRef OutWidth As Double, ByRef OutX As Double)
+        Try
+            Dim ActiveLabel As TextBlock = If(LinkSelected, LabTabTop, LabTabBottom)
+            Dim BoxLeft As Double = If(LinkSelected, 0.0, TabLinkWidth + TabGap)
+            Dim BoxWidth As Double = If(LinkSelected, TabLinkWidth, TabTransferWidth)
+            '标签本身有固定宽度且居中，直接 Measure 会量成盒宽；用同字体同字重的临时文本量真实字宽
+            Dim Probe As New TextBlock With {
+                .Text = ActiveLabel.Text,
+                .FontFamily = ActiveLabel.FontFamily,
+                .FontSize = TabActiveSize,
+                .FontWeight = ActiveLabel.FontWeight
+            }
+            Probe.Measure(New Size(Double.PositiveInfinity, Double.PositiveInfinity))
+            Dim TargetWidth As Double = Probe.DesiredSize.Width
+            If TargetWidth < 8 OrElse Double.IsInfinity(TargetWidth) Then TargetWidth = If(LinkSelected, 42.0, 84.0)
+            OutWidth = TargetWidth
+            OutX = BoxLeft + Math.Max((BoxWidth - TargetWidth) / 2, 0)
+        Catch ex As Exception
+            OutWidth = If(LinkSelected, 42.0, 84.0)
+            OutX = If(LinkSelected, 8.0, 80.0)
+        End Try
+    End Sub
+
     ''' <summary>
-    ''' 切换器选中态：当前页的那一行是 22 号主标题色并带竖条，另一行是 15 号次要色。
-    ''' <para/>文案永远不换，只把字号、颜色、字重与竖条位置插值过去；没有换字就没有空字帧。
-    ''' 竖条比颜色先半拍到位（220ms vs 160ms），焦点先落、文字随后跟上，次序感就是这样来的。
+    ''' 切换器选中态：当前页是 21 号主标题色，另一页是 15 号次要色；
+    ''' 指示条宽度与 X 一起插值，从当前标签下面吸附到目标标签下面。
     ''' </summary>
     Private Sub SetTabEmphasis(LinkSelected As Boolean, Animate As Boolean)
         Try
             AniStop("Link Tab")
+            AniStop("Link Tab Hover Top")
+            AniStop("Link Tab Hover Bottom")
             If LabTabTop Is Nothing OrElse LabTabBottom Is Nothing OrElse BarTabMark Is Nothing Then Return
-            Dim TopSize As Double = If(LinkSelected, 22.0, 15.0)
-            Dim BottomSize As Double = If(LinkSelected, 15.0, 22.0)
-            Dim MarkY As Double = If(LinkSelected, TabMarkTop, TabMarkBottom)
-            '颜色：选中的行是主标题黑，未选中的是次要灰。
-            '注意下行与上行相反：LinkSelected=True 表示联机被选中，下行是未选中态。
+            Dim TopSize As Double = If(LinkSelected, TabActiveSize, TabInactiveSize)
+            Dim BottomSize As Double = If(LinkSelected, TabInactiveSize, TabActiveSize)
             Dim TopBrush As String = If(LinkSelected, "BrushText1", "BrushText3")
             Dim BottomBrush As String = If(LinkSelected, "BrushText3", "BrushText1")
-            '字重不可插值，直接赋值：和字号动画同帧改掉，看不出跳变
-            LabTabTop.FontWeight = If(LinkSelected, FontWeights.SemiBold, FontWeights.Normal)
-            LabTabBottom.FontWeight = If(LinkSelected, FontWeights.Normal, FontWeights.SemiBold)
+            '字重先改，量指示条目标宽度时用的就是目标字重（与预览一致：选中 700、未选中 500）
+            LabTabTop.FontWeight = If(LinkSelected, FontWeights.Bold, FontWeights.Medium)
+            LabTabBottom.FontWeight = If(LinkSelected, FontWeights.Medium, FontWeights.Bold)
+
+            Dim TargetW As Double, TargetX As Double
+            GetTabIndicatorTarget(LinkSelected, TargetW, TargetX)
+            Dim T As TranslateTransform = EnsureMarkTranslate()
 
             If Not Animate OrElse AniControlEnabled <> 0 OrElse Not IsLoaded Then
                 LabTabTop.FontSize = TopSize
                 LabTabBottom.FontSize = BottomSize
                 LabTabTop.SetResourceReference(TextBlock.ForegroundProperty, TopBrush)
                 LabTabBottom.SetResourceReference(TextBlock.ForegroundProperty, BottomBrush)
-                EnsureMarkTranslate().Y = MarkY
+                BarTabMark.Width = TargetW
+                T.X = TargetX
                 Return
             End If
 
             Dim Ease As AniEase = New AniEaseOutFluent(AniEasePower.Middle)
-            '竖条先走（焦点先落到目标行），两行字号与颜色随后同帧跟上
+            Dim CurrentW As Double = If(Double.IsNaN(BarTabMark.Width), TargetW, BarTabMark.Width)
             AniStart({
-                AaTranslateY(BarTabMark, MarkY - EnsureMarkTranslate().Y, 220, 0, New AniEaseOutFluent(AniEasePower.Strong)),
-                AaDouble(LabTabTop, TextBlock.FontSizeProperty, TopSize - LabTabTop.FontSize, 180, 30, Ease),
-                AaDouble(LabTabBottom, TextBlock.FontSizeProperty, BottomSize - LabTabBottom.FontSize, 180, 30, Ease),
-                AaColor(LabTabTop, TextBlock.ForegroundProperty, TopBrush, 160, 30, Ease),
-                AaColor(LabTabBottom, TextBlock.ForegroundProperty, BottomBrush, 160, 30, Ease)
+                AaDouble(BarTabMark, FrameworkElement.WidthProperty, TargetW - CurrentW, 310, 0, Ease),
+                AaDouble(T, TranslateTransform.XProperty, TargetX - T.X, 310, 0, Ease),
+                AaDouble(LabTabTop, TextBlock.FontSizeProperty, TopSize - LabTabTop.FontSize, 240, 0, Ease),
+                AaDouble(LabTabBottom, TextBlock.FontSizeProperty, BottomSize - LabTabBottom.FontSize, 240, 0, Ease),
+                AaColor(LabTabTop, TextBlock.ForegroundProperty, TopBrush, 220, 0, Ease),
+                AaColor(LabTabBottom, TextBlock.ForegroundProperty, BottomBrush, 220, 0, Ease)
             }, "Link Tab")
         Catch ex As Exception
             Logger.Warn(ex, "切换器选中态失败")
         End Try
     End Sub
 
-    ''' <summary>进页面时两行页名与副标题依次浮入：标题行先出现，第二行跟进，副标题最后补上。</summary>
+    ''' <summary>进页面时两个横向页名、指示条与副标题依次浮入。</summary>
     Private Sub PlayTabTitlesEnter()
         Try
             AniStop("Link Tab Enter")
@@ -1815,11 +2530,16 @@ Public Class PageLinkMain
             Dim BottomMove As TranslateTransform = EnsureTabTitleTranslate(LabTabBottom)
             Dim SubMove As TranslateTransform = Nothing
             If LabSubtitle IsNot Nothing Then SubMove = EnsureTabTitleTranslate(LabSubtitle)
+            If LabSubtitleOld IsNot Nothing Then
+                LabSubtitleOld.Visibility = Visibility.Collapsed
+                LabSubtitleOld.Opacity = 0
+            End If
             If Not IsLoaded OrElse AniControlEnabled <> 0 Then
                 LabTabTop.Opacity = 1
                 LabTabBottom.Opacity = 1
                 TopMove.Y = 0
                 BottomMove.Y = 0
+                If BarTabMark IsNot Nothing Then BarTabMark.Opacity = 1
                 If LabSubtitle IsNot Nothing Then
                     LabSubtitle.Opacity = 1
                     SubMove.Y = 0
@@ -1830,6 +2550,7 @@ Public Class PageLinkMain
             LabTabBottom.Opacity = 0
             TopMove.Y = 8
             BottomMove.Y = 8
+            If BarTabMark IsNot Nothing Then BarTabMark.Opacity = 0
             If LabSubtitle IsNot Nothing Then
                 LabSubtitle.Opacity = 0
                 SubMove.Y = 8
@@ -1838,12 +2559,13 @@ Public Class PageLinkMain
             Dim Ani As New List(Of AniData) From {
                 AaOpacity(LabTabTop, 1, 240, 40, Ease),
                 AaTranslateY(LabTabTop, -8, 320, 40, Ease),
-                AaOpacity(LabTabBottom, 1, 240, 105, Ease),
-                AaTranslateY(LabTabBottom, -8, 320, 105, Ease)
+                AaOpacity(LabTabBottom, 1, 240, 85, Ease),
+                AaTranslateY(LabTabBottom, -8, 320, 85, Ease)
             }
+            If BarTabMark IsNot Nothing Then Ani.Add(AaOpacity(BarTabMark, 1, 230, 70, Ease))
             If LabSubtitle IsNot Nothing Then
-                Ani.Add(AaOpacity(LabSubtitle, 1, 240, 170, Ease))
-                Ani.Add(AaTranslateY(LabSubtitle, -8, 320, 170, Ease))
+                Ani.Add(AaOpacity(LabSubtitle, 1, 240, 120, Ease))
+                Ani.Add(AaTranslateY(LabSubtitle, -8, 320, 120, Ease))
             End If
             AniStart(Ani, "Link Tab Enter")
         Catch ex As Exception
@@ -1869,6 +2591,11 @@ Public Class PageLinkMain
         Try
             If LabSubtitle Is Nothing Then Return
             AniStop("Link Tab Sub")
+            If LabSubtitleOld IsNot Nothing Then
+                LabSubtitleOld.Visibility = Visibility.Collapsed
+                LabSubtitleOld.Opacity = 0
+                EnsureTabTitleTranslate(LabSubtitleOld).X = 0
+            End If
             LabSubtitle.Text = SubtitleText(InTransfer)
             LabSubtitle.Opacity = 1
             LabSubtitle.RenderTransform = New TranslateTransform(0, 0)
@@ -1876,47 +2603,77 @@ Public Class PageLinkMain
         End Try
     End Sub
 
-    ''' <summary>副标题换字：旧字淡出上移 → 换字 → 新字从下方淡入。</summary>
-    Private Sub SwapSubtitleText(InTransfer As Boolean)
+    ''' <summary>
+    ''' 副标题交叉换字：旧字沿切换反方向 7px 淡出（130ms 缓入），
+    ''' 新字延迟 35ms 从另一侧 7px 处淡入（210ms 强缓出），两段有一小段重叠，不会出现空字帧。
+    ''' </summary>
+    Private Sub SwapSubtitleText(InTransfer As Boolean, Optional Animate As Boolean = True, Optional Direction As Integer = 0)
         Try
             If LabSubtitle Is Nothing Then Return
             AniStop("Link Tab Sub")
             Dim NewText As String = SubtitleText(InTransfer)
-            Dim Move As TranslateTransform = TryCast(LabSubtitle.RenderTransform, TranslateTransform)
-            If Move Is Nothing Then
-                Move = New TranslateTransform(0, 0)
-                LabSubtitle.RenderTransform = Move
+            Dim Move As TranslateTransform = EnsureTabTitleTranslate(LabSubtitle)
+            If LabSubtitleOld IsNot Nothing Then
+                LabSubtitleOld.Visibility = Visibility.Collapsed
+                LabSubtitleOld.Opacity = 0
             End If
             If LabSubtitle.Text = NewText Then
                 LabSubtitle.Opacity = 1
+                Move.X = 0
                 Move.Y = 0
                 Return
             End If
-            If Not IsLoaded OrElse AniControlEnabled <> 0 Then
+            If Not Animate OrElse Not IsLoaded OrElse AniControlEnabled <> 0 Then
                 LabSubtitle.Text = NewText
                 LabSubtitle.Opacity = 1
+                Move.X = 0
                 Move.Y = 0
                 Return
             End If
-            '上一轮被打断时可能停在半透明，先归位，免得这轮从 0.4 开始
-            If Math.Abs(LabSubtitle.Opacity - 1) > 0.05 Then LabSubtitle.Opacity = 1
+            Dim D As Integer = If(Direction = 0, If(InTransfer, 1, -1), Math.Sign(Direction))
+            Dim CurrentText As String = LabSubtitle.Text
+            Dim CurrentOpacity As Double = Math.Max(0.15, Math.Min(1, LabSubtitle.Opacity))
+            Dim CurrentX As Double = Move.X
+
+            '把当前这份字交给叠在上层的旧字，原地接住，不闪
+            If LabSubtitleOld IsNot Nothing Then
+                Panel.SetZIndex(LabSubtitleOld, 1)
+                Dim OldMove As TranslateTransform = EnsureTabTitleTranslate(LabSubtitleOld)
+                LabSubtitleOld.Text = CurrentText
+                LabSubtitleOld.Opacity = CurrentOpacity
+                OldMove.X = CurrentX
+                OldMove.Y = 0
+                LabSubtitleOld.Visibility = Visibility.Visible
+            End If
+
+            '新字先藏好并放到反方向，再从另一侧滑入
+            LabSubtitle.Text = NewText
+            LabSubtitle.Opacity = 0
+            Move.X = 7 * D
             Move.Y = 0
-            Dim EaseOut As AniEase = New AniEaseOutFluent
-            AniStart({
-                AaOpacity(LabSubtitle, -0.92, 90, 0, EaseOut),
-                AaTranslateY(LabSubtitle, -3, 90, 0, EaseOut),
-                AaCode(
+
+            Dim EaseIn As AniEase = New AniEaseInFluent(AniEasePower.Weak)
+            Dim EaseOut As AniEase = New AniEaseOutFluent(AniEasePower.Strong)
+            Dim Ani As New List(Of AniData)
+            Ani.Add(AaOpacity(LabSubtitle, 1, 210, 35, EaseOut))
+            Ani.Add(AaDouble(Move, TranslateTransform.XProperty, -7 * D, 210, 35, EaseOut))
+            If LabSubtitleOld IsNot Nothing Then
+                Dim OldMove As TranslateTransform = EnsureTabTitleTranslate(LabSubtitleOld)
+                Dim OldCapture As TextBlock = LabSubtitleOld
+                Ani.Add(AaOpacity(OldCapture, -CurrentOpacity, 130, 0, EaseIn))
+                Ani.Add(AaDouble(OldMove, TranslateTransform.XProperty, -7 * D - CurrentX, 130, 0, EaseIn))
+                Ani.Add(AaCode(
                     Sub()
                         Try
-                            LabSubtitle.Text = NewText
-                            LabSubtitle.Opacity = 0.08
-                            LabSubtitle.RenderTransform = New TranslateTransform(0, 4)
+                            If OldCapture IsNot Nothing Then
+                                OldCapture.Visibility = Visibility.Collapsed
+                                OldCapture.Opacity = 0
+                            End If
                         Catch ex As Exception
                         End Try
-                    End Sub, 0, True),
-                AaOpacity(LabSubtitle, 0.92, 130, 0, EaseOut),
-                AaTranslateY(LabSubtitle, -4, 160, 0, New AniEaseOutFluent(AniEasePower.Middle))
-            }, "Link Tab Sub")
+                    End Sub, 136))
+            End If
+            AniStart(Ani, "Link Tab Sub")
         Catch ex As Exception
             Logger.Warn(ex, "切换副标题失败")
         End Try
@@ -1941,6 +2698,8 @@ Public Class PageLinkMain
     ''' <summary>兜底计时器：动画被外部掐断时 AaCode 不执行，靠它强制收尾，否则会残留快照与位移。</summary>
     Private ReadOnly SwapGuard As New System.Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(120)}
     Private _SwapGuardHooked As Boolean = False
+    ''' <summary>逻辑上当前所在的层：过渡动画进行中也指向新层，避免 VisibleLayer 取到正在退出的旧层。</summary>
+    Private _ActiveLayer As FrameworkElement = Nothing
 
     ''' <summary>当前显示着的层（选择 / 连接中 / 已连接 / 文件传输）。</summary>
     Private Function VisibleLayer() As FrameworkElement
@@ -2006,10 +2765,9 @@ Public Class PageLinkMain
 
     ''' <summary>
     ''' 页脚（陶瓦联机说明）只对联机页有意义：切到文件传输页时淡出，切回来淡入。
-    ''' <para/>注意 PanAlways 的 Opacity 本身在 XAML 里就设成了 0.5，这里按它自己的基准值算增量，
-    ''' 不能写死 1，否则页脚会悄悄变浓。
+    ''' PanAlways 的基准透明度与方案 B 预览一致为 0.58（XAML 里也是 0.58）。
     ''' </summary>
-    Private Const FooterBaseOpacity As Double = 0.5
+    Private Const FooterBaseOpacity As Double = 0.58
 
     Private Sub SetFooterVisible(Visible As Boolean, Animate As Boolean)
         Try
@@ -2047,19 +2805,22 @@ Public Class PageLinkMain
     Private Sub PlaceLayer(Target As FrameworkElement)
         Try
             If Target Is Nothing Then Return
+            AniStop("Link Swap")
             For Each Layer As FrameworkElement In New FrameworkElement() {PanSelect, PanRoom, PanDone, PanTransfer}
-                If Layer Is Nothing OrElse Layer Is Target Then Continue For
-                If Layer.Visibility = Visibility.Visible Then
-                    AniStop("Link Layer " & Layer.Name)
+                If Layer Is Nothing Then Continue For
+                AniStop("Link Layer " & Layer.Name)
+                If Layer Is Target Then
+                    Layer.Visibility = Visibility.Visible
+                    ResetLayerVisual(Layer)
+                Else
                     Layer.Visibility = Visibility.Collapsed
-                    Layer.Opacity = 1
-                    Layer.RenderTransform = New TranslateTransform(0, 0)
+                    ResetLayerVisual(Layer)
                 End If
             Next
-            AniStop("Link Layer " & Target.Name)
-            Target.Visibility = Visibility.Visible
-            Target.Opacity = 1
-            Target.RenderTransform = New TranslateTransform(0, 0)
+            _ActiveLayer = Target
+            ' 静止时高度交还给内容自动测量
+            PanStage.Height = Double.NaN
+            PanStage.UpdateLayout()
         Catch ex As Exception
             Logger.Warn(ex, "切换联机页面层失败")
         End Try
@@ -2191,25 +2952,20 @@ Public Class PageLinkMain
     End Sub
 
     ''' <summary>
-    ''' 联机页 ⇄ 文件传输页。
-    ''' <para/>旧页冻结成位图滑出去；新页分主块、次块、附属三层从同一侧跟进，位移距离按层级递减形成视差；
-    ''' 卡片高度交给 MyCard 自己的变形同步收尾。全程只动合成变换，不逐帧重排。
-    ''' </summary>
-    ''' <summary>
-    ''' 联机页 ⇄ 文件传输页。
-    ''' <para/>切换器只动选中态；卡片内部仍用 ShowLayer 那套层间过渡，卡片外框照旧不动。
+    ''' 联机页 ⇄ 文件传输页：切换器横向流体指示条、副标题反向淡入淡出、卡片内容方向性翻页。
     ''' </summary>
     Private Sub SlideSwapTo(InTransfer As Boolean)
         Try
             If _TransferMode = InTransfer Then Return
             _TransferMode = InTransfer
+            Dim Dir As Integer = If(InTransfer, 1, -1)
             SetTabEmphasis(Not InTransfer, True)
             SetFooterVisible(Not InTransfer, True)
-            SwapSubtitleText(InTransfer)
+            SwapSubtitleText(InTransfer, True, Dir)
             Dim Target As FrameworkElement = TargetLayer()
             If Target Is Nothing Then Return
-            If VisibleLayer() Is Target Then Return
-            ShowLayer(Target)
+            If Target.Visibility = Visibility.Visible AndAlso _ActiveLayer Is Target Then Return
+            ShowLayer(Target, Direction:=Dir)
         Catch ex As Exception
             Logger.Warn(ex, "切换联机页面失败")
             _TransferMode = InTransfer

@@ -14,6 +14,8 @@
                               Logo="M8,1.3 h8 v2 h-1 v4.1 a5.1,5.1 0 0 1 3.1,4.7 v5.4 a3.2,3.2 0 0 1 -3.2,3.2 H9.1 a3.2,3.2 0 0 1 -3.2,-3.2 v-5.4 a5.1,5.1 0 0 1 3.1,-4.7 V3.3 H8 Z M10,11.5 h4 v6 h-4 Z" LogoScale="0.82" />
             <local:MyListItem x:Name="ItemDownload" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="6" MinPaddingRight="35" Height="36" FontSize="13" VerticalAlignment="Top" Title="下载"
                               Logo="M12,2 v11.2 l3.6,-3.6 1.5,1.5 -6.1,6.1 -6.1,-6.1 1.5,-1.5 3.6,3.6 V2 Z M3,19.6 h18 v2 H3 Z" LogoScale="0.85" />
+            <local:MyListItem x:Name="ItemModTranslate" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="8" MinPaddingRight="35" Height="36" FontSize="13" VerticalAlignment="Top" Title="模组翻译"
+                              Logo="M2,2.2 h7.2 v7.2 h-3.9 l-2.1,2.1 v-2.1 H2 Z M10.2,6.4 h7.3 v5.6 h-1.7 v1.8 l-2.1,-1.8 h-3.5 Z" LogoScale="0.86" />
             <local:MyListItem x:Name="ItemGameStats" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="4" MinPaddingRight="35" Height="36" FontSize="13" VerticalAlignment="Top" Title="游戏统计"
                               Logo="M2,13.2 h2.6 v3.2 H2 Z M6.3,9 h2.6 v7.4 H6.3 Z M10.6,5.4 h2.6 v11 H10.6 Z M14.9,2 h2.6 v14.4 H14.9 Z" LogoScale="0.9" />
             <local:MyListItem x:Name="ItemMore" IsScaleAnimationEnabled="False" Type="RadioBox" Tag="1" MinPaddingRight="35" Height="36" FontSize="13" VerticalAlignment="Top" Title="更多"

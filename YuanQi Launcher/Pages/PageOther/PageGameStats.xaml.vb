@@ -1,7 +1,7 @@
 Imports System.Windows.Shapes
 
 ''' <summary>
-''' 游戏统计：按「近 1 天 / 近 1 周 / 近 1 月 / 自定义」统计游玩时长，数据来自 PlayLogModule。
+''' 游戏统计：按「近 1 天 / 近 1 周 / 近 1 月 / 全部 / 自定义」统计游玩时长，数据来自 PlayLogModule。
 ''' 从主页「游玩洞察」卡片或工具箱「游戏统计」进入。
 ''' </summary>
 Public Class PageGameStats
@@ -10,7 +10,8 @@ Public Class PageGameStats
         Day1 = 0
         Week7 = 1
         Month30 = 2
-        Custom = 3
+        All = 3
+        Custom = 4
     End Enum
 
     Private Structure Span
@@ -77,6 +78,7 @@ Public Class PageGameStats
         SetChip(BtnRangeDay, RangeKind.Day1)
         SetChip(BtnRangeWeek, RangeKind.Week7)
         SetChip(BtnRangeMonth, RangeKind.Month30)
+        SetChip(BtnRangeAll, RangeKind.All)
         SetChip(BtnRangeCustom, RangeKind.Custom)
     End Sub
 
@@ -123,6 +125,10 @@ Public Class PageGameStats
 
     Private Sub BtnRangeMonth_Click(sender As Object, e As RoutedEventArgs) Handles BtnRangeMonth.Click
         PickRange(RangeKind.Month30)
+    End Sub
+
+    Private Sub BtnRangeAll_Click(sender As Object, e As RoutedEventArgs) Handles BtnRangeAll.Click
+        PickRange(RangeKind.All)
     End Sub
 
     Private Sub BtnRangeCustom_Click(sender As Object, e As RoutedEventArgs) Handles BtnRangeCustom.Click
@@ -188,6 +194,11 @@ Public Class PageGameStats
                 R.EndDay = Today
             Case RangeKind.Month30
                 R.StartDay = Today.AddDays(-29)
+                R.EndDay = Today
+            Case RangeKind.All
+                Dim FirstDay As Date = PlayLogModule.GetFirstLaunchDate()
+                If FirstDay > Today Then FirstDay = Today
+                R.StartDay = FirstDay
                 R.EndDay = Today
             Case Else
                 Dim A = CustomStart, B = CustomEnd

@@ -637,76 +637,87 @@ GroupDone:
                     End Select
                 End If
                 If File.ResourceType = ResourceTypes.Mod Then FileName = FileName.Replace("~", "-") '~ 会导致 Mixin 加载失败
-                RunInUi(
-                Sub()
-                    '地图是压缩包：不存 zip，选一个存档文件夹，解压进去之后自动把压缩包删掉
-                    If File.ResourceType = ResourceTypes.Map Then
+                '地图是压缩包：不存 zip，选一个存档文件夹，解压进去之后自动把压缩包删掉
+                If File.ResourceType = ResourceTypes.Map Then
+                    RunInUi(
+                    Sub()
                         Dim SaveFolder As String = Dialogs.SelectFolder("选择要放入的存档文件夹（saves）", False, DefaultFolder).FirstOrDefault()
                         If String.IsNullOrEmpty(SaveFolder) Then Return
                         InstallMap(File, SaveFolder)
-                        Return
-                    End If
-                    '弹窗要求选择保存位置
-                    Dim Target As String
-                    Dim Ext As String = If(File.ResourceType = ResourceTypes.Mod,
-                        If(PathUtils.GetExtension(File.FileName) = "litemod", "litemod", "jar"),
-                        If(PathUtils.GetExtension(File.FileName) = "mrpack", "mrpack", "zip"))
-                    Target = Dialogs.SaveFile("选择保存位置", FileName, DefaultFolder, {(Ext, Desc & "文件")})
-                    If Target Is Nothing Then Return
-                    '构造步骤加载器
-                    Dim LoaderName As String = Desc & "下载：" & PathUtils.GetFileNameWithoutExtension(Target) & " "
-                    If Not PathUtils.IsSame(PathUtils.RemoveLastPart(Target), DefaultFolder) Then CachedFolder(File.ResourceType) = PathUtils.RemoveLastPart(Target)
-                    Dim Loaders As New List(Of LoaderBase)
-                    '下载 Mod 时检查前置：当前实例里没有的，询问是否一起下载（前置的前置也会递归带上）
-                    Dim DependencyFiles As New List(Of NetFile)
-                    If File.ResourceType = ResourceTypes.Mod Then
-                        Try
-                            '注意：ToNetFile 只有路径以 \ 结尾时才把它当文件夹，否则会当成文件名
-                            Dim ModsFolder As String = PathUtils.RemoveLastPart(Target)
-                            If Not ModsFolder.EndsWith("\"c) Then ModsFolder &= "\"
-                            Dim Missing = CollectMissingDependencies(File, ModsFolder)
-                            Logger.Info($"前置检查：{File.Display} 声明 {File.RawDependencyIds.Count} 个，missing {If(Missing, New List(Of ResourceVersion)()).Count} 个，mods 文件夹 {ModsFolder}")
-                            If Missing IsNot Nothing AndAlso Missing.Any() Then
-                                Dim Lines As New List(Of String)
-                                For i = 0 To Math.Min(Missing.Count, 8) - 1
-                                    Lines.Add("· " & Missing(i).Display)
+                    End Sub)
+                    Return
+                End If
+                '弹窗要求选择保存位置（从后台线程切回 UI 等待用户选择）
+                Dim Ext As String = If(File.ResourceType = ResourceTypes.Mod,
+                    If(PathUtils.GetExtension(File.FileName) = "litemod", "litemod", "jar"),
+                    If(PathUtils.GetExtension(File.FileName) = "mrpack", "mrpack", "zip"))
+                Dim Target As String = RunInUiWait(Function() As String
+                                                       Return Dialogs.SaveFile("选择保存位置", FileName, DefaultFolder, {(Ext, Desc & "文件")})
+                                                   End Function)
+                If Target Is Nothing Then Return
+                '下载 Mod 时检查前置：整段联网查询放在后台线程，避免卡住界面或超时后悄悄漏掉
+                Dim DependencyFiles As New List(Of NetFile)
+                If File.ResourceType = ResourceTypes.Mod Then
+                    Try
+                        '注意：ToNetFile 只有路径以 \ 结尾时才把它当文件夹，否则会当成文件名
+                        Dim ModsFolder As String = PathUtils.RemoveLastPart(Target)
+                        If Not ModsFolder.EndsWith("\"c) Then ModsFolder &= "\"
+                        Dim TargetInstance As McInstance = FindInstanceForModsFolder(ModsFolder)
+                        Dim Missing = CollectMissingDependencies(File, ModsFolder, TargetInstance)
+                        Logger.Info($"前置检查：{File.Display} 声明 {File.RawDependencyIds.Count} 个，missing {If(Missing, New List(Of ResourceVersion)()).Count} 个，mods 文件夹 {ModsFolder}")
+                        If Missing IsNot Nothing AndAlso Missing.Any() Then
+                            Dim Lines As New List(Of String)
+                            For i = 0 To Math.Min(Missing.Count, 8) - 1
+                                Lines.Add("· " & Missing(i).Display)
+                            Next
+                            If Missing.Count > 8 Then Lines.Add($"…… 另有 {Missing.Count - 8} 个")
+                            Dim Answer As Integer = RunInUiWait(
+                                Function() As Integer
+                                    Return MyMsgBox("当前版本缺少以下前置 Mod：" & vbCrLf & String.Join(vbCrLf, Lines) & vbCrLf & vbCrLf &
+                                                    "是否一并下载这些前置？", "前置 Mod", "一起下载", "只下载本体")
+                                End Function)
+                            If Answer = 1 Then
+                                For Each DepFile In Missing
+                                    Try
+                                        DependencyFiles.Add(DepFile.ToNetFile(ModsFolder, ResourceVersion.DownloadReason.Dependency))
+                                    Catch ex As Exception
+                                        Logger.Warn(ex, $"准备前置下载失败：{DepFile.FileName}")
+                                    End Try
                                 Next
-                                If Missing.Count > 8 Then Lines.Add($"…… 另有 {Missing.Count - 8} 个")
-                                Dim Answer As Integer = RunInUiWait(
-                                    Function() As Integer
-                                        Return MyMsgBox("当前版本缺少以下前置 Mod：" & vbCrLf & String.Join(vbCrLf, Lines) & vbCrLf & vbCrLf &
-                                                        "是否一并下载这些前置？", "前置 Mod", "一起下载", "只下载本体")
-                                    End Function)
-                                If Answer = 1 Then
-                                    For Each DepFile In Missing
-                                        Try
-                                            DependencyFiles.Add(DepFile.ToNetFile(ModsFolder, ResourceVersion.DownloadReason.Dependency))
-                                        Catch ex As Exception
-                                            Logger.Warn(ex, $"准备前置下载失败：{DepFile.FileName}")
-                                        End Try
-                                    Next
-                                End If
                             End If
-                        Catch ex As Exception
-                            Logger.Warn(ex, "检查前置 Mod 失败")
-                        End Try
-                    End If
-                    If DependencyFiles.Any() Then
-                        Loaders.Add(New LoaderDownload("下载前置 Mod", DependencyFiles) With {.ProgressWeight = 4, .Block = True})
-                    End If
-                    Loaders.Add(New LoaderDownload("下载文件", {
-                        File.ToNetFile(Target, If(TargetResourceType = ResourceTypes.Any, ResourceVersion.DownloadReason.Dependency, ResourceVersion.DownloadReason.Standalone))
-                    }) With {.ProgressWeight = 6, .Block = True})
-                    '启动
-                    Dim Loader As New LoaderCombo(Of Integer)(LoaderName, Loaders) With {.OnStateChanged =
-                    Sub(MyLoader)
-                        LoaderStateChangedHintOnly(MyLoader)
-                        If MyLoader.State = LoadState.Finished AndAlso File.ResourceType = ResourceTypes.ModPack Then OpenExplorer(Target)
-                    End Sub}
-                    Loader.Start(1)
-                    LoaderTaskbarAdd(Loader)
-                    FrmMain.BtnExtraDownload.ShowRefresh()
-                    FrmMain.BtnExtraDownload.Ribble()
+                        End If
+                    Catch ex As Exception
+                        Logger.Warn(ex, "检查前置 Mod 失败")
+                    End Try
+                End If
+                '回到 UI 构造步骤加载器并开始下载
+                RunInUi(
+                Sub()
+                    Try
+                        '构造步骤加载器
+                        Dim LoaderName As String = Desc & "下载：" & PathUtils.GetFileNameWithoutExtension(Target) & " "
+                        If Not PathUtils.IsSame(PathUtils.RemoveLastPart(Target), DefaultFolder) Then CachedFolder(File.ResourceType) = PathUtils.RemoveLastPart(Target)
+                        Dim Loaders As New List(Of LoaderBase)
+                        If DependencyFiles.Any() Then
+                            Loaders.Add(New LoaderDownload("下载前置 Mod", DependencyFiles) With {.ProgressWeight = 4, .Block = True})
+                        End If
+                        Loaders.Add(New LoaderDownload("下载文件", {
+                            File.ToNetFile(Target, If(TargetResourceType = ResourceTypes.Any, ResourceVersion.DownloadReason.Dependency, ResourceVersion.DownloadReason.Standalone))
+                        }) With {.ProgressWeight = 6, .Block = True})
+                        '启动
+                        Dim Loader As New LoaderCombo(Of Integer)(LoaderName, Loaders) With {.OnStateChanged =
+                        Sub(MyLoader)
+                            LoaderStateChangedHintOnly(MyLoader)
+                            If MyLoader.State = LoadState.Finished AndAlso File.ResourceType = ResourceTypes.ModPack Then OpenExplorer(Target)
+                        End Sub}
+                        Loader.Start(1)
+                        LoaderTaskbarAdd(Loader)
+                        FrmMain.BtnExtraDownload.ShowRefresh()
+                        FrmMain.BtnExtraDownload.Ribble()
+                    Catch ex As Exception
+                        Logger.Error(ex, "启动资源下载失败")
+                        Hint("启动下载失败：" & ex.Message, HintType.Red)
+                    End Try
                 End Sub)
             Catch ex As Exception
                 Logger.Error(ex, "保存资源文件失败")
@@ -733,19 +744,158 @@ GroupDone:
 
     ' ==================== 前置 Mod 检查 ====================
 
-    ''' <summary>本地 mods 文件夹里是否已经装了这个前置（按 slug / 中文名做文件名匹配）。</summary>
-    Private Function IsDependencyInstalled(DepProject As ResourceProject, ModsFolder As String) As Boolean
+    ''' <summary>已经安装的 Mod 条目：文件名归一化键 + 从 jar 元数据里读到的 modId / provides。</summary>
+    Private Class InstalledModEntry
+        Public FileKey As String = ""
+        Public MetaKeys As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+    End Class
+
+    ''' <summary>只保留字母与数字并转小写，用来做不受连字符、下划线、空格和翻译前缀影响的比较。</summary>
+    Private Shared Function NormalizeModKey(Text As String) As String
+        If String.IsNullOrWhiteSpace(Text) Then Return ""
+        Dim Sb As New Text.StringBuilder
+        For Each C As Char In Text.ToLower
+            If Char.IsLetterOrDigit(C) Then Sb.Append(C)
+        Next
+        Return Sb.ToString()
+    End Function
+
+    Private Shared Function IsAsciiLetter(C As Char) As Boolean
+        Return (C >= "a"c AndAlso C <= "z"c) OrElse (C >= "A"c AndAlso C <= "Z"c)
+    End Function
+
+    ''' <summary>
+    ''' 文件名是否就是某个 Mod 本体，而不是名字里恰好带着它的一段的其他 Mod。
+    ''' 例如依赖 slug 是 create 时，不能把 create-steam-n-rails 当成已经装了 Create；
+    ''' 但 architectury-13.0.8-fabric、puzzleslib-v21、fabric-api-0.92 这类都要能认出来。
+    ''' </summary>
+    Private Shared Function IsModFileKeyMatch(FileKey As String, Key As String) As Boolean
+        If String.IsNullOrWhiteSpace(FileKey) OrElse String.IsNullOrWhiteSpace(Key) OrElse Key.Length < 3 Then Return False
+        Dim Pos As Integer = 0
+        Do
+            Pos = FileKey.IndexOf(Key, Pos, StringComparison.OrdinalIgnoreCase)
+            If Pos < 0 Then Return False
+            Dim BeforeOk As Boolean = Pos = 0 OrElse Not IsAsciiLetter(FileKey(Pos - 1))
+            Dim EndPos As Integer = Pos + Key.Length
+            Dim AfterOk As Boolean
+            If EndPos >= FileKey.Length Then
+                AfterOk = True
+            ElseIf Not IsAsciiLetter(FileKey(EndPos)) Then
+                AfterOk = True '后面直接接版本号数字或其他分隔符
+            ElseIf Char.ToLowerInvariant(FileKey(EndPos)) = "v"c AndAlso EndPos + 1 < FileKey.Length AndAlso Char.IsDigit(FileKey(EndPos + 1)) Then
+                AfterOk = True 'puzzleslib-v21 这类 v 开头的版本号
+            Else
+                AfterOk = False '后面还接着英文字母，说明是另一个名字更长的 Mod
+            End If
+            If BeforeOk AndAlso AfterOk Then Return True
+            Pos += 1
+        Loop
+    End Function
+
+    ''' <summary>依赖工程的 slug、标题可能带有 API / Lib 之类的通用后缀，生成几组可匹配的键。</summary>
+    Private Shared Function GetDependencyKeys(DepProject As ResourceProject) As List(Of String)
+        Dim Keys As New List(Of String)
+        Dim AddKey As Action(Of String) =
+        Sub(S As String)
+            Dim K As String = NormalizeModKey(S)
+            If K.Length >= 3 AndAlso Not Keys.Contains(K) Then Keys.Add(K)
+        End Sub
+        Dim AddVariants As Action(Of String) =
+        Sub(S As String)
+            Dim K As String = NormalizeModKey(S)
+            If K.Length < 3 Then Return
+            AddKey(K)
+            For Each Suffix As String In {"api", "lib", "library"}
+                If K.EndsWith(Suffix) AndAlso K.Length - Suffix.Length >= 3 Then AddKey(K.Substring(0, K.Length - Suffix.Length))
+            Next
+        End Sub
         Try
-            If String.IsNullOrWhiteSpace(ModsFolder) OrElse Not DirectoryUtils.Exists(ModsFolder) Then Return False
-            Dim Keys As New List(Of String)
-            If Not String.IsNullOrWhiteSpace(DepProject.Slug) Then Keys.Add(DepProject.Slug.Replace("-", "").Replace("_", "").Lower)
-            Dim Cn As String = DepProject.TranslatedName
-            If Not String.IsNullOrWhiteSpace(Cn) Then Keys.Add(Cn.BeforeFirst(" (").BeforeFirst(" - ").Lower)
+            AddVariants(DepProject.Slug)
+            AddVariants(DepProject.RawName.BeforeFirst(" (").BeforeFirst(" - "))
+            If Not String.IsNullOrWhiteSpace(DepProject.TranslatedName) AndAlso DepProject.TranslatedName <> DepProject.RawName Then
+                AddVariants(DepProject.TranslatedName.BeforeFirst(" (").BeforeFirst(" - "))
+            End If
+        Catch ex As Exception
+        End Try
+        Return Keys
+    End Function
+
+    ''' <summary>读取 jar 里的 modId / provides，用于识别文件名与项目 slug 不一致的前置。</summary>
+    Private Shared Function ReadModMetadataKeys(FilePath As String) As HashSet(Of String)
+        Dim Keys As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Try
+            Using Zip As IO.Compression.ZipArchive = IO.Compression.ZipFile.OpenRead(FilePath)
+                For Each EntryName As String In {"fabric.mod.json", "quilt.mod.json", "META-INF/mods.toml", "META-INF/neoforge.mods.toml"}
+                    Dim Entry As IO.Compression.ZipArchiveEntry = Zip.GetEntry(EntryName)
+                    If Entry Is Nothing OrElse Entry.Length > 4 * 1024 * 1024 Then Continue For
+                    Dim Txt As String
+                    Try
+                        Using Reader As New IO.StreamReader(Entry.Open())
+                            Txt = Reader.ReadToEnd()
+                        End Using
+                    Catch ex As Exception
+                        Continue For
+                    End Try
+                    ' fabric.mod.json / quilt.mod.json 的 "id" 与 "provides"
+                    For Each M As Text.RegularExpressions.Match In Text.RegularExpressions.Regex.Matches(Txt, """id""\s*:\s*""([^""]+)""")
+                        Dim K As String = NormalizeModKey(M.Groups(1).Value)
+                        If K <> "" Then Keys.Add(K)
+                    Next
+                    ' Forge / NeoForge 的 mods.toml 与 neoforge.mods.toml
+                    For Each M As Text.RegularExpressions.Match In Text.RegularExpressions.Regex.Matches(Txt, "(?i)\bmodId\s*=\s*[""']([^""']+)[""']")
+                        Dim K As String = NormalizeModKey(M.Groups(1).Value)
+                        If K <> "" Then Keys.Add(K)
+                    Next
+                    Dim Provides As Text.RegularExpressions.Match = Text.RegularExpressions.Regex.Match(Txt, """provides""\s*:\s*\[([^\]]*)\]")
+                    If Provides.Success Then
+                        For Each M As Text.RegularExpressions.Match In Text.RegularExpressions.Regex.Matches(Provides.Groups(1).Value, """([^""]+)""")
+                            Dim K As String = NormalizeModKey(M.Groups(1).Value)
+                            If K <> "" Then Keys.Add(K)
+                        Next
+                    End If
+                Next
+            End Using
+        Catch ex As Exception
+            '损坏的 jar 或不是 zip：忽略元数据，退回到文件名匹配
+        End Try
+        Return Keys
+    End Function
+
+    ''' <summary>扫描 mods 文件夹，建立「已安装 Mod」索引（只扫一次，避免每个前置都重新读盘）。</summary>
+    Private Shared Function BuildInstalledModIndex(ModsFolder As String) As List(Of InstalledModEntry)
+        Dim Index As New List(Of InstalledModEntry)
+        Try
+            If String.IsNullOrWhiteSpace(ModsFolder) OrElse Not DirectoryUtils.Exists(ModsFolder) Then Return Index
             For Each FilePath In DirectoryUtils.EnumerateFiles(ModsFolder)
-                Dim Name As String = IO.Path.GetFileNameWithoutExtension(FilePath).Replace("-", "").Replace("_", "").Replace(" ", "").Lower
-                For Each Key In Keys
-                    Dim Normalized As String = Key.Replace("-", "").Replace("_", "").Replace(" ", "")
-                    If Normalized <> "" AndAlso Name.Contains(Normalized) Then Return True
+                Try
+                    Dim Name As String = IO.Path.GetFileName(FilePath)
+                    Dim Ext As String = PathUtils.GetExtension(Name).Lower
+                    If Ext <> "jar" AndAlso Ext <> "litemod" Then Continue For
+                    Dim FileKey As String = NormalizeModKey(IO.Path.GetFileNameWithoutExtension(Name))
+                    If FileKey = "" Then Continue For
+                    Index.Add(New InstalledModEntry With {
+                        .FileKey = FileKey,
+                        .MetaKeys = ReadModMetadataKeys(FilePath)
+                    })
+                Catch ex As Exception
+                End Try
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, "扫描已安装 Mod 失败")
+        End Try
+        Return Index
+    End Function
+
+    ''' <summary>本地 mods 文件夹里是否已经装了这个前置（按 jar 元数据与文件名边界匹配）。</summary>
+    Private Shared Function IsDependencyInstalled(DepProject As ResourceProject, InstalledIndex As List(Of InstalledModEntry)) As Boolean
+        Try
+            If InstalledIndex Is Nothing OrElse Not InstalledIndex.Any Then Return False
+            Dim Keys As List(Of String) = GetDependencyKeys(DepProject)
+            If Not Keys.Any Then Return False
+            For Each Entry As InstalledModEntry In InstalledIndex
+                For Each Key As String In Keys
+                    If Entry.MetaKeys.Contains(Key) Then Return True
+                    If IsModFileKeyMatch(Entry.FileKey, Key) Then Return True
                 Next
             Next
         Catch ex As Exception
@@ -754,15 +904,80 @@ GroupDone:
         Return False
     End Function
 
+    ''' <summary>从保存目录反查它属于哪个游戏版本，用来给前置挑选对应游戏版本与加载器的文件。</summary>
+    Private Function FindInstanceForModsFolder(ModsFolder As String) As McInstance
+        Try
+            If String.IsNullOrWhiteSpace(ModsFolder) Then Return Nothing
+            Dim Normalized As String = PathUtils.RemoveSlashSuffix(ModsFolder).Replace("/", "\").ToLower
+            Dim Candidates As New List(Of McInstance)
+            If McInstanceSelected IsNot Nothing Then Candidates.Add(McInstanceSelected)
+            Try
+                For Each Inst As McInstance In McInstanceList.Values.SelectMany(Function(L) L)
+                    If Inst IsNot McInstanceSelected Then Candidates.Add(Inst)
+                Next
+            Catch ex As Exception
+            End Try
+            For Each Inst As McInstance In Candidates
+                Try
+                    Dim PathIndie As String = Inst.PathIndie
+                    If String.IsNullOrWhiteSpace(PathIndie) Then Continue For
+                    Dim InstanceMods As String = PathUtils.RemoveSlashSuffix($"{PathIndie}mods").Replace("/", "\").ToLower
+                    If InstanceMods = Normalized Then
+                        If Not Inst.IsLoaded Then Inst.Load()
+                        Return Inst
+                    End If
+                Catch ex As Exception
+                End Try
+            Next
+        Catch ex As Exception
+        End Try
+        Return Nothing
+    End Function
+
     ''' <summary>收集缺失的前置（会递归处理「前置的前置」），返回需要一起下载的版本列表。</summary>
-    Private Function CollectMissingDependencies(File As ResourceVersion, ModsFolder As String) As List(Of ResourceVersion)
+    Private Function CollectMissingDependencies(File As ResourceVersion, ModsFolder As String, Optional TargetInstance As McInstance = Nothing) As List(Of ResourceVersion)
         Dim Result As New List(Of ResourceVersion)
         Dim Visited As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        CollectMissingDependenciesCore(File, ModsFolder, Result, Visited, 0)
+        Dim InstalledIndex As List(Of InstalledModEntry) = BuildInstalledModIndex(ModsFolder)
+        Dim InstanceVersion As String = Nothing
+        Dim InstanceLoaders As ModLoaders = ModLoaders.None
+        Try
+            If TargetInstance IsNot Nothing AndAlso TargetInstance.Version IsNot Nothing Then
+                InstanceVersion = TargetInstance.Version.VanillaName
+                InstanceLoaders = TargetInstance.Version.ModLoaders
+            End If
+        Catch ex As Exception
+        End Try
+        Logger.Info($"前置索引：已安装候选 Mod {InstalledIndex.Count} 个" & If(InstanceVersion <> "", $"，目标实例 {InstanceVersion} / {InstanceLoaders}", "，未匹配到目标实例"))
+        CollectMissingDependenciesCore(File, ModsFolder, InstalledIndex, InstanceVersion, InstanceLoaders, Result, Visited, 0)
         Return Result
     End Function
 
-    Private Sub CollectMissingDependenciesCore(File As ResourceVersion, ModsFolder As String,
+    ''' <summary>按「目标实例的版本与加载器」优先、其次按「本体支持的版本与加载器」挑选前置文件。</summary>
+    Private Shared Function PickDependencyVersion(Candidates As List(Of ResourceVersion), WantVersions As List(Of String), WantLoaders As ModLoaders,
+                                                 InstanceVersion As String, InstanceLoaders As ModLoaders) As ResourceVersion
+        Try
+            If Candidates Is Nothing OrElse Not Candidates.Any Then Return Nothing
+            Dim MatchLoader As Func(Of ResourceVersion, ModLoaders, Boolean) =
+                Function(V As ResourceVersion, L As ModLoaders) L = ModLoaders.None OrElse V.ModLoaders = ModLoaders.None OrElse V.ModLoaders.Flags.Intersect(L.Flags).Any()
+            If Not String.IsNullOrWhiteSpace(InstanceVersion) Then
+                Dim Exact As ResourceVersion = Candidates.
+                    Where(Function(V) V.GameVersions IsNot Nothing AndAlso V.GameVersions.Contains(InstanceVersion)).
+                    Where(Function(V) MatchLoader(V, InstanceLoaders) AndAlso MatchLoader(V, WantLoaders)).
+                    OrderByDescending(Function(V) V.ReleaseDate).FirstOrDefault()
+                If Exact IsNot Nothing Then Return Exact
+            End If
+            Return Candidates.
+                Where(Function(V) WantVersions Is Nothing OrElse Not WantVersions.Any() OrElse V.GameVersions.Intersect(WantVersions).Any()).
+                Where(Function(V) MatchLoader(V, WantLoaders)).
+                OrderByDescending(Function(V) V.ReleaseDate).FirstOrDefault()
+        Catch ex As Exception
+            Return Nothing
+        End Try
+    End Function
+
+    Private Sub CollectMissingDependenciesCore(File As ResourceVersion, ModsFolder As String, InstalledIndex As List(Of InstalledModEntry),
+                                               InstanceVersion As String, InstanceLoaders As ModLoaders,
                                                Result As List(Of ResourceVersion), Visited As HashSet(Of String), Depth As Integer)
         Try
             If File Is Nothing OrElse Depth > 3 Then Return
@@ -794,25 +1009,26 @@ GroupDone:
                     Continue For
                 End Try
                 If DepProject Is Nothing Then Continue For
-                If IsDependencyInstalled(DepProject, ModsFolder) Then
+                If IsDependencyInstalled(DepProject, InstalledIndex) Then
                     Logger.Info($"前置已存在，跳过：{DepProject.Slug}")
                     Continue For
                 End If
-                '挑一个适用于当前版本 / 加载器的前置文件
+                '挑一个适用于目标实例或当前版本 / 加载器的前置文件
                 Dim DepFile As ResourceVersion = Nothing
                 Try
-                    Dim Candidates = ResourceVersion.FromProjectId(DepProject.Id, DepProject.Platform, LoadDependencies:=False)
-                    DepFile = Candidates.
-                        Where(Function(v) WantVersions Is Nothing OrElse Not WantVersions.Any() OrElse v.GameVersions.Intersect(WantVersions).Any()).
-                        Where(Function(v) WantLoaders = ModLoaders.None OrElse v.ModLoaders = ModLoaders.None OrElse v.ModLoaders.Flags.Intersect(WantLoaders.Flags).Any()).
-                        OrderByDescending(Function(v) v.ReleaseDate).FirstOrDefault()
+                    Dim Candidates As List(Of ResourceVersion) = ResourceVersion.FromProjectId(DepProject.Id, DepProject.Platform, LoadDependencies:=False)
+                    DepFile = PickDependencyVersion(Candidates, WantVersions, WantLoaders, InstanceVersion, InstanceLoaders)
+                    If DepFile Is Nothing Then
+                        Logger.Info($"前置 {DepProject.Slug} 没有匹配 {If(WantVersions Is Nothing, "", WantVersions.Join("/"))} 的版本，跳过")
+                    End If
                 Catch ex As Exception
                     Logger.Warn(ex, $"获取前置版本失败：{DepProject.Slug}")
                 End Try
                 If DepFile Is Nothing Then Continue For
                 Result.Add(DepFile)
+                Logger.Info($"前置缺失，加入下载：{DepProject.Slug} → {DepFile.FileName}")
                 '前置自己也可能还有前置
-                CollectMissingDependenciesCore(DepFile, ModsFolder, Result, Visited, Depth + 1)
+                CollectMissingDependenciesCore(DepFile, ModsFolder, InstalledIndex, InstanceVersion, InstanceLoaders, Result, Visited, Depth + 1)
             Next
         Catch ex As Exception
             Logger.Warn(ex, "收集前置 Mod 失败")

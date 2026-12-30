@@ -45,7 +45,7 @@ Public Module PlayLogModule
         End SyncLock
     End Function
 
-    ''' <summary>追加一次游玩记录（自动跨天拆分，仅保留最近 120 天）。</summary>
+    ''' <summary>追加一次游玩记录（自动跨天拆分，完整保留历史记录）。</summary>
     Public Sub AddSession(Name As String, StartTime As Date, EndTime As Date, Optional Id As String = "")
         If String.IsNullOrWhiteSpace(Name) OrElse EndTime <= StartTime Then Return
         SyncLock PlayLogLock
@@ -157,22 +157,70 @@ Public Module PlayLogModule
         Return Nothing
     End Function
 
-    ''' <summary>保存：裁剪到最近 120 天并写盘（调用方需持有 <see cref="PlayLogLock"/>）。</summary>
+    ''' <summary>保存：完整保留全部历史记录并写盘（调用方需持有 <see cref="PlayLogLock"/>）。</summary>
     Private Sub SaveLocked(Array As JArray)
-        Dim Keep = Date.Now.AddDays(-120).Ticks
-        Dim Trimmed As New JArray
+        Dim Kept As New JArray
         For Each Item In Array
             Try
-                If CLng(Item("e")) >= Keep Then Trimmed.Add(Item)
+                Dim EndTicks As Long = CLng(Item("e"))
+                Kept.Add(Item)
             Catch
             End Try
         Next
-        PlayLogCache = Trimmed
+        PlayLogCache = Kept
         PlaySessionsCache = Nothing '记录变了，解析缓存作废
         PlayLogVersion += 1
         IO.Directory.CreateDirectory(Paths.Base & "YQL")
-        IO.File.WriteAllText(PlayLogPath, Trimmed.ToString(Newtonsoft.Json.Formatting.None))
+        IO.File.WriteAllText(PlayLogPath, Kept.ToString(Newtonsoft.Json.Formatting.None))
     End Sub
+
+#Region "首次打开启动器日期"
+
+    ''' <summary>
+    ''' 记录首次打开启动器的日期（只写一次）。老用户首次升级时从现有游玩记录与设置文件的创建时间推算，
+    ''' 都取不到就记为今天，保证「全部」统计有明确的起点。
+    ''' </summary>
+    Public Sub EnsureFirstLaunchDate()
+        Try
+            If Settings.Get(Of Long)("SystemFirstLaunchTicks") > 0 Then Return
+            Dim Earliest As Date = Date.MinValue
+            Try
+                Dim Sessions = LoadSessions()
+                If Sessions IsNot Nothing AndAlso Sessions.Count > 0 Then
+                    Earliest = Sessions.Min(Function(S) S.StartTime).Date
+                End If
+            Catch ex As Exception
+            End Try
+            Try
+                Dim SetupPath As String = Paths.Base & "YQL\Setup.ini"
+                If FileUtils.Exists(SetupPath) Then
+                    Dim Created As Date = IO.File.GetCreationTime(SetupPath).Date
+                    If Created.Year > 2000 AndAlso Created <= Date.Now.Date AndAlso
+                       (Earliest = Date.MinValue OrElse Created < Earliest) Then Earliest = Created
+                End If
+            Catch ex As Exception
+            End Try
+            If Earliest = Date.MinValue OrElse Earliest > Date.Now.Date Then Earliest = Date.Now.Date
+            Settings.Set("SystemFirstLaunchTicks", Earliest.Ticks)
+        Catch ex As Exception
+            Logger.Warn(ex, "记录首次打开启动器日期失败")
+        End Try
+    End Sub
+
+    ''' <summary>首次打开启动器的日期（当天 0 点）；尚未记录时按今天算。</summary>
+    Public Function GetFirstLaunchDate() As Date
+        Try
+            Dim Ticks As Long = Settings.Get(Of Long)("SystemFirstLaunchTicks")
+            If Ticks > 0 Then
+                Dim D As Date = New Date(Ticks).Date
+                Return If(D > Date.Now.Date, Date.Now.Date, D)
+            End If
+        Catch ex As Exception
+        End Try
+        Return Date.Now.Date
+    End Function
+
+#End Region
 
     Private Function LoadRaw() As JArray
         If PlayLogCache IsNot Nothing Then Return PlayLogCache

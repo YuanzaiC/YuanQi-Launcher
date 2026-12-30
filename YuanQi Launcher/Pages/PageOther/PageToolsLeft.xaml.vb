@@ -8,7 +8,7 @@
         ItemColorText.Checked = True
     End Sub
 
-    Private Sub PageCheck(sender As FrameworkElement, e As RouteEventArgs) Handles ItemMore.Check, ItemColorText.Check, ItemOreGuide.Check, ItemGameStats.Check, ItemCommandQuery.Check, ItemBrewingGuide.Check, ItemDownload.Check
+    Private Sub PageCheck(sender As FrameworkElement, e As RouteEventArgs) Handles ItemMore.Check, ItemColorText.Check, ItemOreGuide.Check, ItemGameStats.Check, ItemCommandQuery.Check, ItemBrewingGuide.Check, ItemDownload.Check, ItemModTranslate.Check
         If sender.Tag IsNot Nothing Then PageChange(Val(sender.Tag))
     End Sub
 
@@ -19,7 +19,7 @@
             Case FormMain.PageSubType.OtherTools, FormMain.PageSubType.OtherColorText,
                  FormMain.PageSubType.OtherOreGuide, FormMain.PageSubType.OtherGameStats,
                  FormMain.PageSubType.OtherCommandQuery, FormMain.PageSubType.OtherBrewingGuide,
-                 FormMain.PageSubType.OtherDownload
+                 FormMain.PageSubType.OtherModTranslate, FormMain.PageSubType.OtherDownload
             Case Else
                 Return
         End Select
@@ -38,6 +38,8 @@
                 ItemCommandQuery.Checked = True
             Case FormMain.PageSubType.OtherBrewingGuide
                 ItemBrewingGuide.Checked = True
+            Case FormMain.PageSubType.OtherModTranslate
+                ItemModTranslate.Checked = True
             Case FormMain.PageSubType.OtherDownload
                 ItemDownload.Checked = True
         End Select
@@ -64,6 +66,9 @@
             Case FormMain.PageSubType.OtherBrewingGuide
                 If FrmBrewingGuide Is Nothing Then FrmBrewingGuide = New PageBrewingGuide
                 Return FrmBrewingGuide
+            Case FormMain.PageSubType.OtherModTranslate
+                If FrmModTranslate Is Nothing Then FrmModTranslate = New PageModTranslate
+                Return FrmModTranslate
             Case FormMain.PageSubType.OtherDownload
                 If FrmOtherDownload Is Nothing Then FrmOtherDownload = New PageOtherDownload
                 Return FrmOtherDownload

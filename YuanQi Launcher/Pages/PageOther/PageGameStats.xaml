@@ -72,6 +72,7 @@
                     <Button x:Name="BtnRangeDay" Style="{StaticResource RangeChip}" Content="近 1 天" Margin="0,0,0,0" />
                     <Button x:Name="BtnRangeWeek" Style="{StaticResource RangeChip}" Content="近 1 周" />
                     <Button x:Name="BtnRangeMonth" Style="{StaticResource RangeChip}" Content="近 1 月" />
+                    <Button x:Name="BtnRangeAll" Style="{StaticResource RangeChip}" Content="全部" />
                     <Button x:Name="BtnRangeCustom" Style="{StaticResource RangeChip}" Content="自定义" />
                 </StackPanel>
             </Grid>
@@ -84,7 +85,7 @@
                     <TextBlock Text="结束" FontSize="12.5" VerticalAlignment="Center" Margin="14,0,0,0" Foreground="{DynamicResource BrushText2}" />
                     <TextBox x:Name="TxtTo" Style="{StaticResource InputBox}" Width="118" Height="30" Margin="8,0,0,0" />
                     <Button x:Name="BtnApply" Style="{StaticResource BtnPrimary}" Content="应用" Height="30" Padding="18,0" Margin="12,0,0,0" />
-                    <TextBlock Text="格式 yyyy-MM-dd，最多可查最近 120 天" Style="{StaticResource MutedText}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                    <TextBlock Text="格式 yyyy-MM-dd" Style="{StaticResource MutedText}" Margin="12,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
             </Border>
 

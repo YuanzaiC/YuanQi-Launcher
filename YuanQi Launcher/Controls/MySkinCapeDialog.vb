@@ -1,3 +1,4 @@
+Imports System.Windows.Media.Animation
 Imports System.Windows.Media.Effects
 Imports System.Windows.Shapes
 Imports System.Windows.Threading
@@ -126,6 +127,20 @@ Public Class MySkinCapeDialog
     Private _SkinUrl As String = ""
     Private _Slim As Boolean = False
     Private _CapeUrl As String = ""
+    ''' <summary>最近一次档案里的皮肤资源地址（用来和缓存、最新档案比对）。</summary>
+    Private _SkinRemoteUrl As String = ""
+    ''' <summary>当前显示的角色名（正版档案或上一次缓存里的名字）。</summary>
+    Private _DisplayedName As String = ""
+    ''' <summary>披风列表签名：后台拿到的最新披风与当前一致时不动列表，避免无意义的重建和闪烁。</summary>
+    Private _CapeListSignature As String = ""
+    ''' <summary>正版皮肤详情永久缓存键（按账户 UUID，没有 UUID 时退回账户名哈希）。</summary>
+    Private _ProfileCacheKey As String = ""
+    ''' <summary>这次打开是否已经用永久缓存铺过界面；有缓存时后台获取失败也不清空界面。</summary>
+    Private _MsCacheEntryLoaded As Boolean = False
+    ''' <summary>3D 模型上当前是否已经是某条披风（空串表示已确认不显示披风）。</summary>
+    Private _CapeModelReady As Boolean = False
+    Private _AppliedCapeUrl As String = ""
+    Private _CapeDownloadingUrl As String = ""
     ''' <summary>本次打开时锁定的账户名：期间切换账户不会把皮肤传到另一个号上。</summary>
     Private _LockedName As String = ""
     ''' <summary>拿不到正版皮肤时用的本地皮肤（离线账户）。</summary>
@@ -677,8 +692,17 @@ Public Class MySkinCapeDialog
         Return Layer
     End Function
 
-    ''' <summary>披风缩略图：下载后放进来，失败就留个空框，不打断列表。</summary>
+    ''' <summary>披风缩略图：优先直接用本地缓存，没有再后台下载；失败就留个空框，不打断列表。</summary>
     Private Sub LoadCapeThumb(Img As Image, Url As String)
+        Dim Cached As BitmapSource = TryReadCachedCapeImage(Url)
+        If Cached IsNot Nothing Then
+            Try
+                Img.Source = CropCapeFace(Cached)
+                Return
+            Catch ex As Exception
+                Logger.Warn(ex, "加载缓存披风缩略图失败")
+            End Try
+        End If
         RunInNewThread(
         Sub()
             Try
@@ -745,6 +769,21 @@ Public Class MySkinCapeDialog
             _Busy = False
             _Capes = New List(Of ModSkinApi.CapeInfo)
             _CapeUrl = ""
+            _ProfileJson = ""
+            _SkinUrl = ""
+            _SkinRemoteUrl = ""
+            _DisplayedName = ""
+            _CapeListSignature = ""
+            _ProfileCacheKey = ""
+            _MsCacheEntryLoaded = False
+            _CapeModelReady = False
+            _AppliedCapeUrl = ""
+            _CapeDownloadingUrl = ""
+            '停掉上一次打开时可能还在跑的局部过渡，避免新内容带着旧透明度出现
+            LabModelType.BeginAnimation(OpacityProperty, Nothing)
+            LabModelType.Opacity = 1
+            PanCapeList.BeginAnimation(OpacityProperty, Nothing)
+            PanCapeList.Opacity = 1
             '挂浮层之前先把触发元素的窗口矩形量下来：此时它还在原来的界面里，
             '坐标最可靠。挂上去之后再量，宿主布局已变，可能量歪甚至量失败。
             _PreRect = Nothing
@@ -778,8 +817,6 @@ Public Class MySkinCapeDialog
             LabModelType.Text = "正在读取……"
             LabCapeHint.Text = "选择任意一项即可切换，角色预览会随之更新。"
             Model.ResetView()
-            '先把上一次的披风列表清掉：新数据回来之前别让用户看到上一个账户的披风
-            RefreshCapeList()
             _LockedName = Settings.Get(Of String)("CacheMsV2Name")
             _FallbackSkin = If(FallbackSkin, "")
             Try
@@ -804,10 +841,49 @@ Public Class MySkinCapeDialog
                 Try
                     If _FallbackSkin.StartsWithF(PathImage) OrElse FileUtils.Exists(_FallbackSkin) Then
                         Model.SetSkin(New MyBitmap(_FallbackSkin))
+                        _SkinUrl = _FallbackSkin
                     End If
                 Catch ex As Exception
                     Logger.Warn(ex, "预载本地皮肤失败")
                 End Try
+            End If
+
+            '正版账户：先把上一次的名字、披风和本地已缓存的贴图直接铺上，后台再去取最新档案比对
+            If _IsMs Then
+                _ProfileCacheKey = BuildMsCacheKey(Settings.Get(Of String)("CacheMsV2Uuid"), _LockedName)
+                Dim Cached As MsProfileCacheEntry = LoadMsProfileCache()
+                If Cached IsNot Nothing Then
+                    _MsCacheEntryLoaded = True
+                    _ProfileJson = Cached.ProfileJson
+                    _Capes = ModSkinApi.ParseCapes(Cached.ProfileJson)
+                    _CapeListSignature = CapeListSignature(_Capes)
+                    Dim CachedName As String = If(Cached.Name, "").Trim
+                    If CachedName = "" Then CachedName = ModSkinApi.GetProfileName(Cached.ProfileJson)
+                    If CachedName = "" Then CachedName = If(_LockedName, "").Trim
+                    If CachedName = "" Then CachedName = _FallbackName
+                    _DisplayedName = CachedName
+                    LabModelType.Text = If(CachedName = "", "正在读取……", CachedName)
+                    _SkinRemoteUrl = McSkinGetAddressFromProfile(Cached.ProfileJson)
+                    Dim CachedSkin As String = McSkinGetCachedFile(_SkinRemoteUrl)
+                    If Not String.IsNullOrWhiteSpace(CachedSkin) Then
+                        Try
+                            Model.SetSkin(New MyBitmap(CachedSkin))
+                            _SkinUrl = CachedSkin
+                        Catch ex As Exception
+                            Logger.Warn(ex, "预载缓存皮肤失败")
+                        End Try
+                    End If
+                    Dim Active As ModSkinApi.CapeInfo = FindActiveCape(_Capes)
+                    _CapeUrl = If(Active Is Nothing, "", Active.Url)
+                    RefreshCapeList()
+                    ApplyCapeToModel(_CapeUrl)
+                Else
+                    RefreshCapeList()
+                    ApplyCapeToModel("")
+                End If
+            Else
+                RefreshCapeList()
+                ApplyCapeToModel("")
             End If
 
             FrmMain.ShowOverlay(Me)
@@ -1198,11 +1274,45 @@ Public Class MySkinCapeDialog
             LoadThirdPartyData()
             Return
         End If
+        Dim Gen As Integer = _Generation
+        Dim CacheKey As String = _ProfileCacheKey
+        Dim HadCache As Boolean = _MsCacheEntryLoaded
+        Dim FallbackSkin As String = _FallbackSkin
         RunInNewThread(
         Sub()
             Try
-                Dim Profile As String = ModSkinApi.GetProfileJson()
-                If String.IsNullOrWhiteSpace(Profile) Then Profile = Settings.Get(Of String)("CacheMsV2ProfileJson")
+                Dim Fetched As String = ModSkinApi.GetProfileJson()
+                Dim FreshName As String = ModSkinApi.GetProfileName(Fetched)
+                Dim Profile As String = Fetched
+                If String.IsNullOrWhiteSpace(FreshName) Then
+                    '接口没拿到有效档案：已经用缓存铺过界面就保持原样，不打扰用户
+                    If HadCache Then Return
+                    Dim LegacyProfile As String = Settings.Get(Of String)("CacheMsV2ProfileJson")
+                    If Not String.IsNullOrWhiteSpace(LegacyProfile) Then
+                        Dim CurrentUuid As String = Settings.Get(Of String)("CacheMsV2Uuid")
+                        Dim SameAccount As Boolean
+                        If NormalizeUuid(CurrentUuid) <> "" Then
+                            SameAccount = ProfileMatchesUuid(LegacyProfile, CurrentUuid)
+                        Else
+                            SameAccount = String.Equals(ModSkinApi.GetProfileName(LegacyProfile),
+                                                        Settings.Get(Of String)("CacheMsV2Name"), StringComparison.OrdinalIgnoreCase)
+                        End If
+                        If SameAccount Then Profile = LegacyProfile
+                    End If
+                    FreshName = ModSkinApi.GetProfileName(Profile)
+                    If FreshName = "" Then FreshName = Settings.Get(Of String)("CacheMsV2Name")
+                Else
+                    '每次打开都获取最新档案；有变化才写回永久缓存，没变化不产生额外写入
+                    WriteMsProfileCache(CacheKey, FreshName, Profile)
+                End If
+                If String.IsNullOrWhiteSpace(Profile) Then
+                    RunInUi(Sub()
+                                If Gen <> _Generation Then Return
+                                If String.IsNullOrWhiteSpace(_DisplayedName) Then LabModelType.Text = "读取失败"
+                            End Sub)
+                    Return
+                End If
+
                 Dim SkinUrl As String = McSkinGetAddressFromProfile(Profile)
                 Dim SkinFile As String = ""
                 If Not String.IsNullOrWhiteSpace(SkinUrl) Then
@@ -1213,29 +1323,42 @@ Public Class MySkinCapeDialog
                     End Try
                 End If
                 '正版档案里没皮肤（或者根本登不上正版）：退回本地那张，模型至少是当前账户的样子
-                If String.IsNullOrWhiteSpace(SkinFile) Then SkinFile = _FallbackSkin
+                If String.IsNullOrWhiteSpace(SkinFile) Then SkinFile = FallbackSkin
                 Dim Capes As List(Of ModSkinApi.CapeInfo) = ModSkinApi.ParseCapes(Profile)
-                Dim Slim As Boolean = False
-                Try
-                    Dim Root = Profile.DeserializeJson()
-                    If Root IsNot Nothing AndAlso Root("skins") IsNot Nothing Then
-                        For Each Node In Root("skins")
-                            If String.Equals(If(Node("state")?.ToString, ""), "ACTIVE", StringComparison.OrdinalIgnoreCase) Then
-                                Dim Model As String = If(Node("metadata")?("model")?.ToString, "").Trim
-                                Slim = String.Equals(Model, "slim", StringComparison.OrdinalIgnoreCase)
-                                Exit For
-                            End If
-                        Next
-                    End If
-                Catch ex As Exception
-                End Try
-                RunInUi(Sub() ApplyData(Profile, SkinFile, Capes, Slim))
+                Dim Slim As Boolean = ParseSlimFromProfile(Profile)
+                RunInUi(Sub()
+                            If Gen <> _Generation Then Return
+                            ApplyMsData(FreshName, Profile, SkinUrl, SkinFile, Capes, Slim)
+                        End Sub)
             Catch ex As Exception
                 Logger.Error(ex, "读取皮肤与披风失败")
-                RunInUi(Sub() LabModelType.Text = "读取失败")
+                If Not HadCache Then
+                    RunInUi(Sub()
+                                If Gen <> _Generation Then Return
+                                If String.IsNullOrWhiteSpace(_DisplayedName) Then LabModelType.Text = "读取失败"
+                            End Sub)
+                End If
             End Try
         End Sub, "Skin Cape Load")
     End Sub
+
+    Private Shared Function ParseSlimFromProfile(Profile As String) As Boolean
+        Dim Slim As Boolean = False
+        Try
+            Dim Root = Profile.DeserializeJson()
+            If Root IsNot Nothing AndAlso Root("skins") IsNot Nothing Then
+                For Each Node In Root("skins")
+                    If String.Equals(If(Node("state")?.ToString, ""), "ACTIVE", StringComparison.OrdinalIgnoreCase) Then
+                        Dim ModelName As String = If(Node("metadata")?("model")?.ToString, "").Trim
+                        Slim = String.Equals(ModelName, "slim", StringComparison.OrdinalIgnoreCase)
+                        Exit For
+                    End If
+                Next
+            End If
+        Catch ex As Exception
+        End Try
+        Return Slim
+    End Function
 
     ''' <summary>
     ''' 第三方登录（Authlib-Injector，例如 LittleSkin）与统一通行证：
@@ -1319,11 +1442,10 @@ Public Class MySkinCapeDialog
             Model.Slim = Slim
             ApplySlimVisual()
 
-            Dim Name As String = Settings.Get(Of String)("CacheMsV2Name")
-            If String.IsNullOrWhiteSpace(Name) Then Name = _FallbackName
-            LabModelType.Text = If(String.IsNullOrWhiteSpace(Name), "未登录", Name)
+            SetDisplayedName(Settings.Get(Of String)("CacheMsV2Name"), False)
 
-            If Not String.IsNullOrWhiteSpace(SkinFile) Then
+            If Not String.IsNullOrWhiteSpace(SkinFile) AndAlso
+               Not String.Equals(SkinFile, _SkinUrl, StringComparison.OrdinalIgnoreCase) Then
                 Try
                     Dim Bmp As New MyBitmap(SkinFile)
                     Model.SetSkin(Bmp)
@@ -1334,38 +1456,215 @@ Public Class MySkinCapeDialog
             End If
 
             '当前披风贴到模型上。第三方登录没有披风列表，只有一条地址，这里不要把它覆盖掉。
-            Dim Active As ModSkinApi.CapeInfo = Nothing
-            For Each Cape In _Capes
-                If Cape.Active Then
-                    Active = Cape
-                    Exit For
-                End If
-            Next
-            If _Capes.Count > 0 Then _CapeUrl = If(Active Is Nothing, "", Active.Url)
+            If _Capes.Count > 0 Then
+                Dim Active As ModSkinApi.CapeInfo = FindActiveCape(_Capes)
+                _CapeUrl = If(Active Is Nothing, "", Active.Url)
+            End If
             ApplyCapeToModel(_CapeUrl)
 
+            _CapeListSignature = CapeListSignature(_Capes)
             RefreshCapeList()
         Catch ex As Exception
             Logger.Warn(ex, "应用皮肤与披风数据失败")
         End Try
     End Sub
 
-    ''' <summary>把某个地址的披风贴到 3D 模型上（空串 = 不显示披风）。</summary>
-    Private Sub ApplyCapeToModel(Url As String)
-        If String.IsNullOrWhiteSpace(Url) Then
-            Model.SetCape(Nothing)
+    ''' <summary>应用正版账户后台取到的最新档案：只有名字、皮肤、披风真的变了才动界面。</summary>
+    Private Sub ApplyMsData(FreshName As String, Profile As String, SkinUrl As String,
+                            SkinFile As String, Capes As List(Of ModSkinApi.CapeInfo), Slim As Boolean)
+        Try
+            _ProfileJson = Profile
+            _SkinRemoteUrl = If(SkinUrl, "").Trim
+
+            Dim Remembered As Boolean? = LoadSlimChoice()
+            If Remembered.HasValue Then Slim = Remembered.Value
+            _Slim = Slim
+            Model.Slim = Slim
+            ApplySlimVisual()
+
+            SetDisplayedName(FreshName, True)
+
+            If Not String.IsNullOrWhiteSpace(SkinFile) AndAlso
+               Not String.Equals(SkinFile, _SkinUrl, StringComparison.OrdinalIgnoreCase) Then
+                Try
+                    Dim Bmp As New MyBitmap(SkinFile)
+                    Model.SetSkin(Bmp)
+                    _SkinUrl = SkinFile
+                Catch ex As Exception
+                    Logger.Warn(ex, "加载皮肤贴图失败")
+                End Try
+            End If
+
+            Dim SafeCapes As List(Of ModSkinApi.CapeInfo) = If(Capes, New List(Of ModSkinApi.CapeInfo))
+            Dim NewSig As String = CapeListSignature(SafeCapes)
+            If Not String.Equals(NewSig, _CapeListSignature, StringComparison.Ordinal) Then
+                _Capes = SafeCapes
+                _CapeListSignature = NewSig
+                SwapCapeList(True)
+            End If
+
+            Dim Active As ModSkinApi.CapeInfo = FindActiveCape(_Capes)
+            _CapeUrl = If(Active Is Nothing, "", Active.Url)
+            ApplyCapeToModel(_CapeUrl)
+        Catch ex As Exception
+            Logger.Warn(ex, "应用正版皮肤与披风数据失败")
+        End Try
+    End Sub
+
+    ''' <summary>更新右栏角色名；名字和当前一致时什么都不做，有变化时做一次柔和的淡出淡入。</summary>
+    Private Sub SetDisplayedName(RawName As String, Animate As Boolean)
+        Dim Clean As String = If(RawName, "").Trim
+        If Clean = "" AndAlso Not String.IsNullOrWhiteSpace(_DisplayedName) Then Clean = _DisplayedName
+        If Clean = "" Then Clean = Settings.Get(Of String)("CacheMsV2Name")
+        If Clean = "" AndAlso Not String.IsNullOrWhiteSpace(_FallbackName) Then Clean = _FallbackName
+        Dim TargetText As String = If(String.IsNullOrWhiteSpace(Clean), "未登录", Clean)
+        If String.Equals(Clean, _DisplayedName, StringComparison.Ordinal) AndAlso
+           String.Equals(LabModelType.Text, TargetText, StringComparison.Ordinal) Then Return
+        _DisplayedName = Clean
+        FadeSwapText(LabModelType, TargetText, Animate)
+    End Sub
+
+    Private Sub FadeSwapText(Target As TextBlock, NewText As String, Animate As Boolean)
+        Target.BeginAnimation(OpacityProperty, Nothing)
+        If Not Animate OrElse AniControlEnabled <> 0 OrElse Not IsLoaded OrElse _Closing Then
+            Target.Opacity = 1
+            Target.Text = NewText
             Return
         End If
-        RunInNewThread(
-        Sub()
-            Try
-                Dim Source As BitmapSource = DownloadCapeImage(Url)
-                If Source IsNot Nothing Then RunInUi(Sub() Model.SetCape(Source))
-            Catch ex As Exception
-                Logger.Warn(ex, "加载披风贴图失败")
-            End Try
-        End Sub, "Cape Model")
+        Dim Gen As Integer = _Generation
+        Dim FromOpacity As Double = If(Target.Opacity > 0, Target.Opacity, 1)
+        Dim OutAnim As New DoubleAnimation(FromOpacity, 0, New Duration(TimeSpan.FromMilliseconds(90)))
+        OutAnim.FillBehavior = FillBehavior.HoldEnd
+        OutAnim.EasingFunction = New CubicEase With {.EasingMode = EasingMode.EaseIn}
+        AddHandler OutAnim.Completed, Sub()
+                                      If Gen <> _Generation OrElse _Closing Then Return
+                                      Target.BeginAnimation(OpacityProperty, Nothing)
+                                      Target.Text = NewText
+                                      Target.Opacity = 0
+                                      Dim InAnim As New DoubleAnimation(0, 1, New Duration(TimeSpan.FromMilliseconds(170)))
+                                      InAnim.FillBehavior = FillBehavior.HoldEnd
+                                      InAnim.EasingFunction = New CubicEase With {.EasingMode = EasingMode.EaseOut}
+                                      Target.BeginAnimation(OpacityProperty, InAnim)
+                                  End Sub
+        Target.BeginAnimation(OpacityProperty, OutAnim)
     End Sub
+
+    ''' <summary>后台档案里的披风列表与当前列表不同时，用一次很短的淡出淡入换掉，避免列表硬切。</summary>
+    Private Sub SwapCapeList(Animate As Boolean)
+        If Not Animate OrElse AniControlEnabled <> 0 OrElse Not IsLoaded OrElse _Closing OrElse
+           PanCapePage.Visibility <> Visibility.Visible Then
+            PanCapeList.BeginAnimation(OpacityProperty, Nothing)
+            PanCapeList.Opacity = 1
+            RefreshCapeList()
+            Return
+        End If
+        Dim Gen As Integer = _Generation
+        Dim FromOpacity As Double = If(PanCapeList.Opacity > 0, PanCapeList.Opacity, 1)
+        PanCapeList.BeginAnimation(OpacityProperty, Nothing)
+        Dim OutAnim As New DoubleAnimation(FromOpacity, 0, New Duration(TimeSpan.FromMilliseconds(90)))
+        OutAnim.FillBehavior = FillBehavior.HoldEnd
+        OutAnim.EasingFunction = New CubicEase With {.EasingMode = EasingMode.EaseIn}
+        AddHandler OutAnim.Completed, Sub()
+                                      If Gen <> _Generation OrElse _Closing Then Return
+                                      PanCapeList.BeginAnimation(OpacityProperty, Nothing)
+                                      RefreshCapeList()
+                                      PanCapeList.Opacity = 0
+                                      Dim InAnim As New DoubleAnimation(0, 1, New Duration(TimeSpan.FromMilliseconds(160)))
+                                      InAnim.FillBehavior = FillBehavior.HoldEnd
+                                      InAnim.EasingFunction = New CubicEase With {.EasingMode = EasingMode.EaseOut}
+                                      PanCapeList.BeginAnimation(OpacityProperty, InAnim)
+                                  End Sub
+        PanCapeList.BeginAnimation(OpacityProperty, OutAnim)
+    End Sub
+
+    Private Shared Function FindActiveCape(Capes As List(Of ModSkinApi.CapeInfo)) As ModSkinApi.CapeInfo
+        If Capes Is Nothing Then Return Nothing
+        For Each Cape In Capes
+            If Cape IsNot Nothing AndAlso Cape.Active Then Return Cape
+        Next
+        Return Nothing
+    End Function
+
+    Private Shared Function CapeListSignature(Capes As List(Of ModSkinApi.CapeInfo)) As String
+        If Capes Is Nothing OrElse Capes.Count = 0 Then Return ""
+        Dim Parts As New List(Of String)
+        For Each Cape In Capes
+            If Cape Is Nothing Then Continue For
+            Parts.Add(If(Cape.Id, "") & "|" & If(Cape.Url, "") & "|" & If(Cape.Active, "1", "0") & "|" & If(Cape.Name, ""))
+        Next
+        Return String.Join(ControlChars.Lf, Parts)
+    End Function
+
+    ''' <summary>把某个地址的披风贴到 3D 模型上（空串 = 不显示披风）。本地有缓存就直接贴，不重建、不闪。</summary>
+    Private Sub ApplyCapeToModel(Url As String)
+        Try
+            Url = If(Url, "").Trim()
+            If _CapeModelReady AndAlso String.Equals(Url, _AppliedCapeUrl, StringComparison.OrdinalIgnoreCase) Then Return
+            If Url = "" Then
+                Model.SetCape(Nothing)
+                _AppliedCapeUrl = ""
+                _CapeModelReady = True
+                _CapeDownloadingUrl = ""
+                Return
+            End If
+            Dim Cached As BitmapSource = TryReadCachedCapeImage(Url)
+            If Cached IsNot Nothing Then
+                Model.SetCape(Cached)
+                _AppliedCapeUrl = Url
+                _CapeModelReady = True
+                _CapeDownloadingUrl = ""
+                Return
+            End If
+            If String.Equals(_CapeDownloadingUrl, Url, StringComparison.OrdinalIgnoreCase) Then Return
+            _CapeDownloadingUrl = Url
+            Dim Gen As Integer = _Generation
+            RunInNewThread(
+            Sub()
+                Try
+                    Dim Source As BitmapSource = DownloadCapeImage(Url)
+                    RunInUi(Sub()
+                                If Gen <> _Generation Then Return
+                                If Not String.Equals(_CapeDownloadingUrl, Url, StringComparison.OrdinalIgnoreCase) Then Return
+                                _CapeDownloadingUrl = ""
+                                If Source IsNot Nothing AndAlso String.Equals(_CapeUrl, Url, StringComparison.OrdinalIgnoreCase) Then
+                                    Model.SetCape(Source)
+                                    _AppliedCapeUrl = Url
+                                    _CapeModelReady = True
+                                End If
+                            End Sub)
+                Catch ex As Exception
+                    Logger.Warn(ex, "加载披风贴图失败")
+                    RunInUi(Sub()
+                                If Gen = _Generation AndAlso String.Equals(_CapeDownloadingUrl, Url, StringComparison.OrdinalIgnoreCase) Then
+                                    _CapeDownloadingUrl = ""
+                                End If
+                            End Sub)
+                End Try
+            End Sub, "Cape Model")
+        Catch ex As Exception
+            Logger.Warn(ex, "应用披风到模型失败")
+        End Try
+    End Sub
+
+    Private Shared Function CachedCapeFile(Url As String) As String
+        Try
+            If String.IsNullOrWhiteSpace(Url) Then Return ""
+            Dim File As String = PathCache & "Cape\" & Url.GetStableHashCode() & ".png"
+            If FileUtils.Exists(File) Then Return File
+        Catch ex As Exception
+        End Try
+        Return ""
+    End Function
+
+    Private Shared Function TryReadCachedCapeImage(Url As String) As BitmapSource
+        Try
+            Dim File As String = CachedCapeFile(Url)
+            If String.IsNullOrWhiteSpace(File) Then Return Nothing
+            Return New MyBitmap(File)
+        Catch ex As Exception
+            Return Nothing
+        End Try
+    End Function
 
     Private Function DownloadCapeImage(Url As String) As BitmapSource
         Try
@@ -1384,6 +1683,127 @@ Public Class MySkinCapeDialog
             Return Nothing
         End Try
     End Function
+
+#Region "正版皮肤详情永久缓存"
+
+    Private Class MsProfileCacheEntry
+        Public Name As String = ""
+        Public ProfileJson As String = ""
+    End Class
+
+    Private Shared ReadOnly MsCacheWriteLock As New Object
+
+    Private Shared Function NormalizeUuid(Value As String) As String
+        Return If(Value, "").Trim().Replace("-", "").ToLowerInvariant()
+    End Function
+
+    Private Shared Function BuildMsCacheKey(Uuid As String, Name As String) As String
+        Dim CleanUuid As String = NormalizeUuid(Uuid)
+        If CleanUuid <> "" Then Return "u_" & CleanUuid
+        Dim CleanName As String = If(Name, "").Trim().ToLowerInvariant()
+        If CleanName <> "" Then Return "n_" & CleanName.GetStableHashCode().ToString("X8")
+        Return ""
+    End Function
+
+    Private Shared Function ProfileMatchesUuid(Profile As String, Uuid As String) As Boolean
+        Try
+            Dim Want As String = NormalizeUuid(Uuid)
+            If Want = "" Then Return False
+            Dim Root = Profile.DeserializeJson()
+            If Root Is Nothing Then Return False
+            Dim Got As String = NormalizeUuid(If(Root("id")?.ToString, ""))
+            Return Got <> "" AndAlso String.Equals(Got, Want, StringComparison.OrdinalIgnoreCase)
+        Catch ex As Exception
+            Return False
+        End Try
+    End Function
+
+    Private Function LoadMsProfileCache() As MsProfileCacheEntry
+        Try
+            If String.IsNullOrWhiteSpace(_ProfileCacheKey) Then Return Nothing
+            Dim File As String = PathCache & "MsProfile\" & _ProfileCacheKey & ".json"
+            If FileUtils.Exists(File) Then
+                Try
+                    Dim Node = IO.File.ReadAllText(File).DeserializeJson()
+                    If Node IsNot Nothing Then
+                        Dim Profile As String = If(Node("profile")?.ToString, "")
+                        If Not String.IsNullOrWhiteSpace(Profile) Then
+                            Dim Name As String = If(Node("name")?.ToString, "").Trim
+                            If Name = "" Then Name = ModSkinApi.GetProfileName(Profile)
+                            Return New MsProfileCacheEntry With {.Name = Name, .ProfileJson = Profile}
+                        End If
+                    End If
+                Catch ex As Exception
+                    Logger.Warn(ex, "读取正版皮肤详情缓存失败")
+                End Try
+            End If
+            '旧版只有设置里的全局档案：首次把它迁成按账户永久保存，之后不再依赖设置里的那份
+            Dim LegacyProfile As String = Settings.Get(Of String)("CacheMsV2ProfileJson")
+            Dim CurrentUuid As String = Settings.Get(Of String)("CacheMsV2Uuid")
+            Dim LegacyOk As Boolean = False
+            If Not String.IsNullOrWhiteSpace(LegacyProfile) Then
+                If NormalizeUuid(CurrentUuid) <> "" Then
+                    LegacyOk = ProfileMatchesUuid(LegacyProfile, CurrentUuid)
+                Else
+                    Try
+                        Dim Root = LegacyProfile.DeserializeJson()
+                        LegacyOk = Root IsNot Nothing AndAlso
+                                   String.Equals(If(Root("name")?.ToString, ""), If(_LockedName, ""), StringComparison.OrdinalIgnoreCase)
+                    Catch ex As Exception
+                    End Try
+                End If
+            End If
+            If LegacyOk Then
+                Dim LegacyName As String = Settings.Get(Of String)("CacheMsV2Name")
+                If String.IsNullOrWhiteSpace(LegacyName) Then LegacyName = ModSkinApi.GetProfileName(LegacyProfile)
+                Dim Entry As New MsProfileCacheEntry With {.Name = LegacyName, .ProfileJson = LegacyProfile}
+                WriteMsProfileCache(_ProfileCacheKey, LegacyName, LegacyProfile)
+                Return Entry
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "读取正版皮肤详情缓存失败")
+        End Try
+        Return Nothing
+    End Function
+
+    ''' <summary>写入正版皮肤详情永久缓存（无过期时间）；内容没变就不写盘。</summary>
+    Private Shared Sub WriteMsProfileCache(CacheKey As String, Name As String, Profile As String)
+        Try
+            SyncLock MsCacheWriteLock
+                If String.IsNullOrWhiteSpace(CacheKey) OrElse String.IsNullOrWhiteSpace(Profile) Then Return
+                Dim Dir As String = PathCache & "MsProfile\"
+                If Not DirectoryUtils.Exists(Dir) Then DirectoryUtils.Create(Dir)
+                Dim File As String = Dir & CacheKey & ".json"
+                Dim Node As New JObject(
+                    New JProperty("name", If(Name, "").Trim),
+                    New JProperty("profile", Profile))
+                Dim Text As String = Node.ToString(0)
+                Try
+                    If FileUtils.Exists(File) AndAlso String.Equals(IO.File.ReadAllText(File), Text, StringComparison.Ordinal) Then Return
+                Catch ex As Exception
+                End Try
+                Dim Tmp As String = File & ".tmp"
+                IO.File.WriteAllText(Tmp, Text)
+                If FileUtils.Exists(File) Then
+                    Try
+                        IO.File.Replace(Tmp, File, Nothing)
+                    Catch ex As Exception
+                        IO.File.Copy(Tmp, File, True)
+                    End Try
+                Else
+                    IO.File.Move(Tmp, File)
+                End If
+                Try
+                    If IO.File.Exists(Tmp) Then IO.File.Delete(Tmp)
+                Catch ex As Exception
+                End Try
+            End SyncLock
+        Catch ex As Exception
+            Logger.Warn(ex, "写入正版皮肤详情缓存失败")
+        End Try
+    End Sub
+
+#End Region
 
 #End Region
 
@@ -1479,6 +1899,7 @@ Public Class MySkinCapeDialog
             '从返回的档案里取新皮肤地址，刷新模型与账户头像
             Dim NewUrl As String = McSkinGetAddressFromProfile(Outcome.ProfileJson)
             If Not String.IsNullOrWhiteSpace(NewUrl) Then
+                _SkinRemoteUrl = NewUrl
                 Try
                     '删掉旧缓存，强制按新地址重新下载
                     Dim NewFile As String = McSkinDownload(NewUrl)
@@ -1490,10 +1911,18 @@ Public Class MySkinCapeDialog
                     Logger.Warn(ex, "刷新新皮肤失败")
                 End Try
             End If
+            '返回的档案同时刷新永久缓存、角色名与披风列表
+            Dim OutcomeName As String = ModSkinApi.GetProfileName(Outcome.ProfileJson)
+            If Not String.IsNullOrWhiteSpace(OutcomeName) Then
+                _ProfileJson = Outcome.ProfileJson
+                SetDisplayedName(OutcomeName, True)
+                WriteMsProfileCache(_ProfileCacheKey, OutcomeName, Outcome.ProfileJson)
+            End If
             '档案里可能也带了披风变化
             Dim Capes As List(Of ModSkinApi.CapeInfo) = ModSkinApi.ParseCapes(Outcome.ProfileJson)
             If Capes.Count > 0 Then
                 _Capes = Capes
+                _CapeListSignature = CapeListSignature(_Capes)
                 RefreshCapeList()
             End If
         Catch ex As Exception
@@ -1553,17 +1982,16 @@ Public Class MySkinCapeDialog
 
             '档案缓存同步：账户头像与下次打开都靠它
             If Not String.IsNullOrWhiteSpace(Outcome.ProfileJson) Then
+                _ProfileJson = Outcome.ProfileJson
                 Settings.Set("CacheMsV2ProfileJson", Outcome.ProfileJson)
+                Dim OutcomeName As String = ModSkinApi.GetProfileName(Outcome.ProfileJson)
+                If Not String.IsNullOrWhiteSpace(OutcomeName) Then SetDisplayedName(OutcomeName, True)
+                WriteMsProfileCache(_ProfileCacheKey, If(OutcomeName, _DisplayedName), Outcome.ProfileJson)
             End If
 
-            Dim Active As ModSkinApi.CapeInfo = Nothing
-            For Each Cape In _Capes
-                If Cape.Active Then
-                    Active = Cape
-                    Exit For
-                End If
-            Next
+            Dim Active As ModSkinApi.CapeInfo = FindActiveCape(_Capes)
             _CapeUrl = If(Active Is Nothing, "", Active.Url)
+            _CapeListSignature = CapeListSignature(_Capes)
             ApplyCapeToModel(_CapeUrl)
             RefreshCapeList()
             LabCapeHint.Text = If(Active Is Nothing, "已设为不佩戴披风", "已切换为「" & Active.Name & "」")

@@ -8,7 +8,7 @@
         <StackPanel x:Name="PanMain" Margin="24,22,24,26">
             <StackPanel Orientation="Horizontal" Margin="2,0,0,16">
                 <TextBlock Text="设置" Style="{StaticResource PageTitle}" />
-                <TextBlock Text="联机与种子地图。" Style="{StaticResource PageSub}" />
+                <TextBlock Text="联机、种子地图与模组翻译。" Style="{StaticResource PageSub}" />
             </StackPanel>
 
             <!-- 联机 -->
@@ -67,6 +67,72 @@
                             local:CustomEventService.EventType="打开网页" local:CustomEventService.EventData="https://etnode.zkitefly.eu.org/about" />
                         <local:MyButton Height="35" x:Name="BtnLinkCheckUpdate" MinWidth="140" Padding="13,0" HorizontalAlignment="Left"
                             Text="检查模块更新" />
+                    </StackPanel>
+                </StackPanel>
+            </local:MyCard>
+
+            <!-- 模组翻译 -->
+            <TextBlock Text="模组翻译" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushText3}" Margin="4,0,0,8" />
+            <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="4,0,0,10"
+                Text="翻译通道、CFPA 联网匹配、AI 接口与生成后的自动启用。" />
+
+            <local:MyCard Margin="0,0,0,15" Title="模组翻译">
+                <StackPanel Margin="25,40,25,20">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="翻译通道" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{StaticResource ColorBrushGray2}" />
+                        <local:MyComboBox x:Name="ComboModTranslateEngine" local:SettingService.Key="ToolModTranslateEngine" Width="300" Height="32"
+                                          VerticalAlignment="Center" HorizontalAlignment="Left" SelectionChanged="ComboModTranslateEngine_SelectionChanged"
+                                          ToolTip="两种通道都会先复用模组自带中文、已有汉化资源包和 CFPA 联网译文，再查本地翻译缓存，只把缺少的词条交给翻译接口。">
+                            <local:MyComboBoxItem Content="微软翻译 + 复用已有译文（默认）" local:SettingService.Value="0" IsSelected="True" />
+                            <local:MyComboBoxItem Content="AI 翻译 + 复用已有译文（需填写密钥）" local:SettingService.Value="1" />
+                        </local:MyComboBox>
+                    </StackPanel>
+                    <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="1,0,0,13"
+                        Text="默认使用内置的微软翻译，使用「设置 - 高级 - 服务凭据」中的微软翻译 API Key。翻译结果统一写入「缘启模组翻译.zip」。"/>
+
+                    <local:MyCheckBox x:Name="CheckModTranslateCfpaOnline" local:SettingService.Key="ToolModTranslateCfpaOnline"
+                                      Text="联网查找 CFPA 已有汉化" Height="22" Margin="-1,0,0,1"
+                                      ToolTip="下载当前游戏版本对应的 CFPA 简体中文汉化包并缓存 24 小时，只取本地模组对应命名空间的现成译文。" />
+                    <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="1,4,0,13"
+                        Text="优先从国内镜像获取社区维护的 CFPA 汉化包，只复用已收录词条；未收录或获取失败的模组仍继续使用本地译文和翻译接口，译文来源为 CFPA 简体中文资源包。" />
+
+                    <local:MyCheckBox x:Name="CheckModTranslateAutoEnable" local:SettingService.Key="ToolModTranslateAutoEnable"
+                                      Text="生成后自动启用资源包" Height="22" Margin="-1,0,0,1"
+                                      ToolTip="游戏未运行时自动写入 options.txt，并把资源包放在启用列表最底层。" />
+                    <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="1,4,0,0"
+                        Text="放在最底层可以补全模组缺少的中文，同时不会盖住你手动启用的材质包。若翻译时游戏正在运行，重启游戏后生效。" />
+
+                    <StackPanel x:Name="PanModTranslateAi" Visibility="Collapsed" Margin="0,16,0,0">
+                        <TextBlock Text="AI 接口（OpenAI 兼容）" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource BrushText1}" Margin="1,0,0,10" />
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="86" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="接口地址" VerticalAlignment="Center" Foreground="{StaticResource ColorBrushGray2}" />
+                            <local:MyTextBox Grid.Column="1" x:Name="TextModTranslateAiUrl" local:SettingService.Key="ToolModTranslateAiUrl"
+                                             HintText="例如 https://api.deepseek.com/v1/chat/completions" MaxLength="300" />
+                        </Grid>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="86" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="模型名" VerticalAlignment="Center" Foreground="{StaticResource ColorBrushGray2}" />
+                            <local:MyTextBox Grid.Column="1" x:Name="TextModTranslateAiModel" local:SettingService.Key="ToolModTranslateAiModel"
+                                             HintText="例如 deepseek-chat" MaxLength="120" />
+                        </Grid>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="86" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="API Key" VerticalAlignment="Center" Foreground="{StaticResource ColorBrushGray2}" />
+                            <local:MyTextBox Grid.Column="1" x:Name="TextModTranslateAiKey" local:SettingService.Key="ToolModTranslateAiKey"
+                                             HintText="填写你自己的 AI 翻译密钥" MaxLength="240" />
+                        </Grid>
+                        <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource ColorBrushGray4}" TextWrapping="Wrap" Margin="1,10,0,0"
+                            Text="密钥只保存在本机，不会上传到源码仓库。AI 批量翻译失败时会尝试重试，占位符校验未通过的词条会保留英文原文。" />
                     </StackPanel>
                 </StackPanel>
             </local:MyCard>

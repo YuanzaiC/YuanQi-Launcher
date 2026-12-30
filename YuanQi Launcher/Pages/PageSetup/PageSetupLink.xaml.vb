@@ -12,6 +12,7 @@ Public Class PageSetupLink
         '重复加载部分
         PanBack.ScrollToHome()
         RefreshSeedCacheUsage()
+        UpdateModTranslateAiVisibility()
 
         '非重复加载部分
         Static IsLoaded As Boolean = False
@@ -45,6 +46,7 @@ Public Class PageSetupLink
     End Sub
     Public Sub Reload()
         SettingService.RefreshSettings(Me)
+        UpdateModTranslateAiVisibility()
     End Sub
 
     '初始化
@@ -62,6 +64,21 @@ Public Class PageSetupLink
     '检查联机模块更新
     Private Sub BtnLinkCheckUpdate_Click(sender As Object, e As MouseButtonEventArgs) Handles BtnLinkCheckUpdate.Click
         CheckTerracottaUpdate()
+    End Sub
+
+    '---- 模组翻译 ----
+
+    Private Sub ComboModTranslateEngine_SelectionChanged(sender As Object, e As SelectionChangedEventArgs)
+        UpdateModTranslateAiVisibility()
+    End Sub
+
+    Private Sub UpdateModTranslateAiVisibility()
+        Try
+            If PanModTranslateAi Is Nothing OrElse ComboModTranslateEngine Is Nothing Then Return
+            PanModTranslateAi.Visibility = If(ComboModTranslateEngine.SelectedIndex = 1, Visibility.Visible, Visibility.Collapsed)
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新模组翻译 AI 设置项失败")
+        End Try
     End Sub
 
     '---- 种子地图磁盘缓存 ----

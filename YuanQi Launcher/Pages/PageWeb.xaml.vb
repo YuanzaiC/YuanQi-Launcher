@@ -215,6 +215,7 @@ Public Class PageWeb
             Await InitTask '把初始化异常抛出来，交给下面的 Catch 显示
             IsCoreReady = True
             AddHandler Browser.CoreWebView2.NavigationStarting, AddressOf Core_NavigationStarting
+            AddHandler Browser.CoreWebView2.DOMContentLoaded, AddressOf Core_DOMContentLoaded
             AddHandler Browser.CoreWebView2.NavigationCompleted, AddressOf Core_NavigationCompleted
             AddHandler Browser.CoreWebView2.SourceChanged, AddressOf Core_SourceChanged
             AddHandler Browser.CoreWebView2.HistoryChanged, AddressOf Core_HistoryChanged
@@ -386,8 +387,12 @@ Public Class PageWeb
     Private NavigatingUrl As String = ""
     ''' <summary>同一个地址已经自动重试过几次。</summary>
     Private NavRetryCount As Integer = 0
-    ''' <summary>同一个地址最多自动重试几次（对付首次连接的偶发失败，比如正好赶上代理没热起来）。</summary>
+    ''' <summary>同一次导航最多自动重试几次（对付首次连接的偶发失败，比如正好赶上代理没热起来）。</summary>
     Private Const MaxNavRetry As Integer = 2
+    ''' <summary>导航序号：每次顶层导航加一，用来区分 DOMContentLoaded 与 NavigationCompleted 是否属于同一次加载。</summary>
+    Private _NavigationId As Integer = 0
+    ''' <summary>已经处理过「页面可显示」回调的导航序号，避免 DOMContentLoaded 与 NavigationCompleted 重复执行收尾。</summary>
+    Private _PageReadyHandledFor As Integer = -1
     ''' <summary>
     ''' 用户刚点了「停止」。置位后这一次 NavigationCompleted 一律当作"用户主动结束"，
     ''' 既不重试也不报错；新的导航开始时自动清掉，避免残留到下一次真正的失败上。
@@ -395,6 +400,7 @@ Public Class PageWeb
     Private _UserStopped As Boolean = False
 
     Private Sub Core_NavigationStarting(sender As Object, e As CoreWebView2NavigationStartingEventArgs)
+        _NavigationId += 1
         ShowProgress(True)
         '新的一次导航开始了：上一次的「停止」标记到此为止
         _UserStopped = False
@@ -427,31 +433,54 @@ Public Class PageWeb
         End Select
     End Function
 
-    Private Async Sub Core_NavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
+    ''' <summary>
+    ''' 页面主体解析完成就立即显示并停止进度条，不再等所有图片、脚本和慢子资源全部加载完。
+    ''' 有些站点（例如挂 Cloudflare 或统计脚本的 Wiki）主文档早已可读，但个别子资源会拖几十秒，
+    ''' 只等 NavigationCompleted 会让用户一直对着「正在加载…」。
+    ''' </summary>
+    Private Sub Core_DOMContentLoaded(sender As Object, e As CoreWebView2DOMContentLoadedEventArgs)
+        Try
+            If _UserStopped Then Return
+            HandlePageReady()
+        Catch ex As Exception
+            Logger.Warn(ex, "处理网页主体加载完成事件失败")
+        End Try
+    End Sub
+
+    Private Sub HandlePageReady()
+        If Not IsCoreReady OrElse Browser.CoreWebView2 Is Nothing Then Return
+        '首次加载完成：页面主体已可显示，原生网页块马上显示
+        If Not IsBrowserShown Then
+            IsBrowserShown = True
+            SetBrowserShown(True)
+        End If
+        ShowState("")
         ShowProgress(False)
+        If _PageReadyHandledFor = _NavigationId Then Return
+        _PageReadyHandledFor = _NavigationId
+        '微软登录：页面主体就绪就注入横幅，登录流程在多个页面之间跳转时每次都重新挂
+        If LoginSession IsNot Nothing Then PushLoginBanner()
+        '扩展的内容脚本可能稍晚才把翻译状态写进页面，隔几个时间点同步一次按钮状态
+        RefreshTranslateStateAsync(350, 650, 1300)
+        'CurseForge 这类站点首次访问可能撞上 Cloudflare 人机验证：主体一出来就盯一下，别等整页加载完
+        CheckVerification(1)
+    End Sub
+
+    Private Async Sub Core_NavigationCompleted(sender As Object, e As CoreWebView2NavigationCompletedEventArgs)
         '用户自己按了停止：不重试、不弹失败提示，页面保持停止前的样子
         If _UserStopped Then
+            ShowProgress(False)
             _UserStopped = False
             NavRetryCount = 0
             Logger.Info("用户停止了网页加载")
             Return
         End If
         If e.IsSuccess Then
-            '首次加载完成：此时页面已静止，原生网页块才显示，避免在入场动画中凭空出现
-            If Not IsBrowserShown Then
-                IsBrowserShown = True
-                SetBrowserShown(True)
-            End If
-            ShowState("")
-            '微软登录：每次导航完成都重新注入横幅（登录流程会在多个页面之间跳转）
-            If LoginSession IsNot Nothing Then PushLoginBanner()
+            HandlePageReady()
             SaveCookiesFrom(Me) '导航完成即保存登录状态（登录跳转完成后会被捕获）
-            '扩展的内容脚本可能稍晚才把翻译状态写进页面，隔几个时间点同步一次按钮状态
-            RefreshTranslateStateAsync(350, 650, 1300)
-            'CurseForge 这类站点首次访问可能撞上 Cloudflare 人机验证：盯一下，别让用户对着空白页干等
-            CheckVerification(1)
         Else
-            If e.WebErrorStatus = CoreWebView2WebErrorStatus.OperationCanceled Then Return '用户自己按了停止
+            If e.WebErrorStatus = CoreWebView2WebErrorStatus.OperationCanceled Then Return '用户自己按了停止或被新的导航取代
+            ShowProgress(False)
             Dim Url As String = If(NavigatingUrl, If(Browser.Source?.ToString, ""))
             Logger.Warn($"在启动器内打开网页失败：{Url}（{e.WebErrorStatus}）")
             If IsTransientError(e.WebErrorStatus) AndAlso NavRetryCount < MaxNavRetry AndAlso Not String.IsNullOrWhiteSpace(Url) Then
@@ -487,38 +516,28 @@ Public Class PageWeb
     End Sub
 
     ''' <summary>
-    ''' 检测当前页面是不是 Cloudflare 之类的人机验证页；是的话隔几秒再看一次，
-    ''' 一直过不去就提示用户改用系统浏览器（系统浏览器通常已经带着代理与验证 Cookie）。
-    ''' Round：1 = 刚加载完，2 = 等过一次，3 = 已经在提示了，只看验证有没有自己通过。
+    ''' 检测当前页面是不是 Cloudflare 之类的人机验证页；是的话只记日志并稍后再看一次是否通过，
+    ''' 页面本身始终保留显示和可点击状态，用户可以自己勾选或完成验证，不弹提示催着换浏览器。
+    ''' Round：1 = 刚出现验证页，2 = 过一会儿复查是否已通过。
     ''' </summary>
     Private Async Sub CheckVerification(Round As Integer)
         Try
             If Not IsCoreReady OrElse Browser.CoreWebView2 Is Nothing Then Return
             Dim IsChallenge As Boolean = Await IsChallengePage()
             If Not IsChallenge Then
-                If Round > 1 Then
-                    Logger.Info("人机验证页面已通过，恢复正常显示")
-                    ShowState("")
-                End If
+                If Round > 1 Then Logger.Info("人机验证页面已通过，恢复正常显示")
                 Return
             End If
             Dim Url As String = If(NavigatingUrl, "")
-            Select Case Round
-                Case 1
-                    Logger.Warn($"页面疑似人机验证，先等它自动通过：{Url}")
-                    ShowState("正在等待人机验证自动通过…")
-                    Await System.Threading.Tasks.Task.Delay(7000)
-                    CheckVerification(2)
-                Case 2
-                    '不遮挡页面：验证页有时需要用户自己点一下，盖住反而没法过
-                    Logger.Warn($"人机验证没能在内置浏览器里通过，建议改用系统浏览器：{Url}")
-                    ShowState("")
-                    Hint("这个网站的人机验证在内置浏览器里过不去，点右上角的浏览器图标用系统浏览器访问", HintType.Blue)
-                    Await System.Threading.Tasks.Task.Delay(12000)
-                    CheckVerification(3)
-                Case Else
-                    '已经在提示了：等用户操作，重新导航会重新走一遍流程
-            End Select
+            If Round = 1 Then
+                Logger.Info($"页面出现人机验证，保持页面可操作，等用户自行完成或自动通过：{Url}")
+                '验证页可能需要用户自己点一下，绝不能盖住它或收起它
+                ShowState("")
+                Await System.Threading.Tasks.Task.Delay(6000)
+                CheckVerification(2)
+            Else
+                Logger.Info($"人机验证仍在进行，页面继续保持可操作：{Url}")
+            End If
         Catch ex As Exception
             Logger.Warn(ex, "人机验证检测流程失败")
         End Try

@@ -29,6 +29,7 @@ Public Class Settings
         New Setting("SystemMultiInstance", True, Source:=Sources.Registry),
         New Setting("SystemCount", 0, Source:=Sources.Registry, Encrypted:=True),
         New Setting("SystemLaunchCount", 0, Source:=Sources.Registry, Encrypted:=True),
+        New Setting("SystemFirstLaunchTicks", 0L, Source:=Sources.Registry), '首次打开启动器的日期（当天 0 点），用于游戏统计的「全部」范围
         New Setting("SystemLastVersionReg", 0, Source:=Sources.Registry, Encrypted:=True),
         New Setting("SystemHighestSavedBetaVersionReg", 0, Source:=Sources.Registry, Encrypted:=True),
         New Setting("SystemHighestBetaVersionReg", 0, Source:=Sources.Registry, Encrypted:=True),
@@ -96,6 +97,12 @@ Public Class Settings
         New Setting("LaunchOAuthClientId", ""),
         New Setting("ToolCurseForgeApiKey", "", Source:=Sources.Registry),
         New Setting("ToolTranslatorApiKey", "", Source:=Sources.Registry, Encrypted:=True),
+        New Setting("ToolModTranslateEngine", 0, Source:=Sources.Registry), '模组翻译通道：0 微软翻译 / 1 AI 翻译
+        New Setting("ToolModTranslateAiUrl", "https://api.deepseek.com/v1/chat/completions", Source:=Sources.Registry),
+        New Setting("ToolModTranslateAiModel", "deepseek-chat", Source:=Sources.Registry),
+        New Setting("ToolModTranslateAiKey", "", Source:=Sources.Registry, Encrypted:=True),
+        New Setting("ToolModTranslateAutoEnable", True, Source:=Sources.Registry), '翻译完成后自动把资源包加入 options.txt
+        New Setting("ToolModTranslateCfpaOnline", True, Source:=Sources.Registry), '联网匹配 CFPA 简体中文汉化包里的已有译文
         New Setting("LaunchArgumentInfo", "YQL"),
         New Setting("LaunchArgumentJavaSelect", "", Source:=Sources.Registry),
         New Setting("LaunchArgumentJavaAll", "[]", Source:=Sources.Registry),
@@ -190,6 +197,8 @@ Public Class Settings
         New Setting("UiSwapWebClick", False), '网页入口是否交换鼠标左右键（默认左键在启动器内打开、右键用系统浏览器）
         New Setting("UiWebClickGesture", -1), '网页打开手势：0 = 左键启动器内/右键浏览器，1 = 相反；-1 表示还没迁移，跟旧的 UiSwapWebClick 走
         New Setting("UiBrowserTranslate", True, OnChanged:=AddressOf ModWebExtension.OnBrowserTranslateSettingChanged), '内置网页是否启用浏览器翻译（沉浸式翻译扩展）并显示工具栏「译」按钮
+        New Setting("ToolsColorTextShadow", True), '彩色文字实时预览：是否显示 Minecraft 式文字阴影
+        New Setting("ToolsColorTextLightSurface", False), '彩色文字实时预览：是否切到浅色界面底检查文字可读性
         New Setting("UiUiScale", 100), '界面缩放百分比
         New Setting("UiGreetingNameMode", 0), '主页问候语显示的名字：0=当前实例账户 1=全局账户 2=自定义
         New Setting("UiGreetingNameCustom", ""), '主页问候语的自定义名字

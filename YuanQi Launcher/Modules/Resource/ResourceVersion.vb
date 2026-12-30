@@ -150,8 +150,7 @@ Public Class ResourceVersion
                 'Dependencies
                 If Data.ContainsKey("dependencies") Then
                     .RawDependencies = Data("dependencies").
-                            Where(Function(d) d("relationType").ToObject(Of Integer) = 3 AndAlso '种类为依赖
-                                              d("modId").ToObject(Of Integer) <> 306612 AndAlso d("modId").ToObject(Of Integer) <> 634179). '排除 Fabric API 和 Quilt API
+                            Where(Function(d) d("relationType").ToObject(Of Integer) = 3). '种类为依赖
                             Select(Function(d) d("modId").ToString).ToList
                 End If
                 'GameVersions
@@ -208,7 +207,6 @@ Public Class ResourceVersion
                 If Data.ContainsKey("dependencies") Then
                     .RawDependencies = Data("dependencies").
                             Where(Function(d) d("dependency_type") = "required" AndAlso '种类为依赖
-                                              d("project_id") <> "P7dR8mSH" AndAlso d("project_id") <> "qvIfYCYJ" AndAlso '排除 Fabric API 和 Quilt API
                                               d("project_id").ToString.Length > 0). '有时候真的会空……
                             Select(Function(d) d("project_id").ToString).ToList
                 End If

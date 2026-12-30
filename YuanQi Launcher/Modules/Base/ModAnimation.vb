@@ -1116,7 +1116,14 @@ Public Module ModAnimation
                                 If IsNothing(Ani.Obj.RenderTransform) OrElse TypeOf Ani.Obj.RenderTransform IsNot TranslateTransform Then Ani.Obj.RenderTransform = New TranslateTransform(0, 0)
                                 CType(Ani.Obj.RenderTransform, TranslateTransform).Y += Delta
                             Case AniTypeSub.Double
-                                Ani.Obj(0).SetValue(Ani.Obj(1), Ani.Obj(0).GetValue(Ani.Obj(1)) + Delta)
+                                Dim Target = Ani.Obj(0)
+                                Dim Prop As DependencyProperty = CType(Ani.Obj(1), DependencyProperty)
+                                Dim NewValue As Double = CDbl(Target.GetValue(Prop)) + Delta
+                                '宽高逐帧累加浮点误差可能落到 -1E-15 这种极小负数，直接 SetValue 会抛参数异常
+                                If Prop Is FrameworkElement.HeightProperty OrElse Prop Is FrameworkElement.WidthProperty Then
+                                    NewValue = Math.Max(NewValue, 0)
+                                End If
+                                Target.SetValue(Prop, NewValue)
                             Case AniTypeSub.DoubleParam
                                 CType(Ani.Obj, ParameterizedThreadStart)(Delta)
                             Case AniTypeSub.GridLengthWidth

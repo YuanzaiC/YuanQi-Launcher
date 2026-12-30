@@ -35,6 +35,11 @@ Public Module ModHiddenSetup
     ''' <summary>记录一次「点了作者头像」。凑够次数就要求输入密码。</summary>
     Public Sub RegisterAuthorClick()
         Try
+            '已经开启过隐藏入口就不再重复弹密码框，避免日常误触头像后被反复打断
+            If ModHiddenCredentials.HasAny Then
+                ClickCount = 0
+                Return
+            End If
             Dim Now As Long = GetTimeMs()
             If ClickCount > 0 AndAlso Now - LastClickTick > ClickGapMs Then ClickCount = 0
             LastClickTick = Now

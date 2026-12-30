@@ -183,7 +183,15 @@ Public Module McColorText
         For Each R In Parse(Text, DefaultColor)
             If String.IsNullOrEmpty(R.Text) Then Continue For
             Dim Fore As Color = If(ForLightSurface, ReadableOnLight(R.Color), R.Color)
-            If Darken Then Fore = DarkenColor(Fore, 0.25)
+            If Darken Then
+                ' 深色底沿用 Minecraft 的暗色阴影；浅色底正文本身已被压得很深，
+                ' 再压暗会趋近纯黑、和文字糊成一块，改为向浅色底混合成柔和的灰影。
+                If ForLightSurface Then
+                    Fore = BlendColor(Fore, Color.FromRgb(&HF6, &HF7, &HF9), 0.62)
+                Else
+                    Fore = DarkenColor(Fore, 0.25)
+                End If
+            End If
             Dim Run As New Run(R.Text) With {.Foreground = New SolidColorBrush(Fore)}
             If R.Bold Then Run.FontWeight = FontWeights.Bold
             If R.Italic Then Run.FontStyle = FontStyles.Italic
@@ -199,6 +207,15 @@ Public Module McColorText
     ''' <summary>把颜色按比例调暗（用于模拟 Minecraft 文字阴影）。</summary>
     Public Function DarkenColor(c As Color, factor As Double) As Color
         Return Color.FromRgb(CByte(c.R * factor), CByte(c.G * factor), CByte(c.B * factor))
+    End Function
+
+    ''' <summary>按比例把颜色向另一颜色混合（weight 为另一颜色所占比例）。</summary>
+    Public Function BlendColor(c As Color, other As Color, weight As Double) As Color
+        Dim W As Double = Math.Max(0, Math.Min(1, weight))
+        Dim K As Double = 1 - W
+        Return Color.FromRgb(CByte(c.R * K + other.R * W),
+                             CByte(c.G * K + other.G * W),
+                             CByte(c.B * K + other.B * W))
     End Function
 
     ''' <summary>单个通道的 sRGB → 线性值（WCAG 相对亮度算法）。</summary>
@@ -405,6 +422,17 @@ Public Module McColorText
             sb.Append(ObfCharset(Rnd.Next(ObfCharset.Length)))
         Next
         Return sb.ToString()
+    End Function
+
+    ''' <summary>按模板长度生成混淆段随机文本；保留换行、空格等空白字符，乱码滚动时不会破坏排版。</summary>
+    Public Function RandomObfText(template As String) As String
+        If String.IsNullOrEmpty(template) Then Return ""
+        Dim chars = template.ToCharArray()
+        For i As Integer = 0 To chars.Length - 1
+            If Char.IsWhiteSpace(chars(i)) Then Continue For
+            chars(i) = ObfCharset(Rnd.Next(ObfCharset.Length))
+        Next
+        Return New String(chars)
     End Function
 
     ''' <summary>把 Double 安全转换为 0~255 的 Byte（避免算术溢出）。</summary>

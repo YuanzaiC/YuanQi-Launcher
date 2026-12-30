@@ -5,7 +5,9 @@
     mc:Ignorable="d" x:Class="PageColorText"
     PanScroll="PanBack">
     <local:MyPageRight.Resources>
-        <!-- 分段切换按钮（场景 / 输出格式） -->
+        <!-- 开源像素字体（OFL）：模拟 Minecraft 的像素字形，覆盖英文与中文 -->
+        <FontFamily x:Key="McPreviewFont">pack://application:,,,/Resources/#Fusion Pixel 12px Prop zh-Hans</FontFamily>
+        <!-- 分段切换按钮（场景 / 输出格式）：选中底色由各自的滑块负责，切换时左右滑过去，按钮只负责文字 -->
         <Style x:Key="SegRadio" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{DynamicResource BrushText2}" />
             <Setter Property="FontSize" Value="12.5" />
@@ -19,10 +21,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BrushSurface}" />
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BrushBorder}" />
-                                <Setter TargetName="Bd" Property="BorderThickness" Value="1" />
-                                <Setter Property="Foreground" Value="{DynamicResource ColorBrush2}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ColorBrush3}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
                             <MultiTrigger>
@@ -30,7 +29,7 @@
                                     <Condition Property="IsChecked" Value="False" />
                                     <Condition Property="IsMouseOver" Value="True" />
                                 </MultiTrigger.Conditions>
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BrushHover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource BrushText1}" />
                             </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -324,57 +323,88 @@
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="实时预览" Style="{StaticResource CardTitle}" VerticalAlignment="Center" />
                                 <Border x:Name="PanSceneSeg" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Right" Background="{DynamicResource BrushSurface2}" CornerRadius="7" Padding="2"
                                         BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" VerticalAlignment="Center">
-                                    <StackPanel Orientation="Horizontal">
-                                        <RadioButton x:Name="RSceneChat" Content="聊天" GroupName="SceneSeg" IsChecked="True" Style="{StaticResource SegRadio}" />
-                                        <RadioButton x:Name="RSceneMotd" Content="MotD" GroupName="SceneSeg" Style="{StaticResource SegRadio}" Margin="2,0" />
-                                        <RadioButton x:Name="RSceneTitle" Content="标题" GroupName="SceneSeg" Style="{StaticResource SegRadio}" />
-                                    </StackPanel>
+                                    <Grid x:Name="PanSceneRail">
+                                        <Border x:Name="PanSceneSlider" HorizontalAlignment="Left" CornerRadius="5" SnapsToDevicePixels="True"
+                                                Background="{DynamicResource BrushSurface}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                                                IsHitTestVisible="False" Width="52">
+                                            <Border.RenderTransform>
+                                                <TranslateTransform X="0" />
+                                            </Border.RenderTransform>
+                                        </Border>
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton x:Name="RSceneChat" Content="聊天" GroupName="SceneSeg" IsChecked="True" Style="{StaticResource SegRadio}" />
+                                            <RadioButton x:Name="RSceneMotd" Content="MotD" GroupName="SceneSeg" Style="{StaticResource SegRadio}" Margin="2,0" />
+                                            <RadioButton x:Name="RSceneTitle" Content="标题" GroupName="SceneSeg" Style="{StaticResource SegRadio}" />
+                                        </StackPanel>
+                                    </Grid>
                                 </Border>
                             </Grid>
 
+                            <!-- 场景容器：左右翻页时由外层裁切，快照叠层与场景同尺寸 -->
+                            <Grid x:Name="PanSceneClip" Height="168" ClipToBounds="True" TextOptions.TextFormattingMode="Display" SizeChanged="PanSceneClip_SizeChanged">
                             <!-- 聊天场景 -->
                             <Grid x:Name="PanSceneChat">
-                                <Border Background="#F0101013" CornerRadius="8" Padding="14,10" MinHeight="128">
+                                <Border x:Name="PanChatBg" CornerRadius="10" Height="168" BorderThickness="1" ClipToBounds="True">
                                     <Grid>
-                                        <TextBlock x:Name="LabChatShadow" TextWrapping="Wrap" FontSize="14" LineHeight="25" TextTrimming="None">
-                                            <TextBlock.RenderTransform>
-                                                <TranslateTransform X="2" Y="2" />
-                                            </TextBlock.RenderTransform>
-                                        </TextBlock>
-                                        <TextBlock x:Name="LabChatPreview" TextWrapping="Wrap" FontSize="14" LineHeight="25" />
-                                        <TextBlock x:Name="LabChatEmpty" Text="输入文字开始生成…" Foreground="#88FFFFFF" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                        <ScrollViewer x:Name="PanChatScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                      Padding="14,10">
+                                            <Grid>
+                                                <TextBlock x:Name="LabChatShadow" FontFamily="{StaticResource McPreviewFont}" TextWrapping="Wrap" FontSize="24" LineHeight="36" TextTrimming="None" TextOptions.TextFormattingMode="Display">
+                                                    <TextBlock.RenderTransform>
+                                                        <TranslateTransform X="2" Y="2" />
+                                                    </TextBlock.RenderTransform>
+                                                </TextBlock>
+                                                <TextBlock x:Name="LabChatPreview" FontFamily="{StaticResource McPreviewFont}" TextWrapping="Wrap" FontSize="24" LineHeight="36" TextOptions.TextFormattingMode="Display" />
+                                            </Grid>
+                                        </ScrollViewer>
+                                        <TextBlock x:Name="LabChatEmpty" FontFamily="{StaticResource McPreviewFont}" Text="输入文字开始生成…" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
                                     </Grid>
                                 </Border>
                             </Grid>
 
                             <!-- MotD 场景 -->
                             <Grid x:Name="PanSceneMotd" Visibility="Collapsed">
-                                <Border Background="#F01C1C21" BorderBrush="#44FFFFFF" BorderThickness="1" CornerRadius="8" Padding="14,12" MinHeight="128">
-                                    <Grid>
+                                <Border x:Name="PanMotdBg" CornerRadius="10" BorderThickness="1" Height="168" ClipToBounds="True">
+                                    <Grid Margin="16,14">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <Border Width="52" Height="52" CornerRadius="5" BorderBrush="#55FFFFFF" BorderThickness="1" VerticalAlignment="Center">
+                                        <Border Width="64" Height="64" CornerRadius="8" BorderThickness="1" BorderBrush="#40FFFFFF" VerticalAlignment="Center" ClipToBounds="True">
                                             <Border.Background>
-                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                    <GradientStop Color="#6CBB48" Offset="0.58" />
-                                                    <GradientStop Color="#7A5230" Offset="0.58" />
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                    <GradientStop Color="#FF2B3037" Offset="0" />
+                                                    <GradientStop Color="#FF171A1F" Offset="1" />
                                                 </LinearGradientBrush>
                                             </Border.Background>
-                                            <TextBlock Text="缘" Foreground="White" FontWeight="Bold" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Image Source="pack://application:,,,/images/Blocks/Grass.png" Margin="4" Stretch="Uniform"
+                                                   RenderOptions.BitmapScalingMode="NearestNeighbor" />
                                         </Border>
-                                        <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
-                                            <Grid>
-                                                <TextBlock x:Name="LabMotdShadow" TextWrapping="Wrap" FontSize="13" LineHeight="21" MaxHeight="42" TextTrimming="CharacterEllipsis">
+                                        <StackPanel Grid.Column="1" Margin="15,0,0,0" VerticalAlignment="Center">
+                                            <Grid MinHeight="36">
+                                                <TextBlock x:Name="LabMotdShadow" FontFamily="{StaticResource McPreviewFont}" TextWrapping="Wrap" FontSize="24" LineHeight="36" MaxHeight="72" TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display">
                                                     <TextBlock.RenderTransform>
-                                                        <TranslateTransform X="1.5" Y="1.5" />
+                                                        <TranslateTransform X="2" Y="2" />
                                                     </TextBlock.RenderTransform>
                                                 </TextBlock>
-                                                <TextBlock x:Name="LabMotdPreview" TextWrapping="Wrap" FontSize="13" LineHeight="21" MaxHeight="42" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="LabMotdEmpty" Text="服务器 MotD 预览" Foreground="#66FFFFFF" FontSize="13" Visibility="Collapsed" />
+                                                <TextBlock x:Name="LabMotdPreview" FontFamily="{StaticResource McPreviewFont}" TextWrapping="Wrap" FontSize="24" LineHeight="36" MaxHeight="72" TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                                                <TextBlock x:Name="LabMotdEmpty" FontFamily="{StaticResource McPreviewFont}" Text="服务器 MotD 预览" FontSize="24" VerticalAlignment="Center" Visibility="Collapsed" />
                                             </Grid>
-                                            <TextBlock Text="缘启 Server · 0 / 20 在线" FontSize="12" Foreground="#FF9A9AA0" Margin="0,7,0,0" />
+                                            <Grid Margin="0,7,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="LabMotdStat" Grid.Column="0" Text="缘启 Server · 0 / 20 在线" FontSize="12" VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Height="13" Margin="10,0,0,0">
+                                                    <Border Width="3" Height="4" CornerRadius="1" Background="#65D96F" VerticalAlignment="Bottom" Margin="1,0" />
+                                                    <Border Width="3" Height="6" CornerRadius="1" Background="#65D96F" VerticalAlignment="Bottom" Margin="1,0" />
+                                                    <Border Width="3" Height="8" CornerRadius="1" Background="#65D96F" VerticalAlignment="Bottom" Margin="1,0" />
+                                                    <Border Width="3" Height="10" CornerRadius="1" Background="#65D96F" VerticalAlignment="Bottom" Margin="1,0" />
+                                                    <Border Width="3" Height="13" CornerRadius="1" Background="#8A8A90" VerticalAlignment="Bottom" Margin="1,0" />
+                                                </StackPanel>
+                                            </Grid>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -382,22 +412,70 @@
 
                             <!-- 标题场景 -->
                             <Grid x:Name="PanSceneTitle" Visibility="Collapsed">
-                                <Border Background="#F0101013" CornerRadius="8" MinHeight="128">
-                                    <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,0">
-                                        <TextBlock x:Name="LabTitleShadow" FontSize="27" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="100">
-                                            <TextBlock.RenderTransform>
-                                                <TranslateTransform X="2.5" Y="2.5" />
-                                            </TextBlock.RenderTransform>
-                                        </TextBlock>
-                                        <TextBlock x:Name="LabTitlePreview" FontSize="27" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="100" />
-                                        <TextBlock x:Name="LabTitleEmpty" Text="标题预览" Foreground="#88FFFFFF" FontSize="16" Visibility="Collapsed" />
+                                <Border x:Name="PanTitleBg" CornerRadius="10" Height="168" BorderThickness="1" ClipToBounds="True">
+                                    <Grid>
+                                        <Border x:Name="PanTitleSky" />
+                                        <Ellipse x:Name="PanTitleGlow" Width="190" Height="190" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-105,-45,0" IsHitTestVisible="False">
+                                            <Ellipse.Fill>
+                                                <RadialGradientBrush>
+                                                    <GradientStop Color="#66FFE6A0" Offset="0" />
+                                                    <GradientStop Color="#00FFE6A0" Offset="1" />
+                                                </RadialGradientBrush>
+                                            </Ellipse.Fill>
+                                        </Ellipse>
+                                        <Border x:Name="PanTitleSun" Width="26" Height="26" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,24,44,0" CornerRadius="2" />
+                                        <Canvas x:Name="PanTitleClouds" HorizontalAlignment="Left" VerticalAlignment="Top" Width="520" Height="80" IsHitTestVisible="False">
+                                            <Rectangle Canvas.Left="58" Canvas.Top="34" Width="52" Height="8" RadiusX="1" RadiusY="1" Fill="#FFFFFFFF" />
+                                            <Rectangle Canvas.Left="70" Canvas.Top="26" Width="30" Height="8" RadiusX="1" RadiusY="1" Fill="#FFFFFFFF" />
+                                            <Rectangle Canvas.Left="322" Canvas.Top="46" Width="62" Height="8" RadiusX="1" RadiusY="1" Fill="#FFFFFFFF" />
+                                            <Rectangle Canvas.Left="336" Canvas.Top="38" Width="34" Height="8" RadiusX="1" RadiusY="1" Fill="#FFFFFFFF" />
+                                        </Canvas>
+                                        <Canvas x:Name="PanTitleStars" HorizontalAlignment="Left" VerticalAlignment="Top" Width="520" Height="80" IsHitTestVisible="False">
+                                            <Rectangle Canvas.Left="36" Canvas.Top="54" Width="2" Height="2" Fill="#FFFFFFFF" />
+                                            <Rectangle Canvas.Left="118" Canvas.Top="18" Width="2" Height="2" Fill="#FFFFFFFF" />
+                                            <Rectangle Canvas.Left="210" Canvas.Top="38" Width="3" Height="3" Fill="#FFFFFFFF" />
+                                            <Rectangle Canvas.Left="284" Canvas.Top="14" Width="2" Height="2" Fill="#FFFFFFFF" />
+                                            <Rectangle Canvas.Left="368" Canvas.Top="30" Width="2" Height="2" Fill="#FFFFFFFF" />
+                                            <Rectangle Canvas.Left="404" Canvas.Top="16" Width="3" Height="3" Fill="#FFFFFFFF" />
+                                        </Canvas>
+                                        <Viewbox VerticalAlignment="Bottom" Height="62" Stretch="Fill" IsHitTestVisible="False">
+                                            <Canvas Width="520" Height="62">
+                                                <Path x:Name="PanTitleHillFar" Data="M0,62 L0,46 L32,46 L32,40 L64,40 L64,32 L96,32 L96,24 L136,24 L136,18 L176,18 L176,26 L216,26 L216,36 L264,36 L264,30 L312,30 L312,20 L352,20 L352,14 L400,14 L400,22 L448,22 L448,34 L488,34 L488,42 L520,42 L520,62 Z" />
+                                                <Path x:Name="PanTitleHillNear" Data="M0,62 L0,56 L40,56 L40,50 L88,50 L88,44 L128,44 L128,48 L176,48 L176,54 L224,54 L224,46 L280,46 L280,40 L336,40 L336,46 L392,46 L392,52 L440,52 L440,46 L480,46 L480,54 L520,54 L520,62 Z" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <Border x:Name="PanTitleOverlay" />
+                                        <Grid HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="24,14">
+                                            <TextBlock x:Name="LabTitleShadow" FontFamily="{StaticResource McPreviewFont}" FontSize="48" LineHeight="60" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="132" TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display">
+                                                <TextBlock.RenderTransform>
+                                                    <TranslateTransform X="4" Y="4" />
+                                                </TextBlock.RenderTransform>
+                                            </TextBlock>
+                                            <TextBlock x:Name="LabTitlePreview" FontFamily="{StaticResource McPreviewFont}" FontSize="48" LineHeight="60" TextAlignment="Center" TextWrapping="Wrap" MaxHeight="132" TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                                            <TextBlock x:Name="LabTitleEmpty" FontFamily="{StaticResource McPreviewFont}" Text="标题预览" FontSize="36" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                        </Grid>
                                     </Grid>
                                 </Border>
                             </Grid>
 
+                            <!-- 翻页快照与滑动内容都放在这个 Canvas 上，不参与布局 -->
+                            <Canvas x:Name="PanSceneSnapLayer" IsHitTestVisible="False" ClipToBounds="True" />
+                            </Grid>
+
                             <Grid Margin="0,10,0,0">
-                                <Button x:Name="BtnInsertExample" Style="{StaticResource BtnGhost}" Height="28" Padding="10,0" HorizontalAlignment="Left" Content="插入示例" />
-                                <TextBlock Text="深色底模拟游戏内聊天；§k 混淆段将动态乱码滚动" Style="{StaticResource MutedText}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="BtnInsertExample" Style="{StaticResource BtnGhost}" Height="28" Padding="10,0" Content="插入示例" />
+                                    <Button x:Name="BtnPreviewShadow" Style="{StaticResource BtnGhost}" Height="28" Padding="10,0" Margin="7,0,0,0"
+                                            Content="阴影：开" ToolTip="切换 Minecraft 式文字阴影预览" />
+                                    <Button x:Name="BtnPreviewBg" Style="{StaticResource BtnGhost}" Height="28" Padding="10,0" Margin="6,0,0,0"
+                                            Content="底色：深" ToolTip="切换深色游戏底与浅色界面底，检查文字在不同背景上的可读性" />
+                                </StackPanel>
+                                <TextBlock x:Name="LabPreviewHint" Grid.Row="1" Margin="0,8,0,0" TextWrapping="Wrap"
+                                           Text="深色底模拟游戏内聊天；§k 混淆段将动态乱码滚动" Style="{StaticResource MutedText}" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -417,12 +495,21 @@
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="输出格式" Style="{StaticResource CardTitle}" VerticalAlignment="Center" />
                                 <Border x:Name="PanFormatSeg" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Right" Background="{DynamicResource BrushSurface2}" CornerRadius="7" Padding="2"
                                         BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" VerticalAlignment="Center">
-                                    <StackPanel Orientation="Horizontal">
-                                        <RadioButton x:Name="RFmtSection" Content="§ 码" GroupName="FormatSeg" IsChecked="True" Style="{StaticResource SegRadio}" />
-                                        <RadioButton x:Name="RFmtAmp" Content="&amp; 码" GroupName="FormatSeg" Style="{StaticResource SegRadio}" Margin="2,0" />
-                                        <RadioButton x:Name="RFmtJson" Content="JSON" GroupName="FormatSeg" Style="{StaticResource SegRadio}" Margin="0,0,2,0" />
-                                        <RadioButton x:Name="RFmtMini" Content="MiniMessage" GroupName="FormatSeg" Style="{StaticResource SegRadio}" />
-                                    </StackPanel>
+                                    <Grid x:Name="PanFormatRail">
+                                        <Border x:Name="PanFormatSlider" HorizontalAlignment="Left" CornerRadius="5" SnapsToDevicePixels="True"
+                                                Background="{DynamicResource BrushSurface}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1"
+                                                IsHitTestVisible="False" Width="48">
+                                            <Border.RenderTransform>
+                                                <TranslateTransform X="0" />
+                                            </Border.RenderTransform>
+                                        </Border>
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton x:Name="RFmtSection" Content="§ 码" GroupName="FormatSeg" IsChecked="True" Style="{StaticResource SegRadio}" />
+                                            <RadioButton x:Name="RFmtAmp" Content="&amp; 码" GroupName="FormatSeg" Style="{StaticResource SegRadio}" Margin="2,0" />
+                                            <RadioButton x:Name="RFmtJson" Content="JSON" GroupName="FormatSeg" Style="{StaticResource SegRadio}" Margin="0,0,2,0" />
+                                            <RadioButton x:Name="RFmtMini" Content="MiniMessage" GroupName="FormatSeg" Style="{StaticResource SegRadio}" />
+                                        </StackPanel>
+                                    </Grid>
                                 </Border>
                             </Grid>
                             <TextBox x:Name="TextColorOutput" Height="84" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"

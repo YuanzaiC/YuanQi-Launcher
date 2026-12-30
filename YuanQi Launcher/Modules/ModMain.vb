@@ -634,6 +634,7 @@ Public FrmDownloadMap As PageDownloadMap
     Public FrmCommandQuery As PageCommandQuery
     Public FrmBrewingGuide As PageBrewingGuide
 Public FrmOtherDownload As PageOtherDownload
+    Public FrmModTranslate As PageModTranslate
     Public FrmToolsLeft As PageToolsLeft
 
     '登录页面声明

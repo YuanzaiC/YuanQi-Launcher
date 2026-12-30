@@ -98,6 +98,18 @@ Public Module ModSkinApi
         End Try
     End Function
 
+    ''' <summary>把档案 JSON 里的角色名解析出来；解析不到返回空串。</summary>
+    Public Function GetProfileName(ProfileJson As String) As String
+        Try
+            If String.IsNullOrWhiteSpace(ProfileJson) Then Return ""
+            Dim Root As JObject = ProfileJson.DeserializeJson()
+            If Root Is Nothing Then Return ""
+            Return If(Root("name")?.ToString, "").Trim
+        Catch ex As Exception
+            Return ""
+        End Try
+    End Function
+
     ''' <summary>把档案 JSON 里的披风列表解析出来（按接口返回顺序）。</summary>
     Public Function ParseCapes(ProfileJson As String) As List(Of CapeInfo)
         Dim Result As New List(Of CapeInfo)

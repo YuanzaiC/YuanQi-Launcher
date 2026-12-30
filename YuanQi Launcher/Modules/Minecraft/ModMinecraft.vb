@@ -1621,6 +1621,17 @@ OnLoaded:
     End Function
 
     Private ReadOnly McSkinDownloadLock As New Object
+    ''' <summary>只看本地是否已经有这张皮肤，不发起下载；有则返回缓存文件路径，否则返回空串。</summary>
+    Public Function McSkinGetCachedFile(Address As String) As String
+        Try
+            If String.IsNullOrWhiteSpace(Address) Then Return ""
+            Dim FileAddress As String = PathCache & "Skin\" & Address.GetStableHashCode() & ".png"
+            If FileUtils.Exists(FileAddress) Then Return FileAddress
+        Catch ex As Exception
+        End Try
+        Return ""
+    End Function
+
     ''' <summary>
     ''' 从 Url 下载皮肤，可能会使用缓存。返回本地文件路径，失败将抛出异常。
     ''' </summary>
