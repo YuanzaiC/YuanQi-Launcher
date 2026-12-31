@@ -31,7 +31,7 @@ Public Class FormMain
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "已经开启过隐藏入口后，再连续点击作者头像不再弹出密码输入框"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "加入房间时邀请码有误不再弹出消息，改为输入行抖动、描边变红并在输入框下方直接显示错误原因"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "下载 Mod 时前置检查更可靠：Fabric API 等常见前置也会检查，已装前置识别更准，按当前游戏版本与加载器挑前置，检查移入后台不卡界面"))
-                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "工具箱「模组翻译」页面改版：左侧模组列表与等待队列，支持搜索筛选、展开词条明细，「翻译全部」把剩余模组排入队列，逐项停止或移出队列、顶部「停止全部」一次停止所有任务；右侧「资源包管理」查看覆盖率并逐个开关控制哪些模组的译文保留在资源包内；底部实时日志默认收起，可展开、复制、清空；设置 - 工具仍可选微软或 AI 翻译并开关联网 CFPA 匹配"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "工具箱「模组翻译」页面改版：左侧模组列表与等待队列，支持搜索筛选、展开词条明细，「翻译全部」把剩余模组排入队列，逐项停止或移出队列、顶部「停止全部」一次停止所有任务；右侧「资源包管理」查看覆盖率并逐个开关控制哪些模组的译文保留在资源包内；底部实时日志默认收起，可展开、复制、清空；设置 - 工具仍可选微软或 AI 翻译并开关联网 CFPA 匹配；大型整合包下扫描和列表浏览也更流畅"))
             End If
             If LastVersion < 432 Then 'Release 2.16.3.2
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "彩色文字实时预览更接近游戏内效果：聊天与 MotD 使用场景化底色，标题铺上草方块纹理背景，并新增阴影开关与深/浅底色切换"))
@@ -265,7 +265,7 @@ Public Class FormMain
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "已开启隐藏入口后再次连点作者头像不再弹密码框"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "加入房间邀请码有误时改为抖动、描边变红并就地显示原因，不再弹消息"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "下载 Mod 前置检查更稳：常见前置与已装识别更准，按当前实例挑版本，检查放后台不卡界面"))
-                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "工具箱「模组翻译」页面改版：左侧模组列表与等待队列，支持搜索筛选与展开词条明细，「翻译全部」自动排队，可逐项停止或移出队列、顶部「停止全部」一次停止；右侧管理资源包内容，可逐个开关模组译文并实时更新覆盖率；底部实时日志默认收起可展开、复制与清空"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "工具箱「模组翻译」页面改版：左侧模组列表与等待队列，支持搜索筛选与展开词条明细，「翻译全部」自动排队，可逐项停止或移出队列、顶部「停止全部」一次停止；右侧管理资源包内容，可逐个开关模组译文并实时更新覆盖率；底部实时日志默认收起可展开、复制与清空；大型整合包下扫描和列表操作更流畅"))
             End If
             If LastVersion < 433 Then 'Snapshot 2.16.3.2
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "彩色文字实时预览更贴近游戏内效果：聊天与 MotD 场景化底色、标题草方块纹理背景，新增阴影开关与深浅底色切换"))

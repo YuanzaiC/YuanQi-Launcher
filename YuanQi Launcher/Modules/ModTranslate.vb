@@ -120,6 +120,21 @@ Public Module ModTranslate
     Private ReadOnly _LogLock As New Object()
     Private _LogHistory As New List(Of ModTranslateLogEntry)
 
+    Private Class RawInspectEntry
+        Public Length As Long
+        Public WriteTicks As Long
+        Public Info As ModTranslateFileInfo
+    End Class
+    Private Class PackLanguageIndexSnapshot
+        Public Key As String = ""
+        Public Index As Dictionary(Of String, Dictionary(Of String, String))
+    End Class
+    Private ReadOnly _InspectCacheLock As New Object()
+    Private ReadOnly _InspectCache As New Dictionary(Of String, RawInspectEntry)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _PackLanguageIndexLock As New Object()
+    Private _PackLanguageIndexSnapshot As PackLanguageIndexSnapshot
+    Private _PackLanguageIndexVersion As Long
+
     Private Class PackExclusionState
         Public Excluded As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         Public Entries As New Dictionary(Of String, Byte())(StringComparer.OrdinalIgnoreCase)
@@ -448,8 +463,50 @@ Public Module ModTranslate
     End Function
 
     ''' <summary>读取已生成的统一资源包里的中文词条，供列表判断“是否已完成”。
-    ''' 被临时移出资源包的模组，其译文保存在 PackState 备份里，这里一并算作可用译文，避免主列表又变回“待翻译”。</summary>
+    ''' 被临时移出资源包的模组，其译文保存在 PackState 备份里，这里一并算作可用译文，避免主列表又变回“待翻译”。
+    ''' 画面上每次刷新都会调用这里，资源包没变化时直接复用上次解析结果，避免大型整合包反复解压。</summary>
     Public Function LoadPackLanguageIndex(PackPath As String) As Dictionary(Of String, Dictionary(Of String, String))
+        Dim Key As String = BuildPackLanguageIndexKey(PackPath)
+        SyncLock _PackLanguageIndexLock
+            If _PackLanguageIndexSnapshot IsNot Nothing AndAlso _PackLanguageIndexSnapshot.Key = Key Then
+                Return _PackLanguageIndexSnapshot.Index
+            End If
+        End SyncLock
+
+        Dim Index = LoadPackLanguageIndexCore(PackPath)
+        SyncLock _PackLanguageIndexLock
+            _PackLanguageIndexSnapshot = New PackLanguageIndexSnapshot With {.Key = Key, .Index = Index}
+        End SyncLock
+        Return Index
+    End Function
+
+    Private Function BuildPackLanguageIndexKey(PackPath As String) As String
+        Dim Ver As Long
+        SyncLock _PackLanguageIndexLock
+            Ver = _PackLanguageIndexVersion
+        End SyncLock
+        If String.IsNullOrWhiteSpace(PackPath) Then Return "v" & Ver.ToString()
+        Dim PackStamp = "-"
+        Try
+            If IO.File.Exists(PackPath) Then
+                Dim Fi As New IO.FileInfo(PackPath)
+                PackStamp = Fi.Length.ToString() & ":" & Fi.LastWriteTimeUtc.Ticks.ToString()
+            End If
+        Catch
+        End Try
+        Dim StateStamp = "-"
+        Try
+            Dim P = GetPackStateFilePath(PackPath)
+            If IO.File.Exists(P) Then
+                Dim Fi As New IO.FileInfo(P)
+                StateStamp = Fi.Length.ToString() & ":" & Fi.LastWriteTimeUtc.Ticks.ToString()
+            End If
+        Catch
+        End Try
+        Return "v" & Ver.ToString() & "|" & PackPath.ToLowerInvariant() & "|" & PackStamp & "|" & StateStamp
+    End Function
+
+    Private Function LoadPackLanguageIndexCore(PackPath As String) As Dictionary(Of String, Dictionary(Of String, String))
         Dim Index As New Dictionary(Of String, Dictionary(Of String, String))(StringComparer.OrdinalIgnoreCase)
         Try
             If String.IsNullOrWhiteSpace(PackPath) Then Return Index
@@ -500,18 +557,60 @@ Public Module ModTranslate
     End Sub
 
     Public Function InspectModFile(FilePath As String, Optional PackIndex As Dictionary(Of String, Dictionary(Of String, String)) = Nothing) As ModTranslateFileInfo
+        Dim Raw = InspectModFileRaw(FilePath)
         Dim Info As New ModTranslateFileInfo With {
-            .FilePath = FilePath,
-            .FileName = IO.Path.GetFileName(FilePath),
-            .DisplayName = IO.Path.GetFileNameWithoutExtension(FilePath)
+            .FilePath = Raw.FilePath,
+            .FileName = Raw.FileName,
+            .DisplayName = Raw.DisplayName,
+            .HasEnglishFile = Raw.HasEnglishFile,
+            .TotalKeys = Raw.TotalKeys,
+            .OwnCoveredKeys = Raw.OwnCoveredKeys,
+            .Namespaces = Raw.Namespaces,
+            .ErrorText = Raw.ErrorText
+        }
+        If Info.ErrorText = "" Then ApplyPackIndex(Info, PackIndex)
+        Return Info
+    End Function
+
+    ''' <summary>读取模组 jar 自身的信息（语言文件、自带中文、显示名），并按文件长度与修改时间缓存。
+    ''' 资源包变化时只需要重新套用资源包索引，不必再把上百个 jar 重新解压一遍。</summary>
+    Private Function InspectModFileRaw(FilePath As String) As ModTranslateFileInfo
+        Dim FullPath As String = FilePath
+        Try
+            FullPath = IO.Path.GetFullPath(FilePath)
+        Catch
+        End Try
+        Dim Length As Long = -1
+        Dim WriteTicks As Long = 0
+        Try
+            Dim Fi As New IO.FileInfo(FullPath)
+            If Fi.Exists Then
+                Length = Fi.Length
+                WriteTicks = Fi.LastWriteTimeUtc.Ticks
+            End If
+        Catch
+        End Try
+        If Length >= 0 Then
+            SyncLock _InspectCacheLock
+                Dim Cached As RawInspectEntry = Nothing
+                If _InspectCache.TryGetValue(FullPath, Cached) AndAlso Cached.Length = Length AndAlso Cached.WriteTicks = WriteTicks Then
+                    Return Cached.Info
+                End If
+            End SyncLock
+        End If
+
+        Dim Info As New ModTranslateFileInfo With {
+            .FilePath = FullPath,
+            .FileName = IO.Path.GetFileName(FullPath),
+            .DisplayName = IO.Path.GetFileNameWithoutExtension(FullPath)
         }
         Try
-            Using Zip As ZipArchive = ZipFile.OpenRead(FilePath)
+            Using Zip As ZipArchive = ZipFile.OpenRead(FullPath)
                 Dim LangTexts As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
                 Dim MetaTexts As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
                 CollectJarTexts(Zip, LangTexts, MetaTexts, 0)
 
-                Info.DisplayName = ParseDisplayName(MetaTexts, FilePath)
+                Info.DisplayName = ParseDisplayName(MetaTexts, FullPath)
 
                 Dim EnglishMap As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
                 For Each Pair In LangTexts
@@ -559,27 +658,59 @@ Public Module ModTranslate
                 Next
 
                 For Each NsInfo In Info.Namespaces
-                    Dim PackZh As Dictionary(Of String, String) = Nothing
-                    If PackIndex IsNot Nothing Then PackIndex.TryGetValue(NsInfo.NsName, PackZh)
                     For Each Kv In NsInfo.English
-                        If PackZh IsNot Nothing AndAlso HasText(PackZh, Kv.Key) Then Info.PackEntryKeys += 1
                         If Not NeedsTranslation(Kv.Value) Then Continue For
                         Info.TotalKeys += 1
-                        If HasText(NsInfo.Existing, Kv.Key) Then
-                            Info.OwnCoveredKeys += 1
-                            Info.PackCoveredKeys += 1
-                        ElseIf PackZh IsNot Nothing AndAlso HasText(PackZh, Kv.Key) Then
-                            Info.PackOnlyKeys += 1
-                            Info.PackCoveredKeys += 1
-                        End If
+                        If HasText(NsInfo.Existing, Kv.Key) Then Info.OwnCoveredKeys += 1
                     Next
                 Next
-                Info.PendingKeys = Math.Max(0, Info.TotalKeys - Info.PackCoveredKeys)
             End Using
         Catch ex As Exception
             Info.ErrorText = ex.Message
         End Try
+
+        If Info.ErrorText = "" AndAlso Length >= 0 Then
+            SyncLock _InspectCacheLock
+                If _InspectCache.Count > 800 Then _InspectCache.Clear()
+                _InspectCache(FullPath) = New RawInspectEntry With {.Length = Length, .WriteTicks = WriteTicks, .Info = Info}
+            End SyncLock
+        End If
         Return Info
+    End Function
+
+    ''' <summary>把当前资源包里的译文覆盖情况套用到模组信息上。</summary>
+    Private Sub ApplyPackIndex(Info As ModTranslateFileInfo, PackIndex As Dictionary(Of String, Dictionary(Of String, String)))
+        Dim PackEntry As Integer = 0
+        Dim PackOnly As Integer = 0
+        For Each NsInfo In Info.Namespaces
+            Dim PackZh As Dictionary(Of String, String) = Nothing
+            If PackIndex IsNot Nothing Then PackIndex.TryGetValue(NsInfo.NsName, PackZh)
+            For Each Kv In NsInfo.English
+                Dim InPack = PackZh IsNot Nothing AndAlso HasText(PackZh, Kv.Key)
+                If InPack Then PackEntry += 1
+                If Not NeedsTranslation(Kv.Value) Then Continue For
+                If Not HasText(NsInfo.Existing, Kv.Key) AndAlso InPack Then PackOnly += 1
+            Next
+        Next
+        Info.PackEntryKeys = PackEntry
+        Info.PackOnlyKeys = PackOnly
+        Info.PackCoveredKeys = Info.OwnCoveredKeys + PackOnly
+        Info.PendingKeys = Math.Max(0, Info.TotalKeys - Info.PackCoveredKeys)
+    End Sub
+
+    ''' <summary>判断条目路径的文件名部分是否正好等于指定文件名（不区分大小写）。</summary>
+    Private Function EntryFileNameIs(NormPath As String, FileName As String) As Boolean
+        If NormPath.Length < FileName.Length Then Return False
+        If Not NormPath.EndsWith(FileName, StringComparison.OrdinalIgnoreCase) Then Return False
+        Dim Pos = NormPath.Length - FileName.Length
+        Return Pos = 0 OrElse NormPath(Pos - 1) = "/"c
+    End Function
+
+    Private Function IsInspectLangFile(FileName As String) As Boolean
+        Return FileName.Equals("en_us.json", StringComparison.OrdinalIgnoreCase) OrElse
+               FileName.Equals("en_us.lang", StringComparison.OrdinalIgnoreCase) OrElse
+               FileName.Equals("zh_cn.json", StringComparison.OrdinalIgnoreCase) OrElse
+               FileName.Equals("zh_cn.lang", StringComparison.OrdinalIgnoreCase)
     End Function
 
     ''' <summary>
@@ -589,24 +720,33 @@ Public Module ModTranslate
     Private Sub CollectJarTexts(Zip As ZipArchive, LangTexts As Dictionary(Of String, String),
                                 MetaTexts As Dictionary(Of String, String), Depth As Integer)
         For Each Entry In Zip.Entries
-            Dim Name = Entry.FullName.Replace("\"c, "/"c)
-            If Name.EndsWith("/") Then Continue For
+            Dim RawName = Entry.FullName
+            If RawName.Length = 0 OrElse RawName.EndsWith("/"c) Then Continue For
+            Dim Name = If(RawName.IndexOf("\"c) >= 0, RawName.Replace("\"c, "/"c), RawName)
 
-            Dim Parts = Name.Split("/"c)
-            If Parts.Length = 4 AndAlso Parts(0).Equals("assets", StringComparison.OrdinalIgnoreCase) AndAlso
-               Parts(2).Equals("lang", StringComparison.OrdinalIgnoreCase) Then
-                Dim FileLower = Parts(3).ToLowerInvariant()
-                If FileLower = "en_us.json" OrElse FileLower = "en_us.lang" OrElse
-                   FileLower = "zh_cn.json" OrElse FileLower = "zh_cn.lang" Then
+            '只有 assets/.../lang/... 才可能是语言文件，避免对每个 class 条目都 Split 分配数组
+            If Name.StartsWith("assets/", StringComparison.OrdinalIgnoreCase) Then
+                Dim Parts = Name.Split("/"c)
+                If Parts.Length = 4 AndAlso Parts(2).Equals("lang", StringComparison.OrdinalIgnoreCase) AndAlso IsInspectLangFile(Parts(3)) Then
                     If Not LangTexts.ContainsKey(Name) Then LangTexts(Name) = ReadZipText(Entry)
                     Continue For
                 End If
             End If
 
-            Dim FileNameLower = IO.Path.GetFileName(Name).ToLowerInvariant()
-            If FileNameLower = "fabric.mod.json" OrElse FileNameLower = "quilt.mod.json" OrElse
-               FileNameLower = "neoforge.mods.toml" OrElse FileNameLower = "mods.toml" Then
-                If Not MetaTexts.ContainsKey(FileNameLower) Then MetaTexts(FileNameLower) = ReadZipText(Entry)
+            If EntryFileNameIs(Name, "fabric.mod.json") Then
+                If Not MetaTexts.ContainsKey("fabric.mod.json") Then MetaTexts("fabric.mod.json") = ReadZipText(Entry)
+                Continue For
+            End If
+            If EntryFileNameIs(Name, "quilt.mod.json") Then
+                If Not MetaTexts.ContainsKey("quilt.mod.json") Then MetaTexts("quilt.mod.json") = ReadZipText(Entry)
+                Continue For
+            End If
+            If EntryFileNameIs(Name, "neoforge.mods.toml") Then
+                If Not MetaTexts.ContainsKey("neoforge.mods.toml") Then MetaTexts("neoforge.mods.toml") = ReadZipText(Entry)
+                Continue For
+            End If
+            If EntryFileNameIs(Name, "mods.toml") Then
+                If Not MetaTexts.ContainsKey("mods.toml") Then MetaTexts("mods.toml") = ReadZipText(Entry)
                 Continue For
             End If
 
@@ -1885,6 +2025,7 @@ Public Module ModTranslate
             Else
                 IO.File.Move(TempPath, PackPath)
             End If
+            InvalidatePackLanguageIndex()
         Catch
             Try
                 If IO.File.Exists(TempPath) Then IO.File.Delete(TempPath)
@@ -1965,6 +2106,7 @@ Public Module ModTranslate
                     End Using
                 End Using
                 IO.File.Replace(TempPath, PackPath, Nothing)
+                InvalidatePackLanguageIndex()
             Catch
                 Try
                     If IO.File.Exists(TempPath) Then IO.File.Delete(TempPath)
@@ -2035,6 +2177,7 @@ Public Module ModTranslate
             Dim P = GetPackStateFilePath(PackPath)
             If State.Excluded.Count = 0 AndAlso State.Entries.Count = 0 Then
                 If IO.File.Exists(P) Then IO.File.Delete(P)
+                InvalidatePackLanguageIndex()
                 Return
             End If
             IO.Directory.CreateDirectory(IO.Path.GetDirectoryName(P))
@@ -2057,9 +2200,16 @@ Public Module ModTranslate
             Else
                 IO.File.Move(Temp, P)
             End If
+            InvalidatePackLanguageIndex()
         Catch ex As Exception
             Logger.Warn(ex, "保存模组翻译资源包状态失败")
         End Try
+    End Sub
+
+    Private Sub InvalidatePackLanguageIndex()
+        SyncLock _PackLanguageIndexLock
+            _PackLanguageIndexVersion += 1
+        End SyncLock
     End Sub
 
     Private Function CountEntryTranslationKeys(NsInfo As ModTranslateNamespaceInfo, Bytes As Byte()) As Integer

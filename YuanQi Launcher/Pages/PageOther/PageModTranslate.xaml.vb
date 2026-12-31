@@ -1,3 +1,5 @@
+Imports System.Collections.ObjectModel
+Imports System.Diagnostics
 Imports System.Text
 Imports System.Text.RegularExpressions
 Imports System.Threading
@@ -18,8 +20,9 @@ Imports WEllipse = System.Windows.Shapes.Ellipse
 ''' </summary>
 Public Class PageModTranslate
 
-    Private Class ModRowUi
+    Public Class ModRowUi
         Public Info As ModTranslate.ModTranslateFileInfo
+        Public Owner As PageModTranslate
         Public Host As Border
         Public Head As Grid
         Public NameText As TextBlock
@@ -37,9 +40,18 @@ Public Class PageModTranslate
         Public DetailFootPath As TextBlock
         Public DetailFootNs As TextBlock
         Public IsExpanded As Boolean
+        Public LastCategory As String = ""
+        ''' <summary>列表虚拟化时，只有滚到可见区域的条目才会创建视觉树。</summary>
+        Public ReadOnly Property HostView As Border
+            Get
+                Return Owner.EnsureRowHost(Me)
+            End Get
+        End Property
     End Class
 
-    Private Class PackModRowUi
+    Public Class PackModRowUi
+        Public PackItem As ModTranslate.ModTranslatePackMod
+        Public Owner As PageModTranslate
         Public FilePath As String = ""
         Public Included As Boolean
         Public Keys As Integer
@@ -48,6 +60,12 @@ Public Class PageModTranslate
         Public SubText As TextBlock
         Public Avatar As Border
         Public Switch As CheckBox
+        ''' <summary>右侧资源包列表同样按可见区域延迟创建视觉树。</summary>
+        Public ReadOnly Property RootView As Border
+            Get
+                Return Owner.EnsurePackRowRoot(Me)
+            End Get
+        End Property
     End Class
 
     Private Const LogCollapsedHeight As Double = 38
@@ -59,16 +77,21 @@ Public Class PageModTranslate
     Private Shared ReadOnly ToneLines As String() = {"#D1E4C5", "#C8E0D8", "#DDE1C3", "#E4D7C3", "#D2DAEB", "#E1D3E7"}
 
     Private ReadOnly _Rows As New List(Of ModRowUi)
+    '<summary>虚拟化列表实际绑定的可见条目集合；翻译状态变化时做增量同步，不重置列表滚动位置。</summary>
+    Private ReadOnly _VisibleRows As New ObservableCollection(Of ModRowUi)
+    Private ReadOnly _RowByPath As New Dictionary(Of String, ModRowUi)(StringComparer.OrdinalIgnoreCase)
     Private ReadOnly _PackRows As New List(Of PackModRowUi)
     Private ReadOnly _ExternalFiles As New List(Of String)
     Private ReadOnly _LogDisplayLines As New List(Of String)
 
     Private _RefreshGeneration As Integer
+    Private _ScanCts As CancellationTokenSource
     Private _HandlersHooked As Boolean
     Private _ScanInfos As New List(Of ModTranslate.ModTranslateFileInfo)
     Private _ActiveFilter As String = "all"
     Private _SearchText As String = ""
     Private _Scanning As Boolean
+    Private _VisibleCount As Integer
     Private _HasInstance As Boolean
     Private _CurrentModsFolder As String = ""
     Private _CurrentPackPath As String = ""
@@ -94,6 +117,7 @@ Public Class PageModTranslate
         UpdateEngineChip()
         RenderLogHistory()
         SetLogExpanded(ModTranslate.IsRunning, False)
+        If PanModList.ItemsSource Is Nothing Then PanModList.ItemsSource = _VisibleRows
         RefreshList(True, False)
         RefreshPackPanel()
         SyncRunningUi()
@@ -111,9 +135,20 @@ Public Class PageModTranslate
         If PopVersion IsNot Nothing Then PopVersion.IsOpen = False
         If PopEngine IsNot Nothing Then PopEngine.IsOpen = False
         If _CopyResetTimer IsNot Nothing Then _CopyResetTimer.Stop()
+        CancelScan()
+    End Sub
+
+    Private Sub CancelScan()
+        If _ScanCts IsNot Nothing Then
+            Try
+                _ScanCts.Cancel()
+            Catch
+            End Try
+        End If
     End Sub
 
     Private Sub PageModTranslate_PageExit() Handles Me.PageExit
+        CancelScan()
         AniStop("ModTranslate Enter")
         AniStop("ModTranslate Rows Enter")
         If PopVersion IsNot Nothing Then PopVersion.IsOpen = False
@@ -138,6 +173,7 @@ Public Class PageModTranslate
                 Next
             Next
             For Each Row In _Rows
+                If Row.Host Is Nothing Then Continue For
                 Row.Host.Opacity = 1
                 Row.Host.RenderTransform = Nothing
             Next
@@ -183,19 +219,21 @@ Public Class PageModTranslate
         End Try
     End Sub
 
-    ''' <summary>模组列表里的条目错峰淡入上浮，最多给前 10 条做动画，避免列表长时软件渲染掉帧。</summary>
+    ''' <summary>模组列表里的条目错峰淡入上浮，只给当前已显示的少量条目做动画，大型整合包直接跳过避免掉帧。</summary>
     Private Sub PlayRowsEnter(Optional StartDelay As Integer = 40)
         AniStop("ModTranslate Rows Enter")
         For Each Row In _Rows
+            If Row.Host Is Nothing Then Continue For
             Row.Host.Opacity = 1
             Row.Host.RenderTransform = Nothing
         Next
-        If AniControlEnabled <> 0 Then Return
+        If AniControlEnabled <> 0 OrElse _Rows.Count > 60 Then Return
 
         Dim Anims As New List(Of AniData)
         Dim Delay As Integer = StartDelay
         Dim Index As Integer = 0
         For Each Row In _Rows
+            If Row.Host Is Nothing Then Continue For
             If Index >= 10 Then Exit For
             Row.Host.Opacity = 0
             Row.Host.RenderTransform = New TranslateTransform(0, 8)
@@ -492,32 +530,45 @@ Public Class PageModTranslate
 
         _Scanning = True
         _AnimateNextScan = Not KeepRows
+        CancelScan()
+        Dim ScanCts As New CancellationTokenSource
+        _ScanCts = ScanCts
+        Dim Token = ScanCts.Token
         If Not KeepRows Then
             _Rows.Clear()
-            PanModList.Children.Clear()
+            _RowByPath.Clear()
+            _VisibleRows.Clear()
             PanEmpty.Visibility = Visibility.Visible
             LabEmptyTitle.Text = "正在读取模组列表…"
             LabEmptyHint.Text = "马上就好"
             BtnClearFilter.Visibility = Visibility.Collapsed
             LabModCount.Text = "正在读取…"
         Else
-            PanModScroll.Opacity = 0.42
+            PanModList.Opacity = 0.42
         End If
         SyncRunningUi()
 
         Dim ExternalSnapshot As New List(Of String)(_ExternalFiles)
-        Task.Run(
+        '放到低优先级后台线程并分批让出时间片，避免整合包里上百个 jar 一起解压时抢占前台导致整机卡顿
+        Dim ScanThread As New Thread(
             Sub()
-                ScanModsInBackground(Gen, ModsFolder, PackPath, ExternalSnapshot, Inst IsNot Nothing)
+                ScanModsInBackground(Gen, ModsFolder, PackPath, ExternalSnapshot, Inst IsNot Nothing, Token)
             End Sub)
+        ScanThread.IsBackground = True
+        ScanThread.Priority = ThreadPriority.BelowNormal
+        ScanThread.Start()
     End Sub
 
     Private Sub ScanModsInBackground(Gen As Integer, ModsFolder As String, PackPath As String,
-                                     ExternalFiles As List(Of String), HasInstance As Boolean)
+                                     ExternalFiles As List(Of String), HasInstance As Boolean,
+                                     Token As CancellationToken)
         Dim Infos As New List(Of ModTranslate.ModTranslateFileInfo)
         Try
+            If Token.IsCancellationRequested Then Return
             If Not ModTranslate.IsRunning Then ModTranslate.EnsurePackIcon(PackPath)
+            If Token.IsCancellationRequested Then Return
             Dim PackIndex = ModTranslate.LoadPackLanguageIndex(PackPath)
+            If Token.IsCancellationRequested Then Return
             Dim Seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             Dim AllFiles As New List(Of String)
             For Each P In ModTranslate.ListModJars(ModsFolder)
@@ -539,7 +590,9 @@ Public Class PageModTranslate
             Catch
             End Try
 
+            Dim SliceWatch As Stopwatch = Stopwatch.StartNew()
             For Each P In AllFiles
+                If Token.IsCancellationRequested Then Return
                 Dim Info = ModTranslate.InspectModFile(P, PackIndex)
                 Try
                     Dim Full = IO.Path.GetFullPath(P)
@@ -549,12 +602,19 @@ Public Class PageModTranslate
                     Info.IsExternal = True
                 End Try
                 Infos.Add(Info)
+                '每连续占用一小段时间就让出一次 CPU，避免首次扫描上百个 jar 时整机都跟着卡
+                If SliceWatch.ElapsedMilliseconds >= 80 Then
+                    Thread.Sleep(12)
+                    SliceWatch.Restart()
+                End If
             Next
 
+            If Token.IsCancellationRequested Then Return
             Infos.Sort(AddressOf CompareModInfo)
         Catch ex As Exception
             Logger.Warn(ex, "扫描模组列表失败")
         End Try
+        If Token.IsCancellationRequested Then Return
 
         RunInUi(
             Sub()
@@ -593,29 +653,49 @@ Public Class PageModTranslate
         If Gen <> _RefreshGeneration Then Return
         _Scanning = False
         _ScanInfos = Infos
-        PanModScroll.Opacity = 1
+        PanModList.Opacity = 1
         _HasInstance = HasInstance
         _CurrentModsFolder = ModsFolder
         _CurrentPackPath = PackPath
+        '_Rows 重建期间先解绑，批量填好可见集合后再一次性交回虚拟化列表，避免上百次逐条通知
+        PanModList.ItemsSource = Nothing
         _Rows.Clear()
-        PanModList.Children.Clear()
+        _RowByPath.Clear()
+        _VisibleRows.Clear()
         LabModCount.Text = Infos.Count & " 个模组"
 
+        '只建立轻量的数据对象，条目的视觉树交给虚拟化列表在滚入可见区域时再创建
         For Each Info In Infos
-            Dim Row = CreateModRow(Info)
+            Dim Row As New ModRowUi With {.Info = Info, .Owner = Me}
             _Rows.Add(Row)
-            PanModList.Children.Add(Row.Host)
-            ApplyRowVisual(Row)
+            If Not String.IsNullOrEmpty(Info.FilePath) Then _RowByPath(Info.FilePath) = Row
         Next
         RefreshPackPanel()
         UpdateListStatsAndFilter()
+        PanModList.ItemsSource = _VisibleRows
         UpdateEmptyState()
-        If _AnimateNextScan Then PlayRowsEnter(115)
+        If _AnimateNextScan AndAlso Infos.Count <= 60 Then
+            Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, New Action(
+                Sub()
+                    If Gen = _RefreshGeneration Then PlayRowsEnter(115)
+                End Sub))
+        End If
         SyncRunningUi()
         UpdateJobSummary()
     End Sub
 
-    Private Function CreateModRow(Info As ModTranslate.ModTranslateFileInfo) As ModRowUi
+    ''' <summary>条目滚入可见区域时创建视觉树，并套用当前状态。</summary>
+    Private Function EnsureRowHost(Row As ModRowUi) As Border
+        If Row.Host Is Nothing Then
+            BuildRowVisual(Row)
+            ApplyRowVisual(Row)
+            If Row.LastCategory = "" Then Row.LastCategory = GetRowCategory(Row)
+        End If
+        Return Row.Host
+    End Function
+
+    Private Sub BuildRowVisual(Row As ModRowUi)
+        Dim Info = Row.Info
         Dim Tone = GetToneIndex(Info.DisplayName)
         Dim DisplayName = If(String.IsNullOrWhiteSpace(Info.DisplayName), Info.FileName, Info.DisplayName)
 
@@ -842,24 +922,21 @@ Public Class PageModTranslate
         Layout.Children.Add(DetailHost)
 
         Host.Child = Layout
-        Dim Row As New ModRowUi With {
-            .Info = Info,
-            .Host = Host,
-            .Head = Head,
-            .NameText = NameText,
-            .CoverageRun = CoverageRun,
-            .StatusText = StatusText,
-            .PulseDot = PulseDot,
-            .ActionButton = Btn,
-            .Chevron = Chev,
-            .DetailHost = DetailHost,
-            .DetailStats = StatsGrid,
-            .DetailEmptyText = EmptyText,
-            .StatLabels = StatLabels,
-            .StatValues = StatValues,
-            .DetailFootPath = FootPath,
-            .DetailFootNs = FootNs
-        }
+        Row.Host = Host
+        Row.Head = Head
+        Row.NameText = NameText
+        Row.CoverageRun = CoverageRun
+        Row.StatusText = StatusText
+        Row.PulseDot = PulseDot
+        Row.ActionButton = Btn
+        Row.Chevron = Chev
+        Row.DetailHost = DetailHost
+        Row.DetailStats = StatsGrid
+        Row.DetailEmptyText = EmptyText
+        Row.StatLabels = StatLabels
+        Row.StatValues = StatValues
+        Row.DetailFootPath = FootPath
+        Row.DetailFootNs = FootNs
         Head.Tag = Row
         Host.Tag = Row
         Btn.Tag = Row
@@ -867,8 +944,7 @@ Public Class PageModTranslate
         AddHandler Head.MouseLeftButtonUp, AddressOf RowHead_MouseLeftButtonUp
         AddHandler Host.MouseEnter, AddressOf RowHost_MouseEnter
         AddHandler Host.MouseLeave, AddressOf RowHost_MouseLeave
-        Return Row
-    End Function
+    End Sub
 
     Private Sub RowHost_MouseEnter(sender As Object, e As MouseEventArgs)
         Dim Host = TryCast(sender, Border)
@@ -1073,6 +1149,8 @@ Public Class PageModTranslate
     End Sub
 
     Private Sub ApplyRowVisual(Row As ModRowUi, Optional StateOverride As ModTranslate.ModTranslateFileState = Nothing)
+        '还没滚到可见区域、尚未创建视觉树的条目不需要更新控件；等它显示时会自动套用最新状态
+        If Row.Host Is Nothing Then Return
         Dim Info = Row.Info
         Dim St = If(StateOverride, ModTranslate.GetFileState(Info.FilePath))
         Dim Running = ModTranslate.IsRunning
@@ -1158,9 +1236,8 @@ Public Class PageModTranslate
 
     Private Function FindRow(FilePath As String) As ModRowUi
         If String.IsNullOrEmpty(FilePath) Then Return Nothing
-        For Each Row In _Rows
-            If String.Equals(Row.Info.FilePath, FilePath, StringComparison.OrdinalIgnoreCase) Then Return Row
-        Next
+        Dim Row As ModRowUi = Nothing
+        If _RowByPath.TryGetValue(FilePath, Row) Then Return Row
         Return Nothing
     End Function
 
@@ -1293,9 +1370,10 @@ Public Class PageModTranslate
         Dim CountAll = _Rows.Count
         Dim CountTodo = 0, CountDone = 0, CountNoEng = 0, CountExt = 0
         Dim Query = If(_SearchText, "").Trim().ToLowerInvariant()
-        Dim VisibleCount = 0
+        Dim VisibleRows As New List(Of ModRowUi)
         For Each Row In _Rows
             Dim Cat = GetRowCategory(Row)
+            Row.LastCategory = Cat
             If Cat = "todo" Then CountTodo += 1
             If Cat = "done" Then CountDone += 1
             If Cat = "noenglish" Then CountNoEng += 1
@@ -1312,27 +1390,58 @@ Public Class PageModTranslate
                 Dim Hay = ((Row.Info.DisplayName & " ") & Row.Info.FileName).ToLowerInvariant()
                 MatchSearch = Hay.Contains(Query)
             End If
-            Dim Visible = MatchFilter AndAlso MatchSearch
-            Row.Host.Visibility = If(Visible, Visibility.Visible, Visibility.Collapsed)
-            If Visible Then VisibleCount += 1
+            If MatchFilter AndAlso MatchSearch Then VisibleRows.Add(Row)
         Next
+        _VisibleCount = VisibleRows.Count
+        '只把筛选后的轻量数据交给虚拟化列表，不为屏幕外的条目创建控件；
+        '原地增量同步可见集合，翻译完成或筛选变化时不重置滚动位置、不重建已有条目
+        SyncVisibleRows(VisibleRows)
         TabAll.Content = "全部 " & CountAll
         TabTodo.Content = "待翻译 " & CountTodo
         TabDone.Content = "已完成 " & CountDone
         TabNoEnglish.Content = "无英文 " & CountNoEng
         TabExternal.Content = "外部 " & CountExt
         LabModCount.Text = CountAll & " 个模组"
-        UpdateEmptyState(VisibleCount)
+        UpdateEmptyState(_VisibleCount)
         UpdateTranslateAllUi()
     End Sub
 
-    Private Sub UpdateEmptyState(Optional VisibleCount As Integer = -1)
-        If VisibleCount < 0 Then
-            VisibleCount = 0
-            For Each Row In _Rows
-                If Row.Host.Visibility = Visibility.Visible Then VisibleCount += 1
+    Private Sub SyncVisibleRows(Wanted As List(Of ModRowUi))
+        Dim Same As Boolean = (_VisibleRows.Count = Wanted.Count)
+        If Same Then
+            For I = 0 To Wanted.Count - 1
+                If Not Object.ReferenceEquals(_VisibleRows(I), Wanted(I)) Then
+                    Same = False
+                    Exit For
+                End If
             Next
         End If
+        If Same Then Return
+
+        '先移除不再可见的条目（从后往前，索引不会错位）
+        Dim WantSet As New HashSet(Of ModRowUi)(Wanted)
+        For I = _VisibleRows.Count - 1 To 0 Step -1
+            If Not WantSet.Contains(_VisibleRows(I)) Then _VisibleRows.RemoveAt(I)
+        Next
+        '再按目标顺序补齐缺少的条目或调整顺序
+        For I = 0 To Wanted.Count - 1
+            Dim R = Wanted(I)
+            Dim CurIdx = _VisibleRows.IndexOf(R)
+            If CurIdx < 0 Then
+                _VisibleRows.Insert(I, R)
+            ElseIf CurIdx <> I Then
+                _VisibleRows.RemoveAt(CurIdx)
+                _VisibleRows.Insert(I, R)
+            End If
+        Next
+        '兜底：清单只应包含 Wanted 中的条目
+        For I = _VisibleRows.Count - 1 To Wanted.Count Step -1
+            _VisibleRows.RemoveAt(I)
+        Next
+    End Sub
+
+    Private Sub UpdateEmptyState(Optional VisibleCount As Integer = -1)
+        If VisibleCount < 0 Then VisibleCount = _VisibleCount
         If _Rows.Count = 0 Then
             PanEmpty.Visibility = Visibility.Visible
             BtnClearFilter.Visibility = Visibility.Collapsed
@@ -1455,12 +1564,17 @@ Public Class PageModTranslate
         End Try
 
         _PackRows.Clear()
-        PanPackModList.Children.Clear()
+        PanPackModList.ItemsSource = Nothing
         For Each M In Mods
-            Dim PR = CreatePackModRow(M)
-            _PackRows.Add(PR)
-            PanPackModList.Children.Add(PR.Root)
+            _PackRows.Add(New PackModRowUi With {
+                .PackItem = M,
+                .Owner = Me,
+                .FilePath = M.FilePath,
+                .Included = M.Included,
+                .Keys = M.Keys
+            })
         Next
+        PanPackModList.ItemsSource = _PackRows
         PanPackEmpty.Visibility = If(Mods.Count = 0, Visibility.Visible, Visibility.Collapsed)
 
         Dim IncludedMods = 0
@@ -1538,7 +1652,14 @@ Public Class PageModTranslate
         LabGameState.Foreground = HexBrush(If(GameRunning, "#9D711F", "#7E8D77"))
     End Sub
 
-    Private Function CreatePackModRow(M As ModTranslate.ModTranslatePackMod) As PackModRowUi
+    ''' <summary>右侧资源包条目滚入可见区域时再创建视觉树。</summary>
+    Private Function EnsurePackRowRoot(PR As PackModRowUi) As Border
+        If PR.Root Is Nothing Then BuildPackRowVisual(PR)
+        Return PR.Root
+    End Function
+
+    Private Sub BuildPackRowVisual(PR As PackModRowUi)
+        Dim M = PR.PackItem
         Dim Tone = GetToneIndex(M.DisplayName)
         Dim Root As New Border With {
             .Background = Brushes.White,
@@ -1611,24 +1732,18 @@ Public Class PageModTranslate
         Layout.Children.Add(Chk)
         Root.Child = Layout
 
-        Dim PR As New PackModRowUi With {
-            .FilePath = M.FilePath,
-            .Included = M.Included,
-            .Keys = M.Keys,
-            .Root = Root,
-            .NameText = NameText,
-            .SubText = SubText,
-            .Avatar = Avatar,
-            .Switch = Chk
-        }
+        PR.Root = Root
+        PR.NameText = NameText
+        PR.SubText = SubText
+        PR.Avatar = Avatar
+        PR.Switch = Chk
         Chk.Tag = PR
         _SuppressPackSwitch = True
         Chk.IsChecked = M.Included
         _SuppressPackSwitch = False
         AddHandler Chk.Checked, AddressOf PackSwitch_Changed
         AddHandler Chk.Unchecked, AddressOf PackSwitch_Changed
-        Return PR
-    End Function
+    End Sub
 
     Private Sub PackSwitch_Changed(sender As Object, e As RoutedEventArgs)
         If _SuppressPackSwitch OrElse Not IsLoaded Then Return
@@ -1700,13 +1815,28 @@ Public Class PageModTranslate
                 If Not IsLoaded Then Return
                 Dim Row = FindRow(FilePath)
                 If Row Is Nothing Then Return
+                Dim OldCategory = Row.LastCategory
                 ApplyRowVisual(Row, New ModTranslate.ModTranslateFileState With {.State = State, .Detail = Detail})
                 If State = ModTranslate.StateDone Then
                     _IdleSummary = "最近一次：" & If(String.IsNullOrWhiteSpace(Row.Info.DisplayName), Row.Info.FileName, Row.Info.DisplayName) & " · 已完成"
                 End If
-                UpdateListStatsAndFilter()
+                If State = ModTranslate.StateRunning OrElse State = ModTranslate.StateDone OrElse
+                   State = ModTranslate.StateFailed OrElse State = ModTranslate.StateCanceled Then
+                    RefreshBuiltWaitingRows()
+                End If
+                '翻译进度刷新不会改变分类时不必重算并重建整个筛选列表，避免大量模组时每次进度都卡一下
+                If GetRowCategory(Row) <> OldCategory Then UpdateListStatsAndFilter()
                 UpdateJobSummary()
             End Sub)
+    End Sub
+
+    ''' <summary>队列前移时只刷新当前已创建视觉树的等待条目，更新它们显示的排队位置。</summary>
+    Private Sub RefreshBuiltWaitingRows()
+        For Each R In _Rows
+            If R.Host Is Nothing Then Continue For
+            Dim S = ModTranslate.GetFileState(R.Info.FilePath)
+            If S IsNot Nothing AndAlso S.State = ModTranslate.StateWaiting Then ApplyRowVisual(R, S)
+        Next
     End Sub
 
     Private Sub OnTranslateJobRunningChanged(Running As Boolean)

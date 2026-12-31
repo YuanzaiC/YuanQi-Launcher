@@ -181,14 +181,10 @@ Public Class PageSetupGeneral
     ''' <summary>占比条的固定宽度：按最大的一类撑满，其余按比例。</summary>
     Private Const CacheBarWidth As Double = 132
 
-    ''' <summary>建立占用列表并统计（重复调用只重新统计）。</summary>
+    ''' <summary>重新统计占用；每次统计都按当前选择的游戏文件夹和启动器目录里的游戏文件夹重建分类。</summary>
     Private Sub InitCachePanel()
         Try
             If PanCacheList Is Nothing Then Return
-            If CacheCategories Is Nothing Then
-                CacheCategories = CacheManager.GetCategories()
-                PanCacheList.Children.Clear()
-            End If
             RefreshCacheUsage()
         Catch ex As Exception
             Logger.Error(ex, "建立占用列表失败", LogBehavior.Toast)
@@ -251,7 +247,8 @@ Public Class PageSetupGeneral
 
     ''' <summary>后台统计各类占用，统计完回 UI 线程刷新显示。</summary>
     Private Sub RefreshCacheUsage()
-        If CacheCategories Is Nothing OrElse IsCacheMeasuring OrElse IsCacheClearing Then Return
+        If IsCacheMeasuring OrElse IsCacheClearing OrElse IsCacheRowAnimating Then Return
+        CacheCategories = CacheManager.GetCategories()
         IsCacheMeasuring = True
         Try
             LabCacheTotal.Text = "正在统计占用……"

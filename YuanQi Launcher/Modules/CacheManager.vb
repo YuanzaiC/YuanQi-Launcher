@@ -84,27 +84,82 @@ Public Module CacheManager
         Return Cat
     End Function
 
-    ''' <summary>拼接当前游戏文件夹下的子路径；未选择游戏文件夹时返回空串，避免扫描相对路径。</summary>
-    Private Function McSub(RelativePath As String) As String
-        If String.IsNullOrWhiteSpace(McFolderSelected) Then Return ""
-        Return PathUtils.AddSlashSuffix(McFolderSelected) & RelativePath
+    ''' <summary>拼接指定游戏文件夹下的子路径。</summary>
+    Private Function McSub(GameFolder As String, RelativePath As String) As String
+        If String.IsNullOrWhiteSpace(GameFolder) Then Return ""
+        Return PathUtils.AddSlashSuffix(GameFolder) & RelativePath
+    End Function
+
+    ''' <summary>启动器目录内第一层中，像 Minecraft 文件夹的子目录（.minecraft，或带 versions 文件夹）。</summary>
+    Private Function GetInternalGameFolders() As List(Of String)
+        Dim Result As New List(Of String)
+        Try
+            If String.IsNullOrWhiteSpace(Paths.Base) OrElse Not DirectoryUtils.Exists(Paths.Base) Then Return Result
+            For Each SubDir As String In DirectoryUtils.EnumerateDirectories(Paths.Base, False)
+                Try
+                    Dim Name As String = IO.Path.GetFileName(SubDir.TrimEnd("\"c))
+                    If String.Equals(Name, ".minecraft", StringComparison.OrdinalIgnoreCase) OrElse
+                       DirectoryUtils.Exists(IO.Path.Combine(SubDir, "versions")) Then
+                        Result.Add(PathUtils.AddSlashSuffix(PathUtils.ForCompare(SubDir)))
+                    End If
+                Catch ex As Exception
+                End Try
+            Next
+        Catch ex As Exception
+            Logger.Warn(ex, "扫描启动器目录内的游戏文件夹失败")
+        End Try
+        Return Result
+    End Function
+
+    ''' <summary>纳入占用统计的游戏文件夹：当前选择的文件夹，以及启动器目录内的游戏文件夹（去重）。</summary>
+    Public Function GetGameFolders() As List(Of String)
+        Dim Result As New List(Of String)
+        Dim AddFolder As Action(Of String) = Sub(Folder As String)
+            Try
+                If String.IsNullOrWhiteSpace(Folder) Then Return
+                Dim Full As String = PathUtils.AddSlashSuffix(PathUtils.ForCompare(Folder))
+                If Not DirectoryUtils.Exists(Full) Then Return
+                For Each Existing As String In Result
+                    If PathUtils.IsSame(Existing, Full) Then Return
+                Next
+                Result.Add(Full)
+            Catch ex As Exception
+            End Try
+        End Sub
+        AddFolder(McFolderSelected)
+        For Each Folder As String In GetInternalGameFolders()
+            AddFolder(Folder)
+        Next
+        Return Result
+    End Function
+
+    ''' <summary>为游戏分类生成各游戏文件夹对应的统计目标。</summary>
+    Private Function GameSubTargets(GameFolders As List(Of String), SubName As String) As CacheTarget()
+        Dim Result As New List(Of CacheTarget)
+        If GameFolders IsNot Nothing Then
+            For Each Folder As String In GameFolders
+                Result.Add(T(Folder & SubName))
+            Next
+        End If
+        Return Result.ToArray()
     End Function
 
     ''' <summary>全部占用分类（不含统计结果）。推荐清理项排在各分组里，非推荐项带红色清理按键和二次确认。</summary>
     Public Function GetCategories() As List(Of CacheCategory)
+        Dim GameFolders As List(Of String) = GetGameFolders()
         Return New List(Of CacheCategory) From {
             Build(CacheKind.GameVersions, OccupancyGroup.Game, "游戏版本",
               "当前游戏文件夹里已安装的各个版本，包含版本隔离的存档、Mod 与配置。",
               "将删除所有已安装的游戏版本（versions 文件夹），版本隔离的存档、Mod 与配置也会一起消失，无法恢复。" & vbCrLf & "确定要清理吗？", False,
-              T(McSub("versions"))),
+              GameSubTargets(GameFolders, "versions")),
             Build(CacheKind.GameAssets, OccupancyGroup.Game, "游戏资源文件",
               "游戏音效、语言等资源文件。",
               "将删除游戏资源文件（assets 文件夹），已安装版本会缺失音效、语言等内容，需要重新下载才能恢复。" & vbCrLf & "确定要清理吗？", False,
-              T(McSub("assets"))),
+              GameSubTargets(GameFolders, "assets")),
             Build(CacheKind.GameLibraries, OccupancyGroup.Game, "游戏运行库",
               "游戏与加载器运行所需的库文件。",
               "将删除游戏运行库（libraries 文件夹），已安装版本将无法启动，需要重新下载才能恢复。" & vbCrLf & "确定要清理吗？", False,
-              T(McSub("libraries"))),
+              GameSubTargets(GameFolders, "libraries")),
             Build(CacheKind.GameOther, OccupancyGroup.Game, "其他游戏文件",
               "存档、Mod、资源包、配置等未归入上面几类的游戏文件。",
               "将删除当前游戏文件夹里未归类的其他游戏文件，其中可能包含存档、Mod、资源包与配置，删除后无法恢复。" & vbCrLf & "确定要清理吗？", False),
@@ -162,11 +217,11 @@ Public Module CacheManager
               T(PathTemp, Nothing, 30)),
             Build(CacheKind.GameLogs, OccupancyGroup.Cleanup, "游戏日志",
               "当前文件夹里游戏的 logs 目录，每次启动都会重写。清理不影响游戏与存档。", Nothing, True,
-              T(McSub("logs"))),
+              GameSubTargets(GameFolders, "logs")),
             Build(CacheKind.CrashReports, OccupancyGroup.Cleanup, "崩溃报告",
               "游戏崩溃后生成的报告。",
               "崩溃报告是排查问题的依据，清理后就没法回溯了。" & vbCrLf & "确定要清理吗？", False,
-              T(McSub("crash-reports"))),
+              GameSubTargets(GameFolders, "crash-reports")),
             Build(CacheKind.LauncherLogs, OccupancyGroup.Cleanup, "启动器日志",
               "每次启动写下的 Log1~Log5。",
               "清理后以前的启动日志就找不回来了，反馈问题前请不要清理。" & vbCrLf & "确定要清理吗？", False,
@@ -227,8 +282,8 @@ Public Module CacheManager
         Return False
     End Function
 
-    Private Function GameOtherExcludedSubfolders() As String()
-        Return {McSub("versions"), McSub("libraries"), McSub("assets"), McSub("logs"), McSub("crash-reports")}
+    Private Function GameOtherExcludedSubfolders(GameFolder As String) As String()
+        Return {McSub(GameFolder, "versions"), McSub(GameFolder, "libraries"), McSub(GameFolder, "assets"), McSub(GameFolder, "logs"), McSub(GameFolder, "crash-reports")}
     End Function
 
     ''' <summary>收集一个文件夹下除指定直接子文件夹以外的全部文件（含根目录第一层文件）。</summary>
@@ -286,9 +341,15 @@ Public Module CacheManager
         Cat.Files = Files.Count
     End Sub
 
-    ''' <summary>其他游戏文件：当前游戏文件夹里除版本、运行库、资源、日志、崩溃报告以外的文件。</summary>
-    Private Sub MeasureGameOther(Cat As CacheCategory)
-        ApplyFilesToCategory(Cat, CollectFolderExcludingSubfolders(McFolderSelected, GameOtherExcludedSubfolders()))
+    ''' <summary>其他游戏文件：所有纳入统计的游戏文件夹里，除版本、运行库、资源、日志、崩溃报告以外的文件。</summary>
+    Private Sub MeasureGameOther(Cat As CacheCategory, GameFolders As List(Of String))
+        Dim AllFiles As New List(Of IO.FileInfo)
+        If GameFolders IsNot Nothing Then
+            For Each Folder As String In GameFolders
+                AllFiles.AddRange(CollectFolderExcludingSubfolders(Folder, GameOtherExcludedSubfolders(Folder)))
+            Next
+        End If
+        ApplyFilesToCategory(Cat, AllFiles)
     End Sub
 
     Private Function IsLauncherLogName(FileName As String) As Boolean
@@ -300,20 +361,24 @@ Public Module CacheManager
         ApplyFilesToCategory(Cat, CollectTopLevelFiles(Paths.Base))
     End Sub
 
-    ''' <summary>统计程序目录内、但不在当前游戏文件夹里的全部文件（含程序自己与 YQL）。</summary>
-    Private Sub MeasureBaseExcludingMc(ByRef Bytes As Long, ByRef Files As Integer)
+    ''' <summary>统计程序目录内、但不在任何游戏文件夹里的全部文件（含程序自己与 YQL）。</summary>
+    Private Sub MeasureBaseExcludingMc(GameFolders As List(Of String), ByRef Bytes As Long, ByRef Files As Integer)
         Bytes = 0
         Files = 0
+        Dim InternalFolders As New List(Of String)
+        If GameFolders IsNot Nothing Then
+            For Each Folder As String In GameFolders
+                If PathUtils.IsParentOf(Paths.Base, Folder) AndAlso Not PathUtils.IsSame(Paths.Base, Folder) Then InternalFolders.Add(Folder)
+            Next
+        End If
         Try
             If String.IsNullOrWhiteSpace(Paths.Base) OrElse Not DirectoryUtils.Exists(Paths.Base) Then Return
-            Dim McFolder As String = If(McFolderSelected, "").Trim()
-            Dim HasMc As Boolean = McFolder <> "" AndAlso DirectoryUtils.Exists(McFolder)
             For Each SubDir As String In DirectoryUtils.EnumerateDirectories(Paths.Base, False)
                 Try
-                    '当前游戏文件夹整个跳过，它由游戏相关的几类单独统计
-                    If HasMc AndAlso (PathUtils.IsSame(SubDir, McFolder) OrElse PathUtils.IsParentOf(McFolder, SubDir)) Then Continue For
+                    '启动器目录里的游戏文件夹整个跳过，它由游戏相关的几类单独统计
+                    If IsAnyPathUnderOrSame(SubDir, InternalFolders) Then Continue For
                     For Each FilePath As String In DirectoryUtils.EnumerateFiles(SubDir, True)
-                        If HasMc AndAlso PathUtils.IsParentOf(McFolder, FilePath) Then Continue For
+                        If IsAnyPathUnderOrSame(FilePath, InternalFolders) Then Continue For
                         AddFileSize(FilePath, Bytes, Files)
                     Next
                 Catch ex As Exception
@@ -359,6 +424,10 @@ Public Module CacheManager
                 PathCache & "ModHash.ini",
                 PathCache & "NewsLatest.json"
             }
+            '启动器目录里的每个游戏文件夹都不能被当成「其他启动器数据」清掉
+            For Each Folder As String In GetInternalGameFolders()
+                ExcludedRoots.Add(Folder)
+            Next
             Dim LogFolder As String = Paths.BaseThenName
             For Each SubDir As String In DirectoryUtils.EnumerateDirectories(Paths.Base, False)
                 If IsAnyPathUnderOrSame(SubDir, ExcludedRoots) Then Continue For
@@ -396,7 +465,7 @@ Public Module CacheManager
         If Other Is Nothing Then Return
         Dim Bytes As Long = 0
         Dim Count As Integer = 0
-        MeasureBaseExcludingMc(Bytes, Count)
+        MeasureBaseExcludingMc(GetGameFolders(), Bytes, Count)
         For Each Cat In Categories
             Select Case Cat.Kind
                 Case CacheKind.LauncherOther, CacheKind.GameVersions, CacheKind.GameAssets, CacheKind.GameLibraries,
@@ -413,11 +482,12 @@ Public Module CacheManager
     ''' <summary>统计全部占用分类。可以在后台线程调用。</summary>
     Public Sub MeasureAll(Categories As List(Of CacheCategory))
         If Categories Is Nothing Then Return
+        Dim GameFolders As List(Of String) = GetGameFolders()
         For Each Cat In Categories
             Try
                 Select Case Cat.Kind
                     Case CacheKind.GameOther
-                        MeasureGameOther(Cat)
+                        MeasureGameOther(Cat, GameFolders)
                     Case CacheKind.LauncherProgram
                         MeasureLauncherProgram(Cat)
                     Case CacheKind.LauncherOther
@@ -499,7 +569,11 @@ Public Module CacheManager
         Dim IsSpecial As Boolean = True
         Select Case Cat.Kind
             Case CacheKind.GameOther
-                FilesToDelete = CollectFolderExcludingSubfolders(McFolderSelected, GameOtherExcludedSubfolders())
+                Dim AllFiles As New List(Of IO.FileInfo)
+                For Each Folder As String In GetGameFolders()
+                    AllFiles.AddRange(CollectFolderExcludingSubfolders(Folder, GameOtherExcludedSubfolders(Folder)))
+                Next
+                FilesToDelete = AllFiles
             Case CacheKind.LauncherProgram
                 FilesToDelete = CollectTopLevelFiles(Paths.Base)
             Case CacheKind.LauncherOther

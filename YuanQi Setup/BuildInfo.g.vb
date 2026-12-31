@@ -1,5 +1,5 @@
 ' 由打包脚本自动生成，请勿手动修改
 Public Module BuildInfo
     Public Const AppVersion As String = "2.16.3.3"
-    Public Const BuildDate As String = "2026-12-30 23:07"
+    Public Const BuildDate As String = "2026-12-31 18:02"
 End Module
